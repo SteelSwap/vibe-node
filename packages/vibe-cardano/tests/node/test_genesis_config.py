@@ -232,6 +232,10 @@ def test_diff_time_seconds_floor_to_picoseconds(seconds: float, picoseconds: int
         {"CSJJumpSize": 2**64},
         {"GDDRateLimit": "1s"},
         {"BlockFetchGracePeriod": True},
+        # Python's json reads Infinity/NaN and YAML .inf/.nan as floats; aeson's
+        # Scientific has neither, so the parse fails (not a bare ValueError).
+        {"GDDRateLimit": float("inf")},
+        {"BlockFetchGracePeriod": float("nan")},
     ],
 )
 def test_type_errors_fail_the_parse(bad: dict) -> None:

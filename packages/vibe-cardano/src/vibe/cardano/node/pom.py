@@ -21,6 +21,7 @@ one, so they are kept as two separate keys.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from fractions import Fraction
@@ -258,10 +259,16 @@ def _diff_time(key: str, v: Any) -> int:
 
     ``realToFrac`` into ``DiffTime``'s ``Pico`` floors to whole picoseconds. A
     JSON fraction reaches Python as a ``float``; its shortest ``repr`` is the
-    decimal written in the file (for up to 17 significant digits), and that
-    decimal is converted exactly.
+    decimal written in the file (for up to 15 significant digits), and that
+    decimal is converted exactly. ``Infinity`` and ``NaN`` (which Python's
+    ``json`` and YAML's ``.inf``/``.nan`` produce) are no ``Scientific``, so
+    they fail the parse as any other non-number does.
     """
-    if isinstance(v, bool) or not isinstance(v, int | float):
+    if (
+        isinstance(v, bool)
+        or not isinstance(v, int | float)
+        or (isinstance(v, float) and not math.isfinite(v))
+    ):
         raise ConfigParseError(f"{key}: expected a number of seconds, but encountered {v!r}")
     seconds = Fraction(v) if isinstance(v, int) else Fraction(repr(v))
     return (seconds * 10**12).__floor__()
