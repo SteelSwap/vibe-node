@@ -4705,6 +4705,10 @@ its minimum coin):
   4,400 × 18 more); and multi-asset, inline-datum, datum-hash and reference-script
   outputs in both wire forms and non-canonical ones. vibe's minimum fee, its minimum coin
   of each output and its re-encoding of each output are Haskell's.
+  The same 34 rows hold Haskell's whole `ApplyTxErr`, and
+  `tests/conformance/differential/tx/test_min_fee_full_error.py` (M7.4.8d) compares all
+  of it: through the node's mempool and through the library `applyTxWithFullValidation`,
+  every case gives Haskell's error byte for byte (see "Conway UTXOW (m7.4.8)").
 * the same test over `tests/conformance/vectors/ledger/min-fee-preview/`: all 908
   transactions of the 1,211 preview blocks between the two db-analyser snapshots (A at
   slot 89,735,034, B at 89,771,093; 651 with reference inputs, 10 of them above one
@@ -5267,6 +5271,55 @@ is equivalent, in Haskell too: UTXOW's missing-script check reads its own
 `getReferenceScripts` of the same union (`sRefs`, Babbage Rules/Utxow.hs:354-369), and a
 native script outside `ScriptsProvided` is only not evaluated.
 
+**The whole error of the min-fee cases (M7.4.8d, gap G2).** The min-fee freeze
+(`tests/conformance/vectors/ledger/min-fee/`, e5 oracle) holds Haskell's whole
+`ApplyTxErr` for each of its 34 cases, but its test read only `FeeTooSmallUTxO` and
+`BabbageOutputTooSmallUTxO`. `tests/conformance/differential/tx/test_min_fee_full_error.py`
+now runs every case through the node's mempool (`addTx` for a local client, the
+`GateCorpusMempoolSink` path, the N2C encoder at `CardanoNodeToClientVersion19`) and
+through the library `applyTxWithFullValidation` (the `CorpusLibrarySink` path), on
+Haskell's own tick of the devnet-conway snapshot to slot 1350 (the corpus's
+`mempool_start`, whose UTxO is the snapshot's table) with the case's outputs added. All
+34 errors are Haskell's byte for byte on both paths, envelope included. The largest is
+cardano-ledger's Conway golden `tx.cbor`: 61 failures (19 from CERTS, 23 from GOV, 15
+from UTXOW and UTXO, three from LEDGER itself and the MEMPOOL rule's unelected-voter
+text), among them `MissingVKeyWitnessesUTXOW` over 13 key hashes (`getConwayWitsVKeyNeeded`,
+Conway/UTxO.hs:172-196). A failing case names each top-level constructor that differs.
+
+What that one vector tells apart is pinned in the test: a needed-witness source is
+told apart when it alone adds a key Haskell reports missing, and only five do (the
+stake-pool voter, the required signer, the spent input, the tag-2 and tag-11
+delegations). Dropping the stake-pool voter from `voterWitnesses` changes exactly the
+`MissingVKeyWitnessesUTXOW` item on both paths. The tag-7 registration and the DRep
+voter share their key with the tag-8 deregistration, the committee voter shares its key
+with a delegation, and the pool owner is the pool's own key, which the transaction
+signs. So G2's tag-7, committee-voter, DRep-voter and pool-owner sub-cases needed their
+own Haskell answers.
+
+**G2, G7 and C-04 in the gate corpus (M7.4.21d).** Generator version 3 of the gate corpus
+(`tests/conformance/differential/tx/corpus/README.md`, "Generator version 3") gives each of
+them transactions whose only fault is the sub-case: an unsigned tag-7 registration
+(`getVKeyWitnessConwayTxCert`, Conway/TxCert.hs:836-837), unsigned committee, DRep and SPO
+voters, alone and one or two of three (`voterWitnesses`, Conway/UTxO.hs:182-194), a pool
+owner who does not sign (Shelley/UTxO.hs:237-244); a script-locked output spent without its
+datum (`MissingRequiredDatums`, Alonzo/Rules/Utxow.hs:242) and a V1/V2 output without a datum
+hash (`UnspendableUTxONoDatumHash`, :241; a V3 one is accepted, CIP-69); malformed, PV 11-only
+and edge Plutus scripts in outputs and collateral returns (`MalformedReferenceScripts`,
+Babbage/Rules/Utxow.hs:282) and in the auxiliary data (`InvalidMetadata`,
+Shelley/Rules/Utxow.hs:453); the withdrawing purpose from a native and a PlutusV3 script
+account (the redeemer at the `Ord AccountAddress` index, or at the wire position, which
+Haskell refuses with `MissingRedeemers` and `ExtraRedeemers`) and the proposing purpose (a
+guardrails policy without its script, `MissingScriptWitnessesUTXOW`). One freeze with the
+pinned e7 image judged them: 811 rows (with the setup transaction that creates the
+script-locked outputs and registers the script accounts) at PV 10 and PV 11. Each kind
+reaches its rule in Haskell's answer (`test_the_version_3_kinds_reach_their_rules_in_haskells_answers`).
+vibe gives Haskell's stage, TxId and `ApplyTxError` bytes on every one through the library
+`MEMPOOL`, the consensus instance and the node's `MempoolImpl`, and Haskell's
+`MsgAcceptTx`/`MsgRejectTx` bytes through the node's LocalTxSubmission server; the post-state
+is Haskell's on the accepted kinds' first three cases. No finding. Dropping any one of the
+G2 sources from vibe's `getConwayWitsVKeyNeeded` makes vibe differ from Haskell on every
+case of its kind (`test_the_g2_kinds_kill_a_needed_witness_mutant`).
+
 Held off, with owners: the `ConwayContextError` CBOR inside `BadTranslation`
 (m7.8.10). Done since: the CBOR of `MissingRedeemers` for a certifying purpose (m7.1.9's
 `ConwayTxCert` encoder; Haskell's `ApplyTxError` bytes on the 48 scripts-needed cases
@@ -5357,8 +5410,14 @@ constructor by constructor, down to each leaf failure, plus every failure's payl
 Haskell's text, in order, LEDGERS's nested failures included (values, collateral deltas,
 integrity hashes, redeemer purposes, credentials, ex-units, sizes), is vibe's. It kills a
 fifth mutant the other block tests missed: `ValueNotConservedUTxO` with consumed and
-produced swapped. Constructor names inside a payload (`KeyHashObj` or `ScriptHashObj`)
-are not compared.
+produced swapped. Constructor names inside a payload were not compared at first; since
+M7.0.11f a credential's constructor (`KeyHashObj` or `ScriptHashObj`) and a `Network`
+(`Mainnet` or `Testnet`, as in `WrongNetworkInTxBody`'s supplied and expected) are, and
+sets sort in Haskell's derived `Ord` (constructor order first). Since M7.0.11f the same argument comparison is part of
+`compare_verdicts` itself (`haskell_atoms` / `vibe_atoms`, moved from this test into
+`blockdiff.py` and widened to byte strings, byte arrays, bare hashes and rationals),
+so every block-differential case, header errors included, compares its arguments, and
+each failure's constructor spine must be Haskell's down to the leaf, not a prefix of it.
 
 The preview replay of m7.4.25 (1,211 blocks from a db-analyser snapshot A to the next
 one, B, across the epoch 1038/1039 boundary, every block through `tickThenApply` with
@@ -5429,15 +5488,17 @@ decoder first; no disagreement (`tests/conformance/test_ledger_apply_tx_vectors.
 `ApplyTxErr_Conway` is reproduced inside its era envelope. `tests/ledger/test_pv_gates.py`
 audits every protocol-version gate of the rules against the Haskell sources.
 
-The gate corpus (`tests/conformance/differential/tx/corpus/`, 11,105 transactions judged by
-11.2.4's `applyTx` with oracle image `sha256:f75505101b61…` at a PV 10 and a PV 11 state)
-runs through the same entry point in `test_tx_corpus.py`:
+The gate corpus (`tests/conformance/differential/tx/corpus/`, 11,916 transactions judged by
+11.2.4's `applyTx` at a PV 10 and a PV 11 state; frozen first with oracle image
+`sha256:f75505101b61…` at 11,105, and since M7.4.21d with the pinned e7 image
+`sha256:b6c7702c…`, which gave the same answers on those 11,105) runs through the same entry
+point in `test_tx_corpus.py`:
 
 | | PV 10 | PV 11 |
 |---|---|---|
-| reach `applyTx`, judged by vibe | 7,796 (4,100 accepted, 3,696 rejected) | 7,796 (4,144 accepted, 3,652 rejected) |
+| reach `applyTx`, judged by vibe | 8,607 (4,371 accepted, 4,236 rejected) | 8,607 (4,495 accepted, 4,112 rejected) |
 | disagreements (stage, TxId or `ApplyTxError` bytes) | 0 | 0 |
-| post-`applyTx` `NewEpochState` frozen and equal, byte for byte | 253 | 256 |
+| post-`applyTx` `NewEpochState` frozen and equal, byte for byte | 278 | 287 |
 | undecodable (the decoder agrees on all) | 2,759 | 2,759 |
 | refused by `txMeasure` (the node mempool's, M7.8.9) | 120 | 120 |
 | PlutusV3 kinds, run with M7.4.9b's phase 2: agree, but `plutus_extra_redeemer`'s one `BadTranslation` payload encoder, a strict xfail on M7.8.10 (PLU-1, 20 cases) | 430 | 430 |
@@ -5766,12 +5827,13 @@ not the oracle.
 both in `tick_then_apply` and in `tick_then_reapply` (`test_preview_replay.py`, gated on
 the preview inputs; 14 minutes for both modes). Held off: a mempool vector with a Plutus
 transaction that has a validity interval (the path the system-start fix also repairs);
-a block that Haskell rejects because an `IsValid = False` transaction's scripts pass
-(`PassedUnexpectedly` through BBODY: every frozen block's `IsValid = False` transactions
-really fail, and a node's mempool never forwards one that does not, so it needs a
-hand-built block; the rule itself is checked against Haskell's bytes by the M7.4.9b UTXOS
-vectors, `test_utxos_phase2_matches_haskell.py`'s `pass-invalid` cases);
-ledger events. Nothing on the live path calls the glue before checkpoint C2: wiring it
+ledger events. *Done in M7.0.11g:* a block that Haskell rejects because an
+`IsValid = False` transaction's scripts pass (`PassedUnexpectedly` through BBODY). A
+node's mempool never forwards such a transaction, so the block is hand-built:
+`flag_invalid_script_passes` and `flag_invalid_no_scripts` of the block-only cases,
+frozen from the pinned e7 `apply_block` at PV 10 and 11. vibe gives Haskell's
+`ValidationTagMismatch Phase2Invalid PassedUnexpectedly` (testing guide, "Block-only
+transaction outcomes"). Nothing on the live path calls the glue before checkpoint C2: wiring it
 into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
 
 ### Legacy ledger removal (m7.4.26)

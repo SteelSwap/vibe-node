@@ -39,7 +39,7 @@ flowchart LR
     S -->|"ledger tip + safe zone"| H(["horizon:<br/>past here, no answer yet"])
 ```
 
-vibe-node's era history is a port of the Haskell node's `Ouroboros.Consensus.HardFork.History`: the same era summaries, the same boundary rules down to the picosecond, and the same bytes on the wire when a wallet asks for the history (`GetInterpreter`). It is checked against answers computed by the Haskell code itself, for thousands of slots, epochs and times around every era boundary and the horizon. Until module 3.17 wires it in, the running node still uses the older single-era arithmetic.
+vibe-node's era history is a port of the Haskell node's `Ouroboros.Consensus.HardFork.History`: the same era summaries, the same boundary rules down to the picosecond, and the same bytes on the wire when a wallet asks for the history (`GetInterpreter`). It is checked against answers computed by the Haskell code itself, for thousands of slots, epochs and times around every era boundary and the horizon. Since module 3.17b (built 2026-12-29, merging with the C2 cutover train) the running node uses it for its clock and the forge loop's epochs; the older single-era arithmetic is gone.
 
 ### The node's clock
 
@@ -57,7 +57,23 @@ flowchart LR
     Q -->|no| W["wait until the onset,<br/>then process"]
 ```
 
-Both are ports of the Haskell node (`hardForkBlockchainTime` and `realHeaderInFutureCheck`), with exact time: no floating-point rounding, so a 0.1 s devnet slot boundary falls exactly where the Haskell node puts it. They are checked against the same Haskell-computed era-history answers and against real devnet ledger states (module 3.17a). Module 3.17b replaces the running node's old clock with them; the ChainSync client gains the in-future check in the networking work.
+Both are ports of the Haskell node (`hardForkBlockchainTime` and `realHeaderInFutureCheck`), with exact time: no floating-point rounding, so a 0.1 s devnet slot boundary falls exactly where the Haskell node puts it. They are checked against the same Haskell-computed era-history answers and against real devnet ledger states (module 3.17a). Module 3.17b made the clock the running node's: at start-up, right after it opens its database, the node builds the blockchain time from the era history of its current ledger, exactly as the Haskell node's `runWith` does, and waits there if the network's start time is still in the future. The forger runs on it (see [block production](block-production.md)). The ChainSync client gains the in-future check in the networking work (module 7.13).
+
+```mermaid
+sequenceDiagram
+    participant N as node start-up
+    participant DB as ChainDB
+    participant T as blockchain time
+    participant F as forge thread
+    N->>DB: open (replay to the tip)
+    N->>T: build from the tip's era history,<br/>wait for the system start
+    T-->>N: current slot (or unknown)
+    N->>F: start, on the known slots
+    loop every slot
+        T->>T: read clock, publish slot
+        T-->>F: slot changed
+    end
+```
 
 ## Eras and the Hard Fork Combinator
 

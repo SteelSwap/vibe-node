@@ -20,3 +20,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differ
 [[evidence]]
 label = "Script integrity hash equals the on-chain one on 908 preview transactions (tests/conformance/differential/tx/test_integrity_preview.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_integrity_preview.py"
+
+[[evidence]]
+label = "Whole ApplyTxErr of the 34 min-fee cases, the Conway golden tx's 61 failures included, byte-equal through the mempool and the library (tests/conformance/differential/tx/test_min_fee_full_error.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_min_fee_full_error.py"
+
+[[evidence]]
+label = "G2 missing-witness sub-cases (an unsigned tag-7 registration, committee, DRep and SPO voters, a pool owner) and G7's datum, reference-script and auxiliary-data rules in the gate corpus, judged by the pinned e7 oracle; vibe byte-equal, and dropping any G2 source from getConwayWitsVKeyNeeded fails every case of its kind (tests/conformance/differential/tx/test_tx_corpus.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_tx_corpus.py"

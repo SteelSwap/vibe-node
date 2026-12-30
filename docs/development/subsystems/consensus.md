@@ -16,7 +16,7 @@ ouroboros-consensus (1,973 src functions), ouroboros-consensus-protocol (73 func
 - Chain selection (SelectView, LedgerView)
 - Leader check (VRF)
 - KES key evolution
-- Hard fork combinator (multi-era): era index, history (`Summary`/`Qry`/`EpochInfo`), the `HardForkState` telescope, `ExtLedgerState`, protocol parameters and the blockchain clock. Contracts at their final paths since M7.3.0b; see the [consensus reference](../../node-reference/cardano/consensus/index.md#hard-fork-and-time-contracts-m730b). The `HardForkState` telescope (disk codecs, `reconstructSummary`, `extendToSlot`, `WrongEra`), `ShelleyLedgerState` and the Shelley/Byron transition rules are implemented since M7.3.12 ([reference](../../node-reference/cardano/consensus/index.md#the-hard-fork-telescope-m7312)); the era translations (`CanHardFork`: ledger states, PBFT/TPraos/Praos protocol states, cross-era forecast bounds) since M7.3.15 ([reference](../../node-reference/cardano/consensus/index.md#the-era-translations-m7315)). The blockchain clock (`hardForkBlockchainTime`) and the header-in-future check are implemented as a library since M7.3.17a ([reference](../../node-reference/cardano/consensus/index.md#the-hard-fork-clock-and-the-header-in-future-check-m7317a)); M7.3.17b wires them into the node and deletes `slot_arithmetic.py`
+- Hard fork combinator (multi-era): era index, history (`Summary`/`Qry`/`EpochInfo`), the `HardForkState` telescope, `ExtLedgerState`, protocol parameters and the blockchain clock. Contracts at their final paths since M7.3.0b; see the [consensus reference](../../node-reference/cardano/consensus/index.md#hard-fork-and-time-contracts-m730b). The `HardForkState` telescope (disk codecs, `reconstructSummary`, `extendToSlot`, `WrongEra`), `ShelleyLedgerState` and the Shelley/Byron transition rules are implemented since M7.3.12 ([reference](../../node-reference/cardano/consensus/index.md#the-hard-fork-telescope-m7312)); the era translations (`CanHardFork`: ledger states, PBFT/TPraos/Praos protocol states, cross-era forecast bounds) since M7.3.15 ([reference](../../node-reference/cardano/consensus/index.md#the-era-translations-m7315)). The blockchain clock (`hardForkBlockchainTime`) and the header-in-future check are implemented as a library since M7.3.17a ([reference](../../node-reference/cardano/consensus/index.md#the-hard-fork-clock-and-the-header-in-future-check-m7317a)); since M7.3.17b (built 2026-12-29, C2 cutover train) the node runs on the clock (`hardForkBlockchainTime` built in `runWith`'s order, the forge loop on `knownSlotWatcher`) and `slot_arithmetic.py` is deleted; the ChainSync in-future check is wired by M7.13.
 - Forecasting (ledger views for header validation)
 
 ## Contracts
@@ -233,7 +233,15 @@ Evidence:
   `HeaderStateHistory` cases and the hard fork rules
   (`test_header_state_history.py`, `test_hfc_ann_tip.py`). The Haskell verdicts
   for the mutations (a `validate_header` ledger-oracle op) are pending the
-  oracle image queue, and devnet verification is pending.
+  oracle image queue;
+- Haskell-answered, in CI (m7.3.8f): the block number, slot and previous-hash
+  mutants of the crafted-header injector. A live 11.2.4 victim rejected them
+  with `UnexpectedBlockNo (BlockNo 5) (BlockNo 1005)`, `UnexpectedSlotNo` and
+  `UnexpectedPrevHash` (`infra/devnet/results/m7.3.8-injector/`), and vibe's
+  `validate_header` gives the same constructor (and, for the block number, the
+  same fields) on the same bytes
+  (`tests/conformance/differential/block/test_injector_vibe_offline.py`; see
+  the 3.8b evidence below). The checkpoint mutation has no Haskell answer.
 
 m7.3.8b fills the per-era step: `_era_envelope_checks` builds the
 `EpochInfo` the ledger view implies (`state.epoch_info_precomputed_transition_info`,
@@ -260,8 +268,41 @@ re-serialised header body. Evidence for 3.8b
   `envelope_checks` and `verify_header_integrity` ledger-oracle ops
   (`infra/ledger-oracle/src/LedgerOracle/Envelope.hs`) of the pinned e3 image,
   in `tests/conformance/consensus/test_envelope_oracle.py` (marker `oracle`,
-  never in CI); the hard fork per-era wrapping stays supporting only. Devnet
-  verification is pending.
+  never in CI). Its answers are not committed, so CI does not compare them:
+  `ObsoleteNode`, the limits' fields and the non-minimal `hbBlockNo` twin
+  (KES over the re-encoded body) have no Haskell answer in CI until one
+  oracle run freezes them (held, see the table below);
+- Haskell-answered, in CI (m7.3.8f, audit gap G17):
+  `tests/conformance/differential/block/test_injector_vibe_offline.py` runs
+  vibe over the 21 cases the crafted-header injector served to a live 11.2.4
+  victim and compares each with the victim's recorded answer
+  (`infra/devnet/results/m7.3.8-injector/cases/*/result.json`): the verdict,
+  the block rejected, the stage (decode, header, fetch or ledger, so also
+  whether the block was fetched), the error constructor and the tip. The stages
+  are vibe's library checks in Haskell's order
+  (`vibe.tools.conformance.injector_offline`): the chain-sync client codec;
+  `validateHeader` on the ledger view forecast from the parent's state, as the
+  chain-sync client's `checkValid` does (`ChainSync/Client.hs:1866-1932`); the
+  block-fetch client's point and `blockMatchesHeader` checks
+  (`BlockFetch/Client.hs:252-261`); ChainSel's `tickThenApply`. All 21 agree:
+  `HeaderSizeTooLarge` and `BlockSizeTooLarge` at the header stage, before the
+  block is fetched, the swapped body and the flipped body hash as
+  `BlockFetchProtocolFailureInvalidBody`, the body size + 1 as
+  `WrongBlockBodySizeBBODY`, the truncated KES signature as the codec's
+  `DeserialiseFailure` at byte 856, and the nine Praos constructors of the 3.9b
+  cases. The same test compares vibe with the Haskell victim of the M7.3.8c
+  two-victim run (`infra/devnet/results/m7.3.8c-injector/cases/haskell/`) on
+  every plain-chain case with a frozen verdict: a second Haskell answer for
+  the 21, and the first for `wrong_era_header` (`HardForkEnvelopeErrWrongEra`,
+  the header served in Babbage's envelope), `wrong_era_block`
+  (`BlockFetchProtocolFailureInvalidBody`) and `foreign_tx_ledger`
+  (`LedgersFailure`, the BBODY-level constructor the run's needle names; the
+  innermost ledger failure Haskell logged was not recorded). All 24 agree. The
+  phased cases (forks, ties, the duplicate and rollback chains) need chain-sync
+  client state and chain selection the offline judge does not model, and are
+  refused by it (M7.7.13, VNODE-574). The hard fork per-era wrapping stays
+  supporting only. vibe's live verdict (a vibe victim) waits for the C2
+  cutover.
 
 m7.3.8c (VNODE-646) adds the block wrappers (`mk_shelley_block`,
 `get_header`, with `pHeaderHash` and `pHeaderBodyHash` for both protocol
@@ -405,7 +446,10 @@ Evidence:
 
 Left: the devnet wrong-era block check (M7.3.13c). Both parts of M7.3.13 are
 on main (PRs #253 and #266), and `docs/status/m7.3.13.toml` records the module
-as merged (wave X) until M7.3.13c runs.
+as merged (wave X) until M7.3.13c runs. The M7.3.8c smoke has Haskell's answer
+for both wrong-era cases, and vibe's library checks give the same verdict,
+stage, constructor and tip on those bytes in CI since m7.3.8f
+(`test_injector_vibe_offline.py`, the 3.8b evidence above).
 
 ## The Mithril boot from the snapshot's header state (m7.3.14b)
 
@@ -459,6 +503,244 @@ or `tables` file. On preview, an env-gated test (`VIBE_PREVIEW_AB_DIR`) boots
 from a Haskell 11.2.4 snapshot and checks the header state of a second Haskell
 snapshot at the ImmutableDB tip.
 
+## The Genesis configuration (M7.3.19a, VNODE-784)
+
+The first part of [Genesis mode](../genesis-mode.md): the configuration every
+Genesis component reads, built as cardano-node 11.2.4 builds it. Nothing reads
+it yet, and the start-up refusal of `GenesisMode` stays until M7.3.19e.
+
+```mermaid
+flowchart LR
+  L["legacy config.json<br/>LowLevelGenesisOptions"] -->|"FromJSON GenesisConfigFlags<br/>Orphans.hs:49-59"| F["GenesisConfigFlags"]
+  E["envelope config.json<br/>Consensus.LowLevelGenesisOptions"] -->|"same parse (Q7)<br/>CardanoConfigAdapter.hs:282-295"| F
+  F --> M{"ConsensusMode<br/>POM.hs:957-963"}
+  M -->|GenesisMode| G["mkGenesisConfig (Just flags)"]
+  M -->|PraosMode| P["mkGenesisConfig Nothing<br/>(everything off)"]
+  G --> NC["NodeConfiguration.genesis_config"]
+  P --> NC
+```
+
+| Haskell | vibe |
+|---|---|
+| `GenesisConfigFlags`, `defaultGenesisConfigFlags` (consensus `Node/Genesis.hs:76-99`) | `node/genesis_config.py`: `GenesisConfigFlags`, `DEFAULT_GENESIS_CONFIG_FLAGS` |
+| `mkGenesisConfig`, `enableGenesisConfigDefault`, `disableGenesisConfig` (`Genesis.hs:101-190`) | `mk_genesis_config`, `ENABLE_GENESIS_CONFIG_DEFAULT`, `DISABLE_GENESIS_CONFIG` |
+| `GenesisConfig`, `LoEAndGDDConfig`, `LoEAndGDDParams` (`Genesis.hs:55-73, 192-198`) | `GenesisConfig`, `LoEAndGDDEnabled`/`LoEAndGDDDisabled`, `LoEAndGDDParams` |
+| `ChainSyncLoPBucketConfig`, `CSJConfig` (`ChainSync/Client.hs:187-233`), `HistoricityCutoff` (`Client/HistoricityCheck.hs:117-120`) | the same names in `node/genesis_config.py`, which the LoP, CSJ and historicity modules (M7.7.14, M7.7.15) import |
+| `FromJSON GenesisConfigFlags` (cardano-node `Orphans.hs:49-59`) | `pom.genesis_config_flags` |
+| `makeNodeConfiguration`'s `mGenesisConfigFlags` (`POM.hs:957-963`) | `pom.make_node_configuration`: `NodeConfiguration.genesis_config` is always a `GenesisConfig`, disabled in Praos mode |
+
+What `GenesisMode` with no `LowLevelGenesisOptions` gives, which is what the
+official mainnet, preview and preprod files give: LoE and GDD on with a 1 s GDD
+rate limit, CSJ on with jumps of 4320 slots, the LoP bucket on with 100 000
+tokens leaking at 500 per second, and a historicity cutoff of 133 200 s. The
+last two values and the jump size are the same on every network.
+
+Behaviour copied as Haskell has it:
+
+- **The options are parsed in every mode.** POM decodes `LowLevelGenesisOptions`
+  even in Praos mode (`POM.hs:409-410`), so a malformed object stops a Praos
+  configuration too; only `makeNodeConfiguration` drops the flags. Before this
+  part vibe kept the object as an unchecked dict.
+- **`BlockFetchGracePeriod` is dead.** It reaches `gcBlockFetchConfig` and
+  nothing else: the node runs `defaultBlockFetchConfiguration`'s constant 10 s
+  in both modes (consensus `Node.hs:981`).
+- **Times are exact.** `DiffTime` values are picoseconds, floored as `Pico`'s
+  `fromRational` floors, and `BucketRate` is an exact `Fraction`.
+
+The envelope dialect gets its flags from cardano-config, which is not vendored.
+vibe applies the legacy parse there too; open question Q7 on the design page
+measures the 11.2.4 binary to confirm the envelope's defaults.
+
+Evidence: `packages/vibe-cardano/tests/node/test_genesis_config.py`, hand-traced
+from the lines above (not Haskell answers). The Haskell answers are M7.0.16's T9
+vectors; `tests/conformance/genesis/test_genesis_config_vectors.py` reads them
+and skips as pending evidence until they are frozen.
+
+## The Genesis State Machine library (m7.3.19b)
+
+The GSM decides whether the node counts as caught up. That answer feeds the
+ledger-state judgement the peer governor and block-fetch read, the snapshot
+delay, and (in Genesis mode) the Limit on Eagerness. M7.3.19b ports Haskell's
+`Ouroboros.Consensus.Node.GSM` (ouroboros-consensus `88ae3dbc`, GSM.hs:86-605)
+into `vibe.cardano.node.gsm` as a library. No kernel thread runs it yet: the
+node still records `PreSyncing` once at boot, and wiring is M7.3.19c, after the
+C2 train merges. The design and the rest of Genesis mode are in
+[Genesis mode](../genesis-mode.md#23-gsm-gsm181-437).
+
+```mermaid
+stateDiagram-v2
+  [*] --> PreSyncing: no marker, or the marker's tip is too old
+  [*] --> CaughtUp: marker present and the tip young enough
+  PreSyncing --> Syncing: isHaaSatisfied
+  Syncing --> PreSyncing: HAA lost (checked first, same transaction)
+  Syncing --> CaughtUp: some peer, every peer idle, no better candidate
+  CaughtUp --> PreSyncing: after the 20 min hold, tip older than 20 min + bonus
+```
+
+| Haskell (GSM.hs) | vibe (`node/gsm.py`) | Notes |
+|---|---|---|
+| `DurationFromNow`, `CandidateVersusSelection`, `GsmView`, `GsmEntryPoints` (:86-179) | the same names | `After` carries exact `Fraction` seconds |
+| `initializationGsmState` (:181-207) | `initialization_gsm_state` | a too-old marker is removed |
+| `gsmStateToLedgerJudgement` (:211-215) | `gsm_state_to_ledger_judgement` | |
+| `realGsmEntryPoints` (:231-437) | `real_gsm_entry_points` | the mutual recursion is a loop; the `orElse` is one STM body (Q9) |
+| `blockWhileCaughtUp` bonus (:320-342) | one `randint(0, 300)` per CaughtUp stay | Python's `random.Random`, not `StdGen`: the bonus *values* differ |
+| `realDurationUntilTooOld` (:467-502) | `real_duration_until_too_old` | takes a synchronous `system_time_current`; `clock_system_time_current` builds one on the clock |
+| `realMarkerFileView`, `markerFile` (:514-556) | `real_marker_file_view`, `MARKER_FILE` | `CaughtUpMarker` on the `gsm` mount |
+| `TraceGsmEvent` and its tracing (consensus `Tracing/Consensus.hs:2097-2167`) | `GsmEvent*`, `gsm_event_namespace`/`_severity`/`_for_machine`/`_metric` | `Consensus.GSM.*` namespaces, `LeaveCaughtUp` at Warning |
+
+**Timing.** Every wait (the `minCaughtUpDuration` hold, the age timeout, the
+`threadDelay maxBound` of a node with no age limit) goes through
+`vibe.core.timer` with an optional clock, so the tests drive it with the
+simulated clock of M7.2.14 ([Simulated time](../../reference/testing.md#simulated-time-m7214)).
+In production the clock argument is left out and the real clock is used.
+
+**Evidence.** `packages/vibe-cardano/tests/node/test_gsm_state_machine.py`
+runs the GSM in a port of the Haskell test's rig (`setupGsm` and `perform`,
+`Test/Consensus/GSM.hs:160-185`, :445-490; now
+`vibe.cardano.testing.gsm_harness`). Its expected states are traced by hand
+through GSM.hs, and each test cites the lines: the `prop_yield_regression`
+flicker, the write-then-mark and unmark-then-write order, the 8 s hold to the
+millisecond, the bonus drawn once per stay and reused on a re-arm, HAA loss
+winning over caught-up in one transaction, a non-intersecting candidate
+blocking, and the marker file on disk. A Hypothesis test runs a port of the
+Haskell test's model (`Model`, `transition`, `fixupModelState`) against the
+GSM. These are a second opinion, not Haskell answers. The Haskell answers come
+from M7.0.16 (VNODE-801): `realGsmEntryPoints` under IOSim on the generator's
+action sequences. `tests/conformance/genesis/test_gsm_vectors.py` replays them
+through the same rig, and is skipped as pending evidence until the file is
+frozen.
+
+## The Genesis density disconnector, pure part (M7.3.20a, VNODE-790)
+
+In GenesisMode the node does not select past k blocks beyond the youngest
+header that every peer's candidate agrees on. That limit is the Limit on
+Eagerness (LoE). The Genesis density disconnector (GDD) moves it. It computes
+the LoE fragment from the candidates, then disconnects the peers whose
+chains are sparser than another peer's in the Genesis window after the LoE
+tip. Once a sparse peer is gone, the candidates agree further, and the LoE
+and the selection move on. Part a is the pure core. Part b (M7.3.20b) adds
+the watcher thread, its traces and a thread-safe kill. Nothing in the running
+node calls it yet. The whole plan is on the [Genesis mode](../genesis-mode.md)
+page.
+
+```mermaid
+flowchart LR
+  C["candidates, one per peer<br/>(csCandidate)"] --> S["shared_candidate_prefix<br/>cut after the immutable tip,<br/>strip the common prefix"]
+  S --> L["LoE fragment<br/>(immutable tip .. youngest shared header)"]
+  S --> X["each peer's suffix after it"]
+  L --> W["Genesis window:<br/>succ(LoE tip slot) .. + sgen"]
+  X --> D["density_disconnect<br/>DensityBounds per peer"]
+  W --> D
+  ST["ChainSync states<br/>(csLatestSlot, csIdling)"] --> D
+  D --> K["losing peers"]
+```
+
+Haskell: `Ouroboros.Consensus.Genesis.Governor` (ouroboros-consensus 88ae3dbc,
+`Genesis/Governor.hs`) and `stripCommonPrefix` from
+`Ouroboros.Consensus.Util.AnchoredFragment`.
+
+| Haskell | vibe |
+|---|---|
+| `stripCommonPrefix` (Util/AnchoredFragment.hs:250-282) | `consensus/util/anchored_fragment.py` `strip_common_prefix` |
+| `sharedCandidatePrefix` (Governor.hs:294-315) | `consensus/genesis/governor.py` `shared_candidate_prefix` |
+| `DensityBounds` (Governor.hs:343-352) | `DensityBounds` |
+| `densityDisconnect` (Governor.hs:377-501) | `density_disconnect` |
+
+`strip_common_prefix` sits in the consensus utility module, as Haskell's
+does. The design table named `network/anchored_fragment.py`, but that is the
+port of ouroboros-network's `AnchoredFragment`, which has no such function.
+
+The rules, each pinned by a test (`packages/vibe-cardano/tests/consensus/test_genesis_governor.py`):
+
+- **The LoE fragment** is the common prefix of the candidates' suffixes after
+  the immutable tip, and it is anchored there. If a candidate does not reach
+  the immutable tip, such as a new peer's `Empty AnchorGenesis`, it counts as
+  empty at the immutable tip. That pins the LoE.
+- **The window** runs from `succWithOrigin (headSlot loe)`, for `sgen` slots.
+  A peer's bounds count the headers of its suffix inside the window. A header
+  past the window, in the suffix or only in `csLatestSlot` (a header beyond
+  the forecast horizon), closes the window.
+- **A peer is skipped** when it has no ChainSync state, or when
+  `csLatestSlot` is `SNothing`. Its candidate still shapes the LoE.
+- **Four guards, in Haskell's order**, decide if `peer0` loses to `peer1`:
+  1. `peer0` idles, or has sent a header past the LoE, or has one past the
+     window.
+  2. The two clipped fragments differ in their **oldest** point.
+  3. `peer1` offers strictly more than k headers, or `peer0` is complete
+     (`lb0 == ub0`).
+  4. `lb1 >= (lb0 if idling0 else ub0)`. Equal density is enough to lose, so
+     two disagreeing peers with equal, complete density both lose.
+- **Who is safe.** One peer alone is never disconnected. A lagging peer on
+  the same chain as another has an empty suffix, whose oldest point is the
+  LoE tip. Guard 1 keeps it only while it is not idling. This corrects an
+  earlier line on the Genesis mode page.
+- **Order.** The losing peers come in the order of the suffixes, without
+  duplicates (`nubOrd`).
+
+Tests:
+
+- **Hand traces.** These are vibe's reading of each cited line, plus the
+  worked example of Note [Chain disagreement]. They are not Haskell answers.
+- **A property.** `prop_densityDisconnectStatic`'s statement: some peer
+  goes, never the honest one. It runs on a simpler generator than Haskell's
+  `genChains`: a full-density honest chain and strictly sparser forks.
+- **The frozen Haskell answers.** `sharedCandidatePrefix` and
+  `densityDisconnect` runs from the M7.0.16 `genesis-traces` image will be
+  replayed by `tests/conformance/consensus/test_gdd_vectors.py`. It is
+  pending until VNODE-801 freezes them.
+
+## Genesis evidence: the genesis-traces oracle (M7.0.16)
+
+The Genesis components ([Genesis mode](../genesis-mode.md): the GSM, the GDD,
+LoE, LoP, CSJ, Genesis block fetch, the trusted-state rule and the
+configuration) are checked against Haskell's own answers. Those answers come
+from one oracle image, `genesis-traces`
+(`infra/ledger-oracle/genesis-traces/`, `infra/ledger-oracle/README.md`
+"Genesis traces"). It was Elder's Q6 decision. The image links the
+cardano-node 11.2.4 build plan and compiles Haskell's own Genesis test
+modules next to an exporter. The exporter runs the library code on JSON
+inputs, or on inputs drawn by Haskell's test generators from fixed seeds:
+
+```mermaid
+flowchart LR
+  subgraph image["genesis-traces image (11.2.4 build plan)"]
+    lib["linked libraries<br/>GSM.hs, Genesis/Governor.hs,<br/>LeakyBucket.hs, Decision/Genesis.hs,<br/>cardano-diffusion Governor/Types.hs,<br/>Node/Genesis.hs"]
+    tests["Haskell's own tests<br/>consensus-diffusion-test (50 modules),<br/>LeakyBucket/Tests.hs"]
+    exp["exporter subcommands<br/>config, leaky-bucket, gsm, gdd,<br/>outbound-state, fetch-genesis, peer-sim"]
+    tests --> exp
+    lib --> exp
+  end
+  py["vibe.tools.oracle.genesis_traces<br/>(inputs, pinned image only)"] -->|JSON lines| exp
+  exp -->|answers| vec["tests/conformance/vectors/genesis/*.jsonl<br/>+ .meta.json"]
+  vec --> consumer["tests/conformance/genesis/<br/>test_genesis_traces_vectors.py"]
+  vec --> lanes["the Genesis library lanes' replays<br/>(19a, 19b, 20a, 14a, 15a, 16a, 17a)"]
+```
+
+| Family | Haskell code | Feeds |
+| --- | --- | --- |
+| `config` | `mkGenesisConfig` after cardano-node's `FromJSON GenesisConfigFlags` (Orphans.hs:49-59, copied verbatim) and POM.hs's Genesis steps | M7.3.19a |
+| `leaky-bucket-*` | `LeakyBucket` under IOSim, the bucket test's actions and model | M7.7.14a |
+| `gsm-*` | `realGsmEntryPoints` under IOSim, the GSM test's `GsmView`, model and generator | M7.3.19b |
+| `gdd-*` | `sharedCandidatePrefix`, `densityDisconnect` | M7.3.20a |
+| `outbound-state` | `readAssociationMode`, `outboundConnectionsState` | M7.7.17a |
+| `fetch-genesis` | `fetchDecisionsGenesisM` in IOSim | M7.7.16a |
+| `peer-sim` | every Genesis `TestSuite` scenario through the peer simulator, with the CSJ roles and events | M7.7.15a, and later the whole-node runs |
+
+**Status (2026-12-29).** The image is written but not built: the exporter
+has not been compiled yet. It builds only on the devnet host
+(`infra/ledger-oracle/scripts/build_genesis_traces.sh`, through
+`infra/devnet/devnet-run`). Until it is built and its ID pinned, no vector
+file exists. The consumer test skips as pending evidence (VNODE-801), and
+`tests/conformance/vectors/genesis/README.md` documents every family's
+fields. `packages/vibe-tools/tests/oracle/test_genesis_traces.py` checks
+offline what the image will compile:
+
+- the source manifests and every cited line equal `vendor/` at the pins;
+- the five export-list edits are the only edits;
+- the copied cardano-node instance is verbatim;
+- the input generators are deterministic and meet the Haskell
+  preconditions.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 
@@ -476,9 +758,9 @@ Work in the two consensus lanes that is known but held, as of 2026-12-24. Every 
 
 | Held item | Why it is held | Owner | Unblocked when |
 |---|---|---|---|
-| 3.8b: the devnet check (crafted headers against a live 11.2.4 node: `UnexpectedBlockNo`, `UnexpectedSlotNo`, `UnexpectedPrevHash`, `HeaderSizeTooLarge`, `BlockSizeTooLarge`, the swapped body). Haskell's verdicts for crafted envelopes (`envelope_checks`, `verify_header_integrity`) agree on the e3 image pinned by PR #263. The injector serves them to a live node (M7.3.8, first run `infra/devnet/results/m7.3.8-injector/`, Haskell's class for every case); M7.3.8c adds the vibe victim, prepared chains (deep forks, duplicates, invalid blocks) and the two-victim judge | the judged N5 run; vibe's verdicts are final only after C2 | VNODE-645 (M7.3.8b), In Progress | the N5 run under the lock |
+| 3.8b: the devnet check (crafted headers against a live 11.2.4 node: `UnexpectedBlockNo`, `UnexpectedSlotNo`, `UnexpectedPrevHash`, `HeaderSizeTooLarge`, `BlockSizeTooLarge`, the swapped body). Haskell's verdicts for crafted envelopes (`envelope_checks`, `verify_header_integrity`) agree on the e3 image pinned by PR #263 (live, not in CI). The injector serves them to a live node (M7.3.8, first run `infra/devnet/results/m7.3.8-injector/`, Haskell's class for every case); M7.3.8c adds the vibe victim, prepared chains (deep forks, duplicates, invalid blocks) and the two-victim judge. Since m7.3.8f vibe's library checks give the first run's Haskell verdict, stage, constructor and tip on all 21 of its cases in CI (`test_injector_vibe_offline.py`). Also held: freezing the `envelope_checks` and `verify_header_integrity` answers of `test_envelope_oracle.py` into a committed file, so CI compares `ObsoleteNode`, the limits' fields and the non-minimal `hbBlockNo` twin; it needs one run of the pinned e3-or-later ledger-oracle image (Docker, the devnet host) | the judged N5 run; vibe's verdicts are final only after C2; the oracle freeze needs an oracle run | VNODE-645 (M7.3.8b), In Progress | the N5 run under the lock; one ledger-oracle run with a freeze option for `test_envelope_oracle.py` |
 | ~~3.8c: `block_matches_header` and `verify_block_integrity`~~ Done: merged in wave H (PR #266) | | VNODE-646 (M7.3.8c) | done |
-| 3.9b, the live-chain half: (a) every header of the last 3 or more preview and preprod epochs against `db-analyser --store-ledger` at the final slot (**preview done in wave R and the PV 11 preview tail in wave R2**, see below; preprod held); (b) the crafted mutations (truncated KES signature, foreign VRF output, OCert counter +2 and −1, KES period past `maxKESEvo`, unregistered VRF key) against a live 11.2.4 node, with the same `PraosValidationErr` constructor; (c) `docs/status/m7.3.9.toml`. Built on branch `m7.3.9b-praos-header-evidence` with Haskell-forged data that needs no ops: the replay harness (`vibe.tools.oracle.praos_header_replay`), run on a six-epoch Conway chain `db-synthesizer` forged from the pinned 11.2.4 binaries (`infra/devnet/scripts/praos_header_chain.py`). All 161 headers validate from `Origin` through the hard fork `tick`/`update`, every one of the seven db-analyser `HeaderState`s (one per epoch plus the final slot) is equal byte for byte, every ledger view equals the e4 oracle's `protocolLedgerView`, and ten mutation checks get their own constructor (`tests/conformance/consensus/test_praos_header_replay.py`). The 3.9 cleanup is done (`validate_ocert`, `OCertFailure`, `OCertError` deleted and retired; `test_praos_prtcl_forecast.py` deleted, its cases covered by `test_nonce.py` and the 3.3 preview replay; `slot_to_kes_period` and `test_header_mutation.py` were already gone) | (a) preview and its post-May-2026 (PV 11 / van Rossem) tail are done; preprod needs an ImmutableDB Elder provides; the harness takes it unchanged (`test_live_chain_last_epochs_replay_equals_db_analyser[preprod]` skips naming VNODE-683 until `VIBE_PREPROD_HEADER_REPLAY` names one). (b) needs a live node under the devnet lock. (c) waits for (a) and (b) | VNODE-683 (M7.3.9b), Backlog; (b) with the devnet lane M7.0.6 | (a) Elder provides the ImmutableDBs and runs db-analyser on the devnet host; (b) a devnet run; (c) after both |
+| 3.9b, the live-chain half: (a) every header of the last 3 or more preview and preprod epochs against `db-analyser --store-ledger` at the final slot (**preview done in wave R and the PV 11 preview tail in wave R2**, see below; preprod held); (b) the crafted mutations (truncated KES signature, foreign VRF output, OCert counter +2 and −1, KES period past `maxKESEvo`, unregistered VRF key) against a live 11.2.4 node, with the same `PraosValidationErr` constructor; (c) `docs/status/m7.3.9.toml`. Built on branch `m7.3.9b-praos-header-evidence` with Haskell-forged data that needs no ops: the replay harness (`vibe.tools.oracle.praos_header_replay`), run on a six-epoch Conway chain `db-synthesizer` forged from the pinned 11.2.4 binaries (`infra/devnet/scripts/praos_header_chain.py`). All 161 headers validate from `Origin` through the hard fork `tick`/`update`, every one of the seven db-analyser `HeaderState`s (one per epoch plus the final slot) is equal byte for byte, every ledger view equals the e4 oracle's `protocolLedgerView`, and ten mutation checks get their own constructor (`tests/conformance/consensus/test_praos_header_replay.py`). The 3.9 cleanup is done (`validate_ocert`, `OCertFailure`, `OCertError` deleted and retired; `test_praos_prtcl_forecast.py` deleted, its cases covered by `test_nonce.py` and the 3.3 preview replay; `slot_to_kes_period` and `test_header_mutation.py` were already gone) | (a) preview and its post-May-2026 (PV 11 / van Rossem) tail are done; preprod needs an ImmutableDB Elder provides; the harness takes it unchanged (`test_live_chain_last_epochs_replay_equals_db_analyser[preprod]` skips naming VNODE-683 until `VIBE_PREPROD_HEADER_REPLAY` names one). (b) needs a live node under the devnet lock; the injector's smoke run has Haskell's half (all but `KESAfterEndOCERT`, which the re-signing chain cannot build), and vibe's library checks give the same constructor on those cases in CI (`test_injector_vibe_offline.py`, m7.3.8f), so what (b) still needs is vibe's live verdict. (c) waits for (a) and (b) | VNODE-683 (M7.3.9b), Backlog; (b) with the devnet lane M7.0.6 | (a) Elder provides the ImmutableDBs and runs db-analyser on the devnet host; (b) a devnet run; (c) after both |
 | 3.11b's held remainder. Built (branch `m7.3.11b-ledger-view-live`, VNODE-709): the kernel's `ledger_view` on one held `ExtLedgerState`, the Mithril boot feeding it, the exact `PoolDistr` of epoch e+1 (compared with Haskell's `ledgerViewForecastAt` and `protocolLedgerView` on the devnet snapshots) and the float-sigma cleanup. Held: (1) ~~the future-branch slots of `test_ledger_view_forecast_vectors.py` (TICKF)~~ done in M7.3.11: every row of that test runs under the HFC-completed config, `protocolLedgerView` across the boundary on vibe's own hard-fork tick, and the forge's next-epoch view has TICKF's parameters on the PV 10 to 11 devnet boundaries; (2) exactness from the second epoch after the held state (the boundary hook's input is the legacy stake copy); (3) the range exit of a ledger state that block application advances (decision D-I2, [gap](../../specs/gaps/consensus.md#consensus-the-forge-loops-ledger-view-is-the-forecast-from-the-ledger-state-at-bcprevpoint)); (4) the chain-sync client's ledger view; (5) cross-era forecasts (the empty-DB feed is built by 3.16) | (1) done; (2) M7.4.23a, M7.4.15b, per-block application; (3) M7.4.25 / M7.6.9; (4) M7.7.13; (5) M7.3.18 | (1) M7.4.24 (VNODE-581); (2) M7.4.23a, M7.4.15b, M7.4.25, M7.6.9 (VNODE-566); (3) M7.4.25, M7.6.9 (VNODE-566); (4) M7.7.13; (5) VNODE-585 | each owner lands |
 | The KES agent client (`PraosCredentialsAgent`, `mkDynamicHotKey`), mlocked and explicitly erased KES key memory, and the erased key Haskell keeps when `updateKES` fails | NEW items, not part of the M7 repair; kept as gaps | VNODE-639, Backlog (low) | the planning pass for NEW items, or earlier if the Haskell node at claim time needs the agent |
 | CPH-14 and FORGE-5: the forge loop's KES-expiry exit and early forging | the hot key (3.10) is a library until the forge port calls it | VNODE-580 (M7.3.10) with M7.8.15 (VNODE-579) | 8.15 calls the hot key, and a devnet KES-period run |
@@ -558,8 +840,8 @@ PV sub-totals of the 3.9b preview evidence: PV 10, wave R's 8,814 headers of epo
 | 3.13c: the devnet wrong-era block check. The cases are in the M7.3.8c injector (`wrong_era_header`, `wrong_era_block`; `infra/devnet/README.md`, "Prepared-chain injector") | the judged run | no card yet (on VNODE-516) | the `m7.int.c2` rehearsal |
 | 3.14b's held remainder: the live comparison of a Mithril start with a Haskell 11.2.4 node's `query protocol-state` and `protocolVersion` on a fresh preview (and preprod) Mithril copy with no `volatile/` blocks. Built (branch `m7.3.14b-snapshot-header-state`): the fold's deletion; since the M7.6.9d cutover the boot from the snapshot `HeaderState` is the LedgerDB's `initialize`, and 3.14b's checks (LIVE-8 included) run on it against Haskell snapshots offline and on preview. The two EPOCH-10 xfails in `test_mithril_nes.py` are not 3.14's: they are to be re-owned to M7.4.19 with the `snapshot_codec` switch (milestones.md held row; `divergences/ledger-state.toml` still names the m7.3.14 branch until the ledger lane moves them). A preprod Haskell A/B snapshot pair for the env-gated replay test belongs to the same check (the Byron offset on real data) | needs the preview host's sync to finish, a fresh Mithril copy and a preprod download | VNODE-523 (M7.3.14) | the preview host's sync finishes |
 | 3.15: the devnet checks (the `PraosState` at slot 0 against `cardano-cli query protocol-state`, the Babbage-to-Conway `NewEpochState` against the oracle dump after the devnet fork epoch), the golden `LedgerState_Byron` row, and the module's status file. Done offline: all 11 `translate_era` / `translate_chain_dep_state` rows agree byte for byte (frozen since M7.4.15a), the 5 `translate_era` diff counts agree, no translated state keeps an `UndecodedTerm`, and the 18 datum and script probes (`datum_memo_probes.json`) give Haskell's bytes or refusal offset | no devnet; the Byron row needs the Byron ledger codec (M7.4.27, DEFER-LOW) | VNODE-530 (M7.3.15), In Progress; devnet lane M7.0.6 with 3.16's capture | a devnet run with 3.16's capture; M7.4.27 for the Byron row |
-| 3.16's held remainder. Built (branch `m7.3.16-cardano-initial-state`, VNODE-540, closes BHFC-7): `protocol_info_cardano` and the genesis `ExtLedgerState` (Byron `genesisUtxo` for `nonAvvmBalances`, `injectInitialExtLedgerState`, the current era's `injectIntoTestState` including the pre-Conway ones, `seedInitialStakeSnapshots`), fed to the kernel on an empty database; the two `shelley_initialfunds_neg_coin` start-up xfails pass; equal to the Haskell devnet snapshot at slot 1349. 3.16b (VNODE-746, interim, Elder-approved): `run.py` seeds the legacy stake copy from `pInfoInitLedger` on an empty database, so epoch 2's sigma is Haskell's (rewards from epoch 3 held off with M7.4.23a / M7.4.15b / M7.4.25 / M7.6.9). 3.16c (VNODE-746, Elder's decision of 2026-12-26, deliberate divergence): the forge fails closed where its stake is not provably Haskell's (`NodeKernel.leader_stake_unproven`): it leads only in the held state's epoch and the next one (epochs 0 and 1 of a genesis start, the snapshot's two after a Mithril start), never on the legacy copy, and treats every other slot as not its own (one `forge.FailClosed` warning per epoch); the gate and the seed go together at C2. Held: (1) the 48 h devnet sync from slot 0 next to both Haskell nodes; (2) ~~the `init_ext_ledger_state` oracle op (direct `pInfoInitLedger` check, skipped test)~~ done offline by M7.4.18's byte-equal block-0 state and tables (`test_genesis_block0_state.py`); (3) AVVM balances (`makeRedeemAddress`); (4) Byron-from-genesis replay; (5) the `run.py` file order with 3.14b and 3.17b | (1) the devnet lane (devnet window 8); (2) done; (3) M7.4.27; (4) DEFER-LOW; (5) 3.14b and 3.17b merge main after 3.16 | (1) VNODE-540; (2) VNODE-540; (3) VNODE-584; (4) VNODE-584; (5) VNODE-523, VNODE-684 | each owner lands |
-| 3.17b: `SlotClock` and `SlotConfig` replaced by the HFC `BlockchainTime`, the epoch call sites swapped, `slot_arithmetic.py` deleted; moving `byronEraParams`/`shelleyEraParams` out of the live HFC test (VNODE-550 follow-up) | file order on `run.py`, `kernel.py` and `forge_loop.py` | VNODE-684 (M7.3.17b), Backlog | M7.3.14 and M7.3.16 merge |
+| 3.16's held remainder. Built (branch `m7.3.16-cardano-initial-state`, VNODE-540, closes BHFC-7): `protocol_info_cardano` and the genesis `ExtLedgerState` (Byron `genesisUtxo` for `nonAvvmBalances`, `injectInitialExtLedgerState`, the current era's `injectIntoTestState` including the pre-Conway ones, `seedInitialStakeSnapshots`), fed to the kernel on an empty database; the two `shelley_initialfunds_neg_coin` start-up xfails pass; equal to the Haskell devnet snapshot at slot 1349. 3.16b (VNODE-746, interim, Elder-approved): `run.py` seeds the legacy stake copy from `pInfoInitLedger` on an empty database, so epoch 2's sigma is Haskell's (rewards from epoch 3 held off with M7.4.23a / M7.4.15b / M7.4.25 / M7.6.9). 3.16c (VNODE-746, Elder's decision of 2026-12-26, deliberate divergence): the forge fails closed where its stake is not provably Haskell's (`NodeKernel.leader_stake_unproven`): it leads only in the held state's epoch and the next one (epochs 0 and 1 of a genesis start, the snapshot's two after a Mithril start), never on the legacy copy, and treats every other slot as not its own (one `forge.FailClosed` warning per epoch); the gate and the seed go together at C2. Held: (1) the 48 h devnet sync from slot 0 next to both Haskell nodes; (2) the `init_ext_ledger_state` oracle op (direct `pInfoInitLedger` check, skipped test); (3) AVVM balances (`makeRedeemAddress`); (4) Byron-from-genesis replay; (5) the `run.py` file order with 3.14b and 3.17b | (1) the devnet lane; (2) Elder's image order; (3) M7.4.27; (4) DEFER-LOW; (5) 3.14b and 3.17b merge main after 3.16 | (1) VNODE-540; (2) VNODE-540; (3) VNODE-584; (4) VNODE-584; (5) VNODE-523, VNODE-684 | each owner lands |
+| ~~3.17b: `SlotClock` and `SlotConfig` replaced by the HFC `BlockchainTime`, the epoch call sites swapped, `slot_arithmetic.py` deleted; moving `byronEraParams`/`shelleyEraParams` out of the live HFC test (VNODE-550 follow-up)~~ Built 2026-12-29 on `m7.3.17b-hardfork-time-wiring` (C2 cutover train, after 6.9d): the node creates `hardForkBlockchainTime` in `runWith`'s order, the forge loop runs on `knownSlotWatcher btime`, FORGE-6 gates 3/4 read epochs from `epochInfoLedger`; `slot_arithmetic.py`, `SlotClock`, `NodeConfig.slot_length`/`epoch_length` deleted; the live HFC test uses the node's era params. Held: the preprod/preview epoch and `wallclockToSlot` checks and the preprod Mithril `PraosState` tick (ops data), and the devnet InFutureCheck (moved to 7.13) | the `m7.int.c2` rehearsal, then merge; the 3.14b dependency (PR #307) | VNODE-684 (M7.3.17b), In Progress | the rehearsal passes and Elder merges |
 | M7.3.12's devnet era-transition check (R3) | no devnet; 3.12 stays *merged* | VNODE-512 (M7.3.12) | a devnet run |
 | The chain-order view read through the legacy header decoder | interim | M7.6.9 (VNODE-566) | the ChainDB cutover |
 | ~~Conway's next-epoch parameters read by projection from the undecoded gov state~~ Done in M7.4.3b: the codec types a Conway gov state at load, so the accessors read the typed record; the projection is left only for a store-held `StoredPulserGovState` (every field decoded at load) and an explicitly built `UndecodedGovState`. The pre-Conway `ShelleyGovState` read stays held (milestones, S0/S4) | ~~the gov state is not typed in the `NewEpochState` codec~~ | M7.4.3b (VNODE-777) | done |

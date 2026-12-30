@@ -68,3 +68,11 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vector
 [[evidence]]
 label = "M7.0.11e (EVID-4): capture records naming the pinned devnet-init build for the db-synthesizer chain and the forks' environment (devnet-conway-chain/chain.meta.json, devnet-conway-forks/capture.meta.json)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/block/devnet-conway-chain/chain.meta.json"
+
+[[evidence]]
+label = "M7.0.11f: strict compare_verdicts (whole path and every failure spine to the leaf, every error's arguments) and the ChainSel trace events and written flag compared after every chain-selection step"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/conformance/blockdiff.py"
+
+[[evidence]]
+label = "M7.0.11g: 29 block-only cases (G13, G18, the blocks-body cheap list) at PV 10 and PV 11, 58 e7 apply_block verdicts compared strictly through ExtLedgerApplyBlock: verdict, stage, path, every failure and argument, tip and digests; 56 agree in full, the 2 flag_valid_script_fails rows wait only on PlutusFailure's message (PLU-1, M7.8.10)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/block/test_block_only_cases.py"
