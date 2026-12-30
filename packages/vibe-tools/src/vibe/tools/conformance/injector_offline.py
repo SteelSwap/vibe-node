@@ -60,7 +60,12 @@ from pathlib import Path
 from typing import Any
 
 from vibe.tools.conformance import injector_cases as C
-from vibe.tools.conformance.blockdiff import LedgerSinkState, LibraryExtLedgerSink, vibe_err_path
+from vibe.tools.conformance.blockdiff import (
+    LedgerSinkState,
+    LibraryExtLedgerSink,
+    VibeVerdict,
+    vibe_err_path,
+)
 from vibe.tools.devnet.injector import Block, Case, Tag, cbor_encode
 
 __all__ = [
@@ -224,6 +229,30 @@ class OfflineJudge:
                 return OfflineVerdict(i, last, r.stage, r.constructor, r.path, r.error)
             applied, last = key, b.hash
         return OfflineVerdict(None, last)
+
+    def state_before(self, case: Case, index: int) -> LedgerSinkState:
+        """The ledger state ``case.blocks[index]`` extends: block 0's snapshot, then ``blocks[1:index]``.
+
+        Each earlier block is applied in full by ChainSel's ``tickThenApply`` (no
+        header-stage check: every one is an honest block of the re-signing chain).
+        """
+        state = self._start
+        for b in case.blocks[1:index]:
+            v = self._sink.apply(state, b.raw, "validate")
+            if not v.accepted:
+                raise ValueError(f"{case.name}: block #{b.block_no} is not an honest parent")
+            assert isinstance(v.state, LedgerSinkState)
+            state = v.state
+        return state
+
+    def ext_ledger_apply(self, state: LedgerSinkState, raw: bytes) -> VibeVerdict:
+        """ChainSel's apply of a disk block alone: ``tickThenApply`` of ``ExtLedgerState``.
+
+        No chain-sync, decode or fetch stage: what ChainSel's ``validateFork``
+        does with a block that reached the ChainDB (the forker,
+        Storage/LedgerDB/Forker.hs:440; ``applyHelper``, Ledger/Extended.hs:288-302).
+        """
+        return self._sink.apply(state, raw, "validate")
 
     def _judge(self, state: LedgerSinkState, b: Block, tip: list[Any]) -> LedgerSinkState:
         hdr = self._decode_header(b, tip)

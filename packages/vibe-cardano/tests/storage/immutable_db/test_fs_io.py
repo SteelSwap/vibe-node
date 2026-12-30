@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import errno
 import inspect
+import os
 
 import pytest
 
@@ -36,7 +37,13 @@ from vibe.cardano.storage.fs.api import (
     mk_fs_path,
     with_file,
 )
-from vibe.cardano.storage.fs.io import IoHasFS, io_has_fs, io_to_fs_error_type
+from vibe.cardano.storage.fs.io import (
+    IoHasBlockIO,
+    IoHasFS,
+    io_has_block_io,
+    io_has_fs,
+    io_to_fs_error_type,
+)
 from vibe.cardano.testing.fakes.fs import SimHasFS
 
 P = mk_fs_path(["f"])
@@ -52,6 +59,50 @@ def test_io_has_fs_implements_exactly_the_record() -> None:
     )
     assert _methods(IoHasFS) == record
     assert len(record) == 24
+
+
+def test_io_has_block_io_implements_the_synchronisation_fields() -> None:
+    fields = sorted(
+        n
+        for n, v in vars(fs_api.HasBlockIO).items()
+        if not n.startswith("_") and inspect.isfunction(v)
+    )
+    assert fields == ["h_synchronise", "synchronise_directory"]
+    assert _methods(IoHasBlockIO) == fields
+
+
+def test_io_has_block_io_fsyncs_the_file_and_the_directory(tmp_path, monkeypatch) -> None:
+    """``hSynchronise`` fsyncs the handle's file; ``synchroniseDirectory`` the directory."""
+    fs = io_has_fs(MountPoint(str(tmp_path)))
+    bio = io_has_block_io(fs)
+    (tmp_path / "d").mkdir()
+    synced: list[tuple[int, int]] = []
+    real = os.fsync
+
+    def fsync(fd: int) -> None:
+        st = os.fstat(fd)
+        synced.append((st.st_dev, st.st_ino))
+        real(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    with with_file(fs, P, AppendMode(AllowExisting.MUST_BE_NEW)) as h:
+        h_put_all(fs, h, b"x")
+        bio.h_synchronise(h)
+    bio.synchronise_directory(mk_fs_path(["d"]))
+    bio.synchronise_directory(mk_fs_path([]))
+
+    def ino(p) -> tuple[int, int]:
+        return (p.stat().st_dev, p.stat().st_ino)
+
+    assert synced == [ino(tmp_path / "f"), ino(tmp_path / "d"), ino(tmp_path)]
+    with pytest.raises(FsError) as err:
+        bio.synchronise_directory(mk_fs_path(["missing"]))
+    assert err.value.fs_error_type is FsErrorType.FS_RESOURCE_DOES_NOT_EXIST
+    closed = fs.h_open(P, ReadMode())
+    fs.h_close(closed)
+    with pytest.raises(FsError) as err:
+        bio.h_synchronise(closed)
+    assert err.value.fs_error_type is FsErrorType.FS_ILLEGAL_OPERATION
 
 
 def test_paths() -> None:

@@ -3,14 +3,18 @@
 The vectors (``tests/conformance/vectors/genesis/csj-governor/``) are to hold
 scripted runs of ouroboros-consensus 88ae3dbc's ``Jumping`` functions
 (``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/Jumping.hs``)
-over a ``ChainSyncClientHandleCollection`` under IOSim, as the M7.0.16
-``genesis-traces`` image (VNODE-801) will export them: every operation of a
-script and, after it, the instruction or trace it gave and every peer's
-jumping state, next jump, jump info and candidate. This test runs
+over a ``ChainSyncClientHandleCollection`` under IOSim (T1(e) on the
+Genesis mode page): every operation of a script and, after it, the
+instruction or trace it gave and every peer's jumping state, next jump, jump
+info and candidate. This test runs
 :mod:`vibe.cardano.network.chainsync_jumping` on the same scripts and
-compares every step. Until the vectors are frozen it is pending
-(``pending_evidence``); the hand-traced unit tests are
-``packages/vibe-cardano/tests/network/test_chainsync_jumping.py``.
+compares every step. The pinned M7.0.16 ``genesis-traces`` image (VNODE-801)
+has no such subcommand, so the replay stays pending (``pending_evidence``);
+the hand-traced unit tests are
+``packages/vibe-cardano/tests/network/test_chainsync_jumping.py``. What the
+frozen ``peer-sim`` family does give this library is checked at the end of
+this module: every CSJ event the upstream peer simulator traced is one of
+this library's events.
 
 The exporter format this consumer reads (one JSON object per line)::
 
@@ -44,6 +48,7 @@ The exporter format this consumer reads (one JSON object per line)::
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -82,6 +87,7 @@ from vibe.cardano.network.chainsync_jumping import (
     RotatedDynamo,
     RunNormally,
     SentJumpInstruction,
+    TraceCsjReason,
     make_context,
     next_instruction,
     on_await_reply,
@@ -95,6 +101,7 @@ from vibe.cardano.network.chainsync_jumping import (
 )
 from vibe.cardano.node.gsm import GsmState
 from vibe.core.stm import TVar, atomically
+from vibe.tools.oracle import genesis_traces as G
 
 REPO = Path(__file__).resolve().parents[3]
 VECTORS = REPO / "tests/conformance/vectors/genesis/csj-governor"
@@ -103,8 +110,9 @@ META = VECTORS / "traces.meta.json"
 pytestmark = pytest.mark.conformance
 
 PENDING = (
-    "M7.0.16 (VNODE-801): the genesis-traces image's csj-governor export "
-    "(Jumping.hs functions over a handle collection under IOSim) is not frozen yet"
+    "M7.0.16 (VNODE-801): the pinned genesis-traces image has no csj-governor "
+    "subcommand (T1(e): Jumping.hs functions over a handle collection under IOSim); "
+    "no frozen family carries the Jumping operation sequences"
 )
 
 
@@ -336,3 +344,119 @@ def test_csj_governor_replays_haskell() -> None:
                 assert got == expected, f"case {record['case']['id']} step {i} ({op})"
             cases += 1
     assert cases == meta["coverage"]["cases"]
+
+
+# ---------------------------------------------------------------------------
+# The peer simulator's CSJ events (M7.0.16 peer-sim family)
+# ---------------------------------------------------------------------------
+#
+# The frozen peer-sim records (tests/conformance/vectors/genesis/peer-sim_*.jsonl)
+# keep every ``TraceCsjEvent`` the node under test traced, as Haskell's
+# ``show`` of ``TraceEventCsj`` (Jumping.hs:1083-1099 at the pin, ``deriving
+# Show``). They are whole-client runs (M7.7.15b's T2/T7 evidence), so this
+# library cannot replay them; what it can check is that every event Haskell
+# emitted is one of this library's events, with the same constructor, the
+# same fields and the same reason, by reading each one into
+# :mod:`vibe.cardano.network.chainsync_jumping`'s types and writing it back.
+
+_PEER = r"(?:HonestPeer|AdversarialPeer) \d+"
+#: A ``Maybe peer`` in argument position: ``Nothing`` or ``(Just (HonestPeer 1))``.
+_MAYBE_PEER = rf"(?:Nothing|\(Just \((?:{_PEER})\)\))"
+_REASON = r"\w+"
+_POINT = (
+    r"Point Origin|Point \(At \(Block \{blockPointSlot = SlotNo (?P<slot>\d+), "
+    r"blockPointHash = \(testHashFromList \[(?P<hash>[\d,]*)\]\)\}\)\)"
+)
+
+
+def _maybe_peer(s: str) -> str | None:
+    return None if s == "Nothing" else s.removeprefix("(Just (").removesuffix("))")
+
+
+def _show_maybe_peer(p: str | None) -> str:
+    return "Nothing" if p is None else f"(Just ({p}))"
+
+
+def _show_point(p: PointOrOrigin) -> str:
+    if isinstance(p, Origin):
+        return "Point Origin"
+    hs = ",".join(str(b) for b in p.hash)
+    return (
+        f"Point (At (Block {{blockPointSlot = SlotNo {p.slot}, "
+        f"blockPointHash = (testHashFromList [{hs}])}}))"
+    )
+
+
+def csj_event_of_show(s: str) -> Any:
+    """Read Haskell's ``show`` of one ``TraceEventCsj`` into this library's event."""
+    if s == "BlockedOnJump":
+        return BlockedOnJump()
+    if s == "InitializedAsDynamo":
+        return InitializedAsDynamo()
+    if m := re.fullmatch(rf"BecomingObjector ({_MAYBE_PEER})", s):
+        return BecomingObjector(_maybe_peer(m[1]))
+    if m := re.fullmatch(rf"NoLongerDynamo ({_MAYBE_PEER}) ({_REASON})", s):
+        return NoLongerDynamo(_maybe_peer(m[1]), TraceCsjReason(m[2]))
+    if m := re.fullmatch(rf"NoLongerObjector ({_MAYBE_PEER}) ({_REASON})", s):
+        return NoLongerObjector(_maybe_peer(m[1]), TraceCsjReason(m[2]))
+    if m := re.fullmatch(rf"SentJumpInstruction \(({_POINT})\)", s):
+        if m["slot"] is None:
+            return SentJumpInstruction(ORIGIN)
+        h = bytes(int(x) for x in m["hash"].split(",")) if m["hash"] else b""
+        return SentJumpInstruction(Point(slot=int(m["slot"]), hash=h))
+    raise AssertionError(f"not a TraceEventCsj this library has: {s!r}")
+
+
+def show_csj_event(ev: Any) -> str:
+    """Haskell's derived ``show`` of one of this library's CSJ events."""
+    match ev:
+        case BlockedOnJump():
+            return "BlockedOnJump"
+        case InitializedAsDynamo():
+            return "InitializedAsDynamo"
+        case BecomingObjector(previous=p):
+            return f"BecomingObjector {_show_maybe_peer(p)}"
+        case NoLongerDynamo(new_dynamo=p, reason=r):
+            return f"NoLongerDynamo {_show_maybe_peer(p)} {r.value}"
+        case NoLongerObjector(new_objector=p, reason=r):
+            return f"NoLongerObjector {_show_maybe_peer(p)} {r.value}"
+        case SentJumpInstruction(point=p):
+            return f"SentJumpInstruction ({_show_point(p)})"
+    raise AssertionError(f"not a CSJ event: {ev!r}")
+
+
+def test_peer_sim_csj_events_are_this_librarys_events() -> None:
+    """Every ``TraceCsjEvent`` of every frozen peer-sim record reads into
+    :mod:`~vibe.cardano.network.chainsync_jumping`'s events and writes back to
+    the same text: the constructors, their fields and the ``TraceCsjReason``
+    values are Haskell's (Jumping.hs:1083-1099).
+    """
+    keys = G.load(G.PEER_SIM.keys_path.read_bytes())
+    seen: set[str] = set()
+    reasons: set[TraceCsjReason] = set()
+    events = 0
+    for k in keys:
+        for r in G.load(G.PEER_SIM.key_path(k["key"]).read_bytes()):
+            if r["discarded"]:
+                continue
+            for e in r["events"]:
+                if e["event"] != "Csj":
+                    continue
+                assert re.fullmatch(_PEER, e["peer"]), e
+                ev = csj_event_of_show(e["csj"])
+                assert show_csj_event(ev) == e["csj"], (k["name"], r["case"], e)
+                seen.add(type(ev).__name__)
+                if isinstance(ev, NoLongerDynamo | NoLongerObjector):
+                    reasons.add(ev.reason)
+                events += 1
+    # The frozen records exercise every constructor and both reasons.
+    assert seen == {
+        "BlockedOnJump",
+        "InitializedAsDynamo",
+        "BecomingObjector",
+        "NoLongerDynamo",
+        "NoLongerObjector",
+        "SentJumpInstruction",
+    }
+    assert reasons == set(TraceCsjReason)
+    assert events == 1396

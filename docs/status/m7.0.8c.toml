@@ -1,0 +1,29 @@
+module = "m7.0.8c"
+vnode = "VNODE-488"
+state = "merged"
+closes = []
+summary = "Decode-edge probes for the ledger oracle's decode op (coverage-audit gap G3, both directions). Answers frozen (2026-12-30, and again the same day over gate corpus v3 after M7.4.21d's #349) with the pinned ledger-oracle 11.2.4-e7 image (sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173), op decode, on the devnet host: 8,323 accepted, 22,230 rejected, 0 exceptions; a second ask gave the same 30,553 answers, and the 27,347 answers of the first freeze are unchanged. vibe agrees with Haskell on every request (accept/reject, and the TxId on acceptance): no finding. 15,640 cases, 30,553 decode requests (generator v2). The four G3 probes: redeemer record lengths in both encodings (wire-113, M7.1.10), every address header byte in an output (both forms) and a withdrawal and every network nibble in the collateral return, a pool reward account, a proposal return and a treasury withdrawal (wire-104, M7.1.8), duplicate metadata keys top-level and nested to depth 8 in the three auxiliary-data forms (wire-109, M7.1.11), the IsValid segment under tag 258/259/30 on six Alonzo-and-later blocks (blocks-body-12, M7.1.12). Then the audit's section 4.1 generic structural edits (vibe.tools.conformance.structural_mutators) on one accepted case of each of the 100 corpus kinds Haskell accepted, 96 per kind stratified by edit (9,587 of 26,990 candidates; the manifest records per kind and edit what the cap left out), with 4,385 body edits again re-signed (92 kinds), and the GenTx envelope under every era index (645). Each transaction is asked as tx and as n2c-gentx. tests/conformance/test_decode_edge_vectors.py checks the inputs rebuild byte for byte and compares vibe's verdict and TxId with Haskell's per group and per kind (answers.jsonl.gz and meta.json, which names the image)."
+
+[[evidence]]
+label = "the decode-edge inputs and their manifest (tests/conformance/vectors/oracle-decode/edges/)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/oracle-decode/edges/manifest.json"
+
+[[evidence]]
+label = "the generator and its freeze command (vibe.tools.oracle.decode_edge_vectors)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-tools/src/vibe/tools/oracle/decode_edge_vectors.py"
+
+[[evidence]]
+label = "the offline checks and the strict vibe-vs-Haskell comparison through the node's decoders (N2C codec, Conway GenTx payload decoder, registered strict block decoder): verdict, TxId, GenTx failure offset and envelope/block failure text agree on all 30,553 requests; the transaction's own failure text is the fork's, 16 strict xfails (VNODE-686)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/test_decode_edge_vectors.py"
+
+[[evidence]]
+label = "Haskell's frozen answers and their provenance (meta.json: image ID, op, input hashes)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/oracle-decode/edges/meta.json"
+
+[[evidence]]
+label = "the N2C codec's failure text fixed to cborg's Show DeserialiseFailure (offset and escapes), found by these probes (run_decoder)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/src/vibe/cardano/network/node_to_client/_cbor_codec.py"
+
+[[evidence]]
+label = "the fork failure-text gap entries, with the decode-edge counts (gaps/serialization.md)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/specs/gaps/serialization.md"

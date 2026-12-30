@@ -12,11 +12,15 @@ ChainDB (:class:`~vibe.tools.conformance.blockdiff.ChainSelLoESink`, the
 node's ``openChainDB`` with ``cdbsLoE`` set) after every operation: the tip,
 the invalid set and the ``ChainSelectionLoEDebug`` events.
 
-**The Haskell answers do not exist yet.** They come from the M7.0.16
-genesis-traces oracle image (VNODE-801), frozen as
-``tests/conformance/vectors/chaindb/loe-scenarios.jsonl``. Until then the
-comparison tests are ``pending_evidence`` (skipped, naming M7.0.16; they fail
-once the file is committed while the mark is still there). What runs now is vibe-only: the
+**The Haskell answers do not exist yet.** They need the ledger-oracle
+ChainDB session with an LoE TVar and the three operations above (T3), frozen
+as ``tests/conformance/vectors/chaindb/loe-scenarios.jsonl``. The pinned
+M7.0.16 genesis-traces image (VNODE-801) has no ChainDB session, and none of
+its frozen families (``tests/conformance/vectors/genesis/``) carries these
+scenarios: its ``peer-sim`` runs are whole-node simulations, not ChainDB
+operation sequences. Until then the comparison tests are ``pending_evidence``
+(skipped; they fail once the file is committed while the mark is still
+there). What runs now is vibe-only: the
 scenario builder and codec, and vibe's sink on a few scenarios checked
 against hand-traced consequences of the Haskell code (cited at each check),
 which are **not** Haskell answers.
@@ -63,9 +67,9 @@ K = 5
 PENDING_LOE_VECTORS = pytest.mark.pending_evidence(
     path="tests/conformance/vectors/chaindb/loe-scenarios.jsonl",
     reason=(
-        "VNODE-801 (M7.0.16): Haskell's LoE answers come from the genesis-traces oracle "
-        "image's ChainDB session with an LoE TVar (ops set_loe, trigger_reprocess, restart); "
-        "not recorded yet"
+        "VNODE-801 (M7.0.16): Haskell's LoE answers need the ledger-oracle ChainDB session "
+        "with an LoE TVar (ops set_loe, trigger_reprocess, restart; T3); the pinned "
+        "genesis-traces image has no ChainDB session and no frozen family carries them"
     ),
 )
 
@@ -247,7 +251,7 @@ def test_vibe_loe_sink_on_a_linear_fork(
 
 
 # ---------------------------------------------------------------------------
-# vibe against Haskell (skipped until M7.0.16's vectors exist)
+# vibe against Haskell (skipped until T3's loe-scenarios.jsonl exists)
 # ---------------------------------------------------------------------------
 
 

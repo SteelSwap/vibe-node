@@ -51,7 +51,12 @@ the block path goes live only through plan module 6.9 at checkpoint C2 (§2.4,
 view, then the header state), then the **ledger rules**, then
 ``validateHeader`` (envelope, then the protocol's ``updateChainDepState``),
 then the Peras step (a no-op in 11.2.4). A block both the ledger and the
-header reject is :class:`ExtValidationErrorLedger`.
+header reject is :class:`ExtValidationErrorLedger`. So a header claiming more
+than ``maxBlockBodySize`` over a smaller body is BBODY's
+``WrongBlockBodySizeBBODY`` here; Haskell names ``BlockSizeTooLarge`` for it
+only because its ChainSync client validates the header first (``checkValid``,
+MiniProtocol/ChainSync/Client.hs:1914-1933) and never fetches the block
+(the injector's ``rs_block_size``, M7.3.8j; vibe's client checks are M7.7.13's).
 
 **The block** (``getHeader``, plan module 3.8e). The functions take a raw
 :class:`CardanoBlock`, a decoded hard fork block (``era_index`` and the era's

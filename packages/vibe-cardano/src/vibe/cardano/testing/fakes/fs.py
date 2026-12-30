@@ -1,7 +1,8 @@
 """``SimHasFS``: an in-memory :class:`~vibe.cardano.storage.fs.api.HasFS`.
 
-A port in spirit of fs-sim's ``simHasFS``/``simErrorHasFS`` (fs-sim 0.4.1.0,
-the version pinned with fs-api 0.4.0.0): files and directories live in
+A port in spirit of fs-sim's ``simHasFS``/``simErrorHasFS`` (fs-sim 0.5.0.1,
+the version cardano-node 11.2.4 builds with fs-api 0.4.0.0,
+``infra/ledger-oracle/cabal.project.freeze``): files and directories live in
 memory, every operation raises :class:`~vibe.cardano.storage.fs.api.FsError`
 the way the mock file system does, and an optional ``errors`` hook injects a
 failure before any operation, for crash and corruption tests of the storage
@@ -12,6 +13,19 @@ name in snake case (``"h_put_some"``, ``"h_open"``, ...) and returns an
 :class:`~vibe.cardano.storage.fs.api.FsErrorType` to raise, or ``None``.
 fs-sim's richer stream-of-errors model (partial writes, corrupted reads) is
 not ported; tests that need it can corrupt :attr:`SimHasFS.files` directly.
+
+:class:`SimBlockIO` adds blockio's two synchronisation fields
+(:class:`~vibe.cardano.storage.fs.api.HasBlockIO`) over a :class:`SimHasFS`
+and a power-cut model, in the spirit of LazyFS (the devnet's crash file
+system): :meth:`SimBlockIO.power_cut` puts the file system back to what was
+made durable. A file's bytes are durable once its handle is synchronised; a
+directory entry (a file's or a subdirectory's, its creation, removal or
+rename) once its directory is synchronised. With ``keep_entries=True`` every
+entry survives the cut and only unsynchronised bytes are lost, as with LazyFS,
+which keeps metadata and drops un-fsynced data pages; with
+``keep_entries=False`` unsynchronised entries are lost too. Real file systems
+may do either, or a mix; tests should check both. There is no fs-sim
+counterpart (fs-sim 0.5.0.1 models no crash).
 
 A test that uses this fake never counts as verified against Haskell.
 """
@@ -35,7 +49,7 @@ from vibe.cardano.storage.fs.api import (
     SeekMode,
 )
 
-__all__ = ["SimHasFS"]
+__all__ = ["SimBlockIO", "SimHasFS"]
 
 type _P = tuple[str, ...]
 
@@ -276,3 +290,86 @@ class SimHasFS:
             return self.h_put_some(h, bytes(buf[buf_offset : buf_offset + count]))
         finally:
             f.offset = saved
+
+
+class SimBlockIO:
+    """``HasBlockIO[int]`` (``h_synchronise``, ``synchronise_directory``) over a :class:`SimHasFS`.
+
+    It records what is durable and can cut the power (:meth:`power_cut`).
+    Everything in ``fs`` when it is built counts as durable. File contents
+    are tracked per file object (an inode), so a renamed file keeps the bytes
+    synchronised under its old name. The ``SimHasFS`` ``errors`` hook is
+    consulted with ``"h_synchronise"`` and ``"synchronise_directory"``.
+    """
+
+    def __init__(self, fs: SimHasFS) -> None:
+        self.fs = fs
+        self.syncs: list[tuple[str, _P]] = []  # every synchronisation, in order
+        self._all_durable()
+
+    def _all_durable(self) -> None:
+        """Make the file system's present state the durable one."""
+        # inode (the file's bytearray, by id) -> its durable bytes; the
+        # bytearray is kept alive by ``_inodes`` so that its id is never reused
+        self._inodes: dict[int, bytearray] = {}
+        self._data: dict[int, bytes] = {}
+        # the durable directory tree: directories, and file name -> inode
+        self._dirs: set[_P] = set(self.fs.dirs)
+        self._entries: dict[_P, int] = {}
+        for p, b in self.fs.files.items():
+            self._entries[p] = self._remember(b)
+            self._data[id(b)] = bytes(b)
+
+    def _remember(self, b: bytearray) -> int:
+        self._inodes[id(b)] = b
+        return id(b)
+
+    def h_synchronise(self, h: Handle[int]) -> None:
+        f = self.fs._file(h, "h_synchronise")
+        b = self.fs.files[f.path]
+        self._data[self._remember(b)] = bytes(b)
+        self.syncs.append(("h_synchronise", f.path))
+
+    def synchronise_directory(self, path: FsPath) -> None:
+        self.fs._inject("synchronise_directory", path)
+        p = path.fs_path_to_list
+        if p not in self.fs.dirs:
+            raise self.fs._fail(FsErrorType.FS_RESOURCE_DOES_NOT_EXIST, path, "no such directory")
+
+        def child(q: _P) -> bool:
+            return len(q) == len(p) + 1 and q[: len(p)] == p
+
+        self._dirs = {d for d in self._dirs if not child(d)} | {
+            d for d in self.fs.dirs if child(d)
+        }
+        self._entries = {q: i for q, i in self._entries.items() if not child(q)}
+        for q, b in self.fs.files.items():
+            if child(q):
+                self._entries[q] = self._remember(b)
+        self.syncs.append(("synchronise_directory", p))
+
+    def power_cut(self, *, keep_entries: bool) -> None:
+        """Lose everything not synchronised; every handle is gone.
+
+        ``keep_entries``: every current entry survives with its durable bytes
+        (empty if never synchronised), LazyFS-style; otherwise only the
+        synchronised entries survive (a directory whose parent did not
+        survive is lost with everything under it).
+        """
+        fs = self.fs
+        if keep_entries:
+            files = {p: bytearray(self._data.get(id(b), b"")) for p, b in fs.files.items()}
+            dirs = set(fs.dirs)
+        else:
+            dirs = {()}
+            for d in sorted(self._dirs, key=len):
+                if d and d[:-1] in dirs:
+                    dirs.add(d)
+            files = {
+                p: bytearray(self._data.get(i, b""))
+                for p, i in self._entries.items()
+                if p[:-1] in dirs
+            }
+        fs.files, fs.dirs = files, dirs
+        fs._handles.clear()
+        self._all_durable()  # what survived is, by definition, durable
