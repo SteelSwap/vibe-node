@@ -151,6 +151,15 @@ INPUTS: Mapping[str, str] = {
         "pinned cardano-cli read, which no build can re-derive (M7.1.2b; its "
         "verification key is tied by meta.json beside it)"
     ),
+    "tests/conformance/vectors/ledger/v1v2-context/cases.jsonl": (
+        "M7.5.9d's PlutusV1/V2 context cases: transactions vibe-tools builds and signs "
+        "(v1v2_context_cases --write-inputs), the oracle's input, not Haskell output; "
+        "Haskell's answers go to answers.jsonl beside it, covered by meta.json"
+    ),
+    "tests/conformance/vectors/ledger/v1v2-context/inputs.meta.json": (
+        "the manifest of those inputs (seed, sources, the corpus pre-states they are "
+        "judged on); it names no image because no Haskell has answered yet"
+    ),
 }
 """Path prefixes under the evidence roots that hold inputs, with the reason."""
 
