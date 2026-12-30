@@ -480,12 +480,14 @@ def std_with_checked_db[A](
     The marker is checked first, before ``lock`` is created, because a
     directory with no marker must be empty. ``db_path`` is the database root
     (Haskell passes ``immutableDbPath``, the root when all DBs share one path).
+    The ``DbRootFS`` is also the marker's ``HasBlockIO``: vibe fsyncs a new
+    marker, Haskell does not (``db_marker`` module docstring).
 
     Haskell: ``stdWithCheckedDB`` (Node.hs:822-848).
     """
     mount_point = MountPoint(str(db_path))
     has_fs = DbRootFS(mount_point)
-    error = check_db_marker(has_fs, mount_point, network_magic)
+    error = check_db_marker(has_fs, mount_point, network_magic, has_fs)
     if error is not None:
         raise error
     with with_lock_db(mount_point):
