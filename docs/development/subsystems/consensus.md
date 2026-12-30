@@ -610,10 +610,15 @@ winning over caught-up in one transaction, a non-intersecting candidate
 blocking, and the marker file on disk. A Hypothesis test runs a port of the
 Haskell test's model (`Model`, `transition`, `fixupModelState`) against the
 GSM. These are a second opinion, not Haskell answers. The Haskell answers come
-from M7.0.16 (VNODE-801): `realGsmEntryPoints` under IOSim on the generator's
-action sequences. `tests/conformance/genesis/test_gsm_vectors.py` replays them
-through the same rig, and is skipped as pending evidence until the file is
-frozen.
+from M7.0.16 (VNODE-801): `realGsmEntryPoints` under IOSim, frozen as
+`tests/conformance/vectors/genesis/gsm-run.jsonl` (7 hand cases) and
+`gsm-gen.jsonl` (300 draws of the test's generator).
+`tests/conformance/genesis/test_gsm_vectors.py` replays every row through the
+same rig under `SimClock`. On all 307 rows it matches Haskell exactly: the
+state and marker after each of the 2239 actions, what each read returned, the
+clock, the final state, and the whole event log (5779 entries). The log holds
+each `TraceGsmEvent` as Haskell's `show`, with its time and its place between
+the rig's begin and end markers.
 
 ## The Genesis density disconnector, pure part (M7.3.20a, VNODE-790)
 

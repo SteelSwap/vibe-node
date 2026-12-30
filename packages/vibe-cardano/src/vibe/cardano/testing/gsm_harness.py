@@ -81,6 +81,9 @@ class Rig:
     )
     min_caught_up: Fraction = THRASH_LIMIT
     events: list[Any] = field(default_factory=list)
+    #: ``(simulated time in seconds, event)`` for every traced event: T's
+    #: ``push`` reads ``getMonotonicTime`` as it records (T:388-391).
+    timed_events: list[tuple[Fraction, Any]] = field(default_factory=list)
     calls: list[tuple[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -131,8 +134,13 @@ class Rig:
             is_haa_satisfied=lambda tx: self.is_haa(frozenset(tx.read(self.var_states)), tx),
         )
 
+    def _trace(self, ev: Any) -> None:
+        """The rig's tracer (``mkTracer $ push varEvents . EvGsm``, T:165): the event and its time."""
+        self.timed_events.append((self.sim.now, ev))
+        self.events.append(ev)
+
     def start(self) -> None:
-        gsm = real_gsm_entry_points((lambda s: s, self.events.append), self.view(), self.sim)
+        gsm = real_gsm_entry_points((lambda s: s, self._trace), self.view(), self.sim)
         entry = (
             gsm.enter_pre_syncing
             if self.initial is LedgerStateJudgement.TOO_OLD
