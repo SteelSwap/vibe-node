@@ -1512,6 +1512,16 @@ def judge(
 # ---------------------------------------------------------------------------
 
 
+def _module_id(s: str) -> str:
+    """``--landed``'s value: a plan module ID exactly as a case's ``pending``
+    spells it. A misspelt one (``m7.7.13``, ``M7.7.13,``) would match no case
+    and silently keep its rejection expected-pending, so it is refused.
+    """
+    if not _MODULE_ID.fullmatch(s):
+        raise argparse.ArgumentTypeError(f"{s!r} is not a module ID such as M7.7.13")
+    return s
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python3 -m vibe.tools.devnet.injector")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1546,6 +1556,7 @@ def main(argv: list[str] | None = None) -> int:
         "--landed",
         action="append",
         default=[],
+        type=_module_id,
         metavar="MODULE",
         help="a pending module that has landed (repeatable): its cases are judged, "
         "not expected-pending",

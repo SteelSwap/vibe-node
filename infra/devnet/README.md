@@ -2625,7 +2625,8 @@ Environment: `INJECTOR_VICTIMS` (default `haskell vibe`), `INJECTOR_CASES`
 or the step's arguments (default all), `INJECTOR_TIMEOUT` (seconds per case,
 default 150), `INJECTOR_AFTER_C2=1`, `INJECTOR_LANDED` (space-separated
 module IDs whose pending cases are judged, e.g. `INJECTOR_LANDED=M7.7.13`;
-passed as `--landed M7.7.13`). The judge reads each case's pending module
+passed as `--landed M7.7.13`; a value that is not a module ID, such as
+`m7.7.13` or `M7.7.13,`, stops the judge with exit 2). The judge reads each case's pending module
 from `tests/conformance/vectors/injector/cases.json` (`--cases`).
 
 Records, in the step's `$DEVNET_LOG_DIR`: `summary.json` (`verdict`,

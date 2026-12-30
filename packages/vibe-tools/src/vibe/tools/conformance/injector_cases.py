@@ -157,7 +157,7 @@ each by where Haskell rejects and whether vibe's C2 path reaches that check:
 * ``dup_header_repeat``: ``pending = "M7.7.13"`` (chain-sync client header
   validation, VNODE-574). Haskell refuses the repeated header only in the
   ChainSync client: ``checkValid`` (Client.hs:1900-1933) runs
-  ``HeaderStateHistory.validateHeader`` (HeaderStateHistory.hs:227-245) on
+  ``HeaderStateHistory.validateHeader`` (HeaderStateHistory.hs:227-247) on
   the candidate, whose tip is already block 5, and ``validateEnvelope``
   (HeaderValidation.hs:377-380) throws ``UnexpectedBlockNo (BlockNo 6)
   (BlockNo 5)``; the client disconnects with ``HeaderError``. The block is
@@ -680,7 +680,7 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
     # (ChainSel.hs:436-438). See "Pending modules" in the module docstring.
     add("dup_header_repeat", _MODULE_3_8C,
         f"blocks 0-{t}, then block {t}'s header again", t + 1, [], "reject",
-        f"{CSC}:1900-1933 checkValid; {HSH}:227-245 validateHeader; {HV}:377-380 "
+        f"{CSC}:1900-1933 checkValid; {HSH}:227-247 validateHeader; {HV}:377-380 "
         "validateEnvelope", "header",
         ("UnexpectedBlockNo",), phases=[[*a5, t]], holds=[[0, t + 1]], tip=t,
         pending=_PENDING_CHAIN_SYNC_HEADERS)  # fmt: skip

@@ -1324,6 +1324,17 @@ def test_the_judge_cli_reads_pending_from_the_case_file(tmp_path: Path) -> None:
     assert doc["counts"]["expected-pending"] == 0 and doc["counts"]["fail"] == 2
 
 
+@pytest.mark.parametrize("bad", ["m7.7.13", "M7.7.13,", "7.7.13", "M7.7.13 M7.7.14", ""])
+def test_the_judge_refuses_a_misspelt_landed_module(tmp_path: Path, bad: str) -> None:
+    """A ``--landed`` value that is no module ID would match no case's
+    ``pending`` and leave its rejection silently expected-pending: refused.
+    """
+    with pytest.raises(SystemExit) as e:
+        I.main(["judge", "--out", str(tmp_path), "--landed", bad])
+    assert e.value.code == 2
+    assert not (tmp_path / "summary.json").exists()
+
+
 # ---------------------------------------------------------------------------
 # vibe's log
 # ---------------------------------------------------------------------------
