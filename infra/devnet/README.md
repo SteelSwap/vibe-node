@@ -99,6 +99,90 @@ The header protocol version comes from the node, not the genesis.
 Every profile rewrites the topologies so that each node's local roots are the
 other two compose services on port 3001.
 
+### KES knobs
+
+`--slots-per-kes-period N` and `--max-kes-evolutions N` (through
+`DEVNET_INIT_ARGS`, on any profile) set the Shelley genesis
+`slotsPerKESPeriod` and `maxKESEvolutions`, which create-env leaves at 129600
+and 60. cardano-testnet 11.2.4 has no create-env flag for either, so
+`init_env.py` patches them into the generated genesis and recomputes
+`ShelleyGenesisHash`, as the profiles do for `protocolVersion`. A short period
+and few evolutions let a run reach the end of a key's life (the KES-period run
+of CPH-14 and FORGE-5):
+
+```bash
+DEVNET_INIT_ARGS='--slots-per-kes-period 20 --max-kes-evolutions 4' \
+    docker compose -f infra/devnet/docker-compose.yml -p vibe-devnet up -d
+```
+
+Values the Haskell node refuses are refused before create-env runs: a
+`maxKESEvolutions` above 64 (the node's start-up `validateGenesis`, with its
+`describeValidationErr` text; `Sum6KES` has 64 periods) and a
+`slotsPerKESPeriod` of 0 (header validation calls `error` on it). `devnet.json`
+records the values the genesis carries as `slots_per_kes_period` and
+`max_kes_evolutions`, the battery runner's `requires` key names. The opcerts
+create-env issues start at KES period 0 whatever the period length.
+
+### Era triggers (`--era-trigger ERA=EPOCH`)
+
+`cardano-testnet` forks every era at epoch 0. `init_env.py --era-trigger
+ERA=EPOCH` (repeatable, `conway` and `conway-experimental` profiles only)
+rewrites the `TestXHardForkAtEpoch` keys of the configuration's `Testing`
+section for Shelley through Conway, so the devnet starts in an earlier era and
+forks into each later one at the given epoch. Pass it through
+`DEVNET_INIT_ARGS`:
+
+```bash
+# Babbage from slot 0, Conway from epoch 2 (slot 1000 at the default 500-slot epochs):
+DEVNET_INIT_ARGS='--era-trigger conway=2'
+# Allegra from slot 0, then Mary, Alonzo, Babbage and Conway at epochs 1-4:
+DEVNET_INIT_ARGS='--era-trigger mary=1 --era-trigger alonzo=2 --era-trigger babbage=3 --era-trigger conway=4'
+```
+
+The rules (`scripts/init_env.py`, module docstring, with the Haskell
+citations):
+
+- Shelley stays at epoch 0; there is no Byron start. Eras not named fork at
+  epoch 0 and must come before every named era with a non-zero epoch, so
+  every era after the first staged one is named. Epochs never decrease, and
+  two eras share an epoch only at 0, because the second would leave an empty
+  era (the HFC's `invariantSummary` refuses one).
+- **Protocol version.** The Shelley genesis keeps 10.0, cardano-testnet's
+  Conway value, in every staging. An epoch trigger leaves the protocol
+  version alone: Babbage to Conway copies it (`upgradeConwayPParams`), so the
+  genesis value is the one the Conway ledger has after the fork. A
+  starting-era value such as Babbage's 8.0 would put Conway below its lowest
+  version, 9. Conway's `HeaderProtVerTooHigh` check (header major above the
+  ledger major + 1, `bbodyTransition`) runs only when the network is Mainnet.
+  The devnet's Shelley genesis says `Testnet`, so a lower PV would not halt
+  the chain, but it would still be wrong. The rework plan's N4 note said
+  otherwise; this rule corrects it. With 10.0 the earlier eras run above their own
+  `eraProtVerHigh`, which the Cardano node never checks: only the single-era
+  `createInitialState` calls `validateProtVerBounds`.
+- The header protocol version does not change at a fork: every Shelley-based
+  era's block config takes the node's `cardanoProtocolVersion` (11.6 on
+  `conway`).
+- Only the starting era gets the genesis injection (initial funds, staking)
+  and the seeded stake snapshots. A Conway reached by a trigger gets the
+  Conway genesis committee and constitution from the translation, but not
+  the genesis DReps or their delegations. Those exist only when Conway starts
+  at epoch 0.
+
+`devnet.json` records `start_era`, `era_triggers` (every era's epoch) and
+`era_fork_slots` (the first slot of each era entered after slot 0).
+`scripts/era_trigger_smoke.sh` brings up the two Haskell nodes on a staged
+environment (default `--era-trigger conway=2`). It checks that they start in
+the staged era, cross into Conway, agree on a growing tip, keep the genesis
+protocol version in the Conway ledger, put 11.6 in every header of both eras,
+and log no invalid block.
+First run, 2026-12-29 at `56ce3a80`, on a Linux runner (a Haskell-only
+control): all seven checks passed. The last Babbage tip seen was block 27 at
+slot 878 (epoch 1). Both nodes reported Conway from slot 1013 (epoch 2) and
+agreed at block 38, slot 1194. The Conway ledger's protocol version was 10.0,
+and the 38 headers from Origin were 28 Babbage (era index 5) and 10 Conway
+(era index 6), all with protocol version 11.6. Neither node logged an invalid
+block. This smoke shows the knob works. It is not a judged run.
+
 ## Project runs: `devnet-run` and the devnet lock
 
 Inside the project, every devnet runs on one shared devnet host through
@@ -2575,6 +2659,7 @@ Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 | `scripts/smoke.sh` | the acceptance smoke check |
 | `scripts/battery.sh`, `batteries/`, `scripts/battery_steps/` | the battery runner (`vibe.tools.devnet.battery` on the host), the battery manifests and the step drivers (see "Battery runner") |
 | `results/battery-smoke/` | the smoke battery's records (no host details) |
+| `scripts/era_trigger_smoke.sh` | the era-trigger smoke: the two Haskell nodes start in Babbage and cross a `TestConwayHardForkAtEpoch` trigger (see "Era triggers") |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
 | `injector/docker-compose.injector.yml`, `scripts/battery_steps/injector.sh` | the prepared-chain injector (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c; `vibe.tools.devnet.injector`): its one-off containers (Haskell and vibe victims) and its battery step (see "Prepared-chain injector"); `batteries/injector.toml` |
 | `results/m7.3.8-injector/` | the injector's first run: summary, marks and per-case results (no host details) |

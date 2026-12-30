@@ -644,21 +644,41 @@ def dec_stake_pool_params_flat(d: D) -> tuple[int, StakePoolParams]:
     return 9 + extra, params
 
 
-def enc_stake_pool_params(e: Encoder, p: StakePoolParams) -> None:
-    """``EncCBOR StakePoolParams`` (StakePool.hs:686-725)."""
+def stake_pool_params_flat_encoding(
+    e: Encoder, p: StakePoolParams
+) -> tuple[int, Callable[[Encoder], None]]:
+    """``withStakePoolParamsFlatEncoding``: the field count and the fields, without an array.
+
+    The count is 9, or 10 from version 12 when the pool has a BLS key (written after the
+    VRF hash); the pool registration certificate puts the fields in its own array after
+    the tag (``encodePoolCert``, Shelley/TxCert.hs:486-492). ``e`` is read only for its
+    version (``withCurrentEncodingVersion``).
+
+    Haskell: ``withStakePoolParamsFlatEncoding`` (StakePool.hs:701-725).
+    """
     bls = p.spp_bls_key if e.version >= _V12 else None
-    e.encode_list_len(10 if bls is not None else 9)
-    e.encode_bytes(p.spp_id)
-    e.encode_bytes(p.spp_vrf)
-    if bls is not None:
-        enc_bls_key(e, bls)
-    enc_coin(e, p.spp_pledge)
-    enc_coin(e, p.spp_cost)
-    enc_unit_interval(e, p.spp_margin)
-    enc_account_address(e, p.spp_account_address)
-    encode_set(e, enc_bytes, p.spp_owners)
-    encode_seq(e, enc_relay, p.spp_relays)
-    encode_null_maybe(e, enc_pool_metadata, p.spp_metadata)
+
+    def fields(e: Encoder) -> None:
+        e.encode_bytes(p.spp_id)
+        e.encode_bytes(p.spp_vrf)
+        if bls is not None:
+            enc_bls_key(e, bls)
+        enc_coin(e, p.spp_pledge)
+        enc_coin(e, p.spp_cost)
+        enc_unit_interval(e, p.spp_margin)
+        enc_account_address(e, p.spp_account_address)
+        encode_set(e, enc_bytes, p.spp_owners)
+        encode_seq(e, enc_relay, p.spp_relays)
+        encode_null_maybe(e, enc_pool_metadata, p.spp_metadata)
+
+    return 9 + (1 if bls is not None else 0), fields
+
+
+def enc_stake_pool_params(e: Encoder, p: StakePoolParams) -> None:
+    """``EncCBOR StakePoolParams``: the flat fields in their own array (StakePool.hs:686-690)."""
+    n, fields = stake_pool_params_flat_encoding(e, p)
+    e.encode_list_len(n)
+    fields(e)
 
 
 # ---------------------------------------------------------------------------

@@ -5095,9 +5095,10 @@ is equivalent, in Haskell too: UTXOW's missing-script check reads its own
 `getReferenceScripts` of the same union (`sRefs`, Babbage Rules/Utxow.hs:354-369), and a
 native script outside `ScriptsProvided` is only not evaluated.
 
-Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
-`ConwayTxCert` encoder, m7.1.9); the `ConwayContextError` CBOR inside `BadTranslation`
-(m7.8.10). Done since: the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types (m7.4.9a),
+Held off, with owners: the `ConwayContextError` CBOR inside `BadTranslation`
+(m7.8.10). Done since: the CBOR of `MissingRedeemers` for a certifying purpose (m7.1.9's
+`ConwayTxCert` encoder; Haskell's `ApplyTxError` bytes on the 48 scripts-needed cases
+that report one), the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types (m7.4.9a),
 the Plutus scripts with context for phase 2 (m7.4.9b), the ledger-level differential
 sink (m7.4.21).
 
@@ -5642,9 +5643,10 @@ test_stake_credential}.py`, `tests/consensus/test_snap_rotation.py` and
 `consensus/journal.py` and `consensus/rewards.py`, also named in the plan, were already
 gone (M7.6.9d and M7.4.14).
 
-**Kept.** `sync/mithril.py`'s nonce bootstrap (`bootstrap_praos_nonce`,
-`_extract_nonce_fields`, its last `legacy_cbor` use) and `bootstrap_ext_ledger_state`:
-M7.3.14b owns them. The pycardano dependency (Elder's fork) and the `vendor/pycardano`
+**Kept.** `sync/mithril.py`'s `bootstrap_ext_ledger_state`, for the legacy tools and the
+ledger-view vectors until M7.8.18 deletes it. The module's nonce bootstrap
+(`bootstrap_praos_nonce`, `_extract_nonce_fields`, its last `legacy_cbor` use) was deleted
+by M7.3.14b, so `sync/mithril.py` is off `legacy_cbor`. The pycardano dependency (Elder's fork) and the `vendor/pycardano`
 submodule, which is the source of the frozen Haskell-oracle vectors
 (`test/resources/haskell/ledger_oracle/`) and sits at the same commit as the dependency's
 git rev (`tests/conformance/test_vendor_pins.py`, Elder's ruling of 2026-12-29).

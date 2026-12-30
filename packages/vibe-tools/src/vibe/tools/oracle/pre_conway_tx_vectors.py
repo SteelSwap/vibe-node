@@ -25,12 +25,12 @@ Groups, per era:
   language, the auxiliary-data forms (map, ``[metadata, scripts]``, tag 259 and its
   keys), sets with tag 258, and the 1.11 probe classes (signature and key lengths,
   non-minimal and indefinite encodings, trailing bytes);
-* ``mutation``: a seeded Hypothesis corpus (``@seed``) of 1000 mutations of
-  Haskell-written transactions of the era: the ``GenTx_<Era>`` consensus golden's, the
-  era's ``tx.cbor`` ledger golden without its update and genesis/MIR certificates
-  (forms the fork could not judge when the corpus was frozen; since the M7.1.4e repin
-  the whole goldens decode, in ``test_codec_goldens.py``), the Alonzo transactions of the
-  preview chunks 00000-00001 (as Alonzo and Babbage, and as three items for the
+* ``mutation``: a seeded corpus of 1000 mutations of Haskell-written transactions of
+  the era, drawn by ``random.Random`` from the era's fixed seed (:func:`mutations`), so
+  the draw is the same in every process: the ``GenTx_<Era>`` consensus golden's, the
+  era's whole ``tx.cbor`` ledger golden (its update and genesis/MIR certificates
+  included, since the M7.1.4e repin lets the fork judge them), the Alonzo transactions
+  of the preview chunks 00000-00001 (as Alonzo and Babbage, and as three items for the
   Shelley-family eras) and accepted Conway ``apply_tx`` vectors (as Babbage). Byte
   flips, inserts, deletes, truncations and appends, envelope edits (flag, length) and
   body-map edits;
@@ -514,29 +514,14 @@ def _gentx_tx(era: str) -> bytes:
     return _bytes(tagged, 2)
 
 
-def _ledger_golden_without_unjudgeable(era: str) -> bytes:
-    """The era's ``tx.cbor`` without key 6 and without certificates 5 and 6.
+def _ledger_golden(era: str) -> bytes:
+    """The era's whole ``tx.cbor`` ledger golden (eras/<era>/impl/golden/tx.cbor).
 
-    The mutation base of the frozen corpus, chosen before the fork decoded those forms
-    (pycardano PR #18, M7.1.4e); kept so the frozen rows stand.
+    It holds the update (body key 6) and the genesis-delegation and MIR certificates
+    (tags 5 and 6 of key 4), which the fork decodes since the M7.1.4e repin. An earlier
+    corpus dropped them, when the fork could not judge them.
     """
-    from vibe.cardano.testing.tx_walk import _pairs, _skip, _uint
-
-    raw = (LEDGER / era / "impl/golden/tx.cbor").read_bytes()
-    items = _items_of(raw, 0)
-    b = items[0]
-    entries = []
-    for k, v in _pairs(b, 0):
-        key = _uint(b, k)
-        val = b[v : _skip(b, v)]
-        if key == 6:
-            continue
-        if key == 4:
-            certs = [c for c in _items_of(val, 0) if c[1] not in (5, 6)]
-            val = arr(*certs)
-        entries.append((b[k:v], val))
-    items[0] = head(5, len(entries)) + b"".join(k + v for k, v in entries)
-    return head(4, len(items)) + b"".join(items)
+    return (LEDGER / era / "impl/golden/tx.cbor").read_bytes()
 
 
 def _alonzo_chunk_txs() -> Iterator[bytes]:
@@ -578,10 +563,7 @@ def mutation_bases(era: str) -> list[tuple[str, bytes]]:
     flagged = era in _FLAGGED
     bases = [
         (f"GenTx_{era.capitalize()} golden tx", _gentx_tx(era)),
-        (
-            f"{era} tx.cbor golden without update and genesis/MIR certificates",
-            _ledger_golden_without_unjudgeable(era),
-        ),
+        (f"{era} tx.cbor golden", _ledger_golden(era)),
     ]
     preview = list(_alonzo_chunk_txs())
     pick = preview[:: max(1, len(preview) // 6)][:6]
@@ -595,7 +577,7 @@ def mutation_bases(era: str) -> list[tuple[str, bytes]]:
     return bases
 
 
-#: The Hypothesis seed of each era's mutation corpus.
+#: The seed of each era's mutation corpus (``random.Random``).
 SEEDS = {"shelley": 71_152, "allegra": 71_153, "mary": 71_154, "alonzo": 71_155, "babbage": 71_157}
 
 
@@ -680,13 +662,18 @@ def mutations(
 ) -> list[tuple[str, int, bytes]]:
     """``n`` distinct mutations ``(name, base index, bytes)`` drawn from the era's seed.
 
-    As in :func:`vibe.tools.oracle.conway_tx_vectors.mutations`, the draw depends on the
-    loaded modules, so the corpus is reproduced by this module's ``--check`` and the
-    tests read the frozen patches.
+    The draw is ``random.Random(SEEDS[era])`` (``randint`` and ``choice``, the Mersenne
+    Twister of the standard library), so it depends on nothing but the seed and the
+    bases: the frozen patches are what this function returns in any process
+    (``test_the_frozen_mutations_are_the_generators``). It was a Hypothesis ``@seed``
+    draw until M7.1.15, which mixes integer constants found in the loaded local modules
+    into its choices (``_get_local_constants``), so a fresh worktree drew another corpus.
+    The corpus is a fixed sample to ask the oracle, not a property search, so nothing
+    of Hypothesis's shrinking or database is used.
     """
-    from hypothesis import HealthCheck, Phase, given, seed, settings
-    from hypothesis import strategies as st
+    import random
 
+    rng = random.Random(SEEDS[era])
     found: dict[bytes, tuple[str, int]] = {}
     byte_ops = ("flip", "set", "insert", "delete", "truncate", "append")
     tx_ops = (
@@ -711,23 +698,14 @@ def mutations(
         "indefinite",
     )
 
-    @seed(SEEDS[era])
-    @settings(
-        database=None,
-        max_examples=3 * n,
-        phases=[Phase.generate],
-        suppress_health_check=list(HealthCheck),
-        deadline=None,
-    )
-    @given(st.data())
-    def draw(data: st.DataObject) -> None:
-        base = data.draw(st.integers(0, len(seed_bases) - 1))
+    def draw() -> None:
+        base = rng.randint(0, len(seed_bases) - 1)
         name, raw = seed_bases[base]
-        kind = data.draw(st.sampled_from(("byte", "byte", "tx", "body", "body", "wits", "aux")))
+        kind = rng.choice(("byte", "byte", "tx", "body", "body", "wits", "aux"))
         if kind == "byte":
-            op = data.draw(st.sampled_from(byte_ops))
-            i = data.draw(st.integers(0, len(raw) - 1))
-            b = data.draw(st.integers(0, 255))
+            op = rng.choice(byte_ops)
+            i = rng.randint(0, len(raw) - 1)
+            b = rng.randint(0, 255)
             mutated = {
                 "flip": raw[:i] + bytes([raw[i] ^ (1 << (b % 8))]) + raw[i + 1 :],
                 "set": raw[:i] + bytes([b]) + raw[i + 1 :],
@@ -738,7 +716,7 @@ def mutations(
             }[op]
             what = f"{op} {i} {b}"
         elif kind == "tx":
-            op = data.draw(st.sampled_from(tx_ops))
+            op = rng.choice(tx_ops)
             items = _items_of(raw, 0)
             flagged = len(items) == 4
             if op == "flag false" and flagged:
@@ -763,22 +741,24 @@ def mutations(
             )
             what = op
         elif kind == "aux":
-            v = data.draw(st.sampled_from(AUX_VALUES))
+            v = rng.choice(AUX_VALUES)
             items = _items_of(raw, 0)
             items[-1] = v
             mutated = head(4, len(items)) + b"".join(items)
             what = f"aux {v.hex()}"
         else:
             item = 0 if kind == "body" else 1
-            op = data.draw(st.sampled_from(body_ops))
-            k = data.draw(st.integers(0, 24 if item == 0 else 9))
-            v = data.draw(st.sampled_from(BODY_VALUES if item == 0 else WITS_VALUES))
+            op = rng.choice(body_ops)
+            k = rng.randint(0, 24 if item == 0 else 9)
+            v = rng.choice(BODY_VALUES if item == 0 else WITS_VALUES)
             mutated = _rebuild_map(raw, item, op, k, v)
             what = f"{kind} {op} {k} {v.hex()}"
         if mutated not in found:
             found[mutated] = (f"{name}: {what}", base)
 
-    draw()
+    # As many draws as the Hypothesis corpus had examples (3n), then the first n distinct.
+    for _ in range(3 * n):
+        draw()
     out = [(nm, base, raw) for raw, (nm, base) in found.items()][:n]
     if len(out) < n:
         raise RuntimeError(f"only {len(out)} distinct mutations drawn for {era}")

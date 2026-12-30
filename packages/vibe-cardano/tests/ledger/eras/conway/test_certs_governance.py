@@ -436,7 +436,8 @@ def _fork_rows() -> list[dict]:
 
     The rows below version 9 are Shelley to Babbage transactions, whose certificates
     are the Shelley ``TxCert`` in a plain list: the fork's (pycardano PR #18, M7.1.4e),
-    run through M7.1.15's era decoders in ``test_pre_conway_tx.py``.
+    run through M7.1.15's era decoders in ``test_pre_conway_tx.py``, and walked field by
+    field with vibe's ``decode_shelley_tx_certs`` in ``../test_pre_conway_certs.py``.
     """
     rows = json.loads(_require(FORK_VECTORS).read_text())["vectors"]
     return [v for v in rows if v.get("protocol_version", 10) >= 9]

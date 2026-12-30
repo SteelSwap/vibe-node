@@ -8,7 +8,7 @@ Haskell (paths relative to
 * ``BlockchainTime/WallClock/Types.hs`` — ``SystemTime`` (:56-69),
   ``WithArrivalTime`` (:76-82), ``addRelTime``/``diffRelTime`` (:43-47), and the
   re-exports of ``Cardano.Slotting.Time`` (``SystemStart``, ``RelativeTime``,
-  ``SlotLength``; vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:61-166);
+  ``SlotLength``; vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:61-165);
 * ``BlockchainTime/WallClock/HardFork.hs`` — ``HardForkBlockchainTimeArgs``
   (:46-65), ``hardForkBlockchainTime`` (:68-151), ``getCurrentSlot'`` (:158-176);
 * ``BlockchainTime/WallClock/Util.hs`` — ``SystemClockMovedBackException`` (:65-71).
@@ -119,7 +119,7 @@ class SlotLength:
     """Length of a slot in seconds, exact.
 
     Haskell: ``Cardano.Slotting.Time.SlotLength``
-    (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:121-166);
+    (vendor/cardano-base/cardano-slotting/src/Cardano/Slotting/Time.hs:121-165);
     CBOR is the length in whole milliseconds (``slotLengthToMillisec``).
     """
 
@@ -176,7 +176,7 @@ def slot_length_from_millisec(ms: int) -> SlotLength:
 
 
 def slot_length_to_millisec(sl: SlotLength) -> int:
-    """``slotLengthToMillisec``: truncating, as Haskell's ``truncate`` (Time.hs:156-166)."""
+    """``slotLengthToMillisec``: truncating, as Haskell's ``truncate`` (Time.hs:156-165)."""
     return int(sl.seconds * 1000)
 
 
@@ -273,7 +273,8 @@ class HardForkBlockchainTimeArgs:
     ``hfbtGetLedgerState :: STM m (LedgerState blk EmptyMK)`` (the tip's HFC
     ledger state); ``ledger_config`` is ``hfbtLedgerConfig`` (for Cardano the
     ``HardForkLedgerConfig``), which the clock passes with that state to
-    ``hardForkSummary`` (HardFork.hs:77, 101-102). ``max_clock_rewind`` is seconds.
+    ``hardForkSummary`` (``hardForkBlockchainTime``'s ``summarize``, HardFork.hs:76-77,
+    101-102). ``max_clock_rewind`` is seconds.
     """
 
     backoff_delay: Callable[[], Awaitable[BackoffDelay]]
@@ -319,7 +320,7 @@ class TraceCurrentSlotUnknown:
 
     Haskell: ``TraceCurrentSlotUnknown t PastHorizonException``
     (.../BlockchainTime/WallClock/Util.hs:35-48), traced by ``getCurrentSlot'``
-    (HardFork.hs:170-172). ``past_horizon`` is the
+    (HardFork.hs:166-172). ``past_horizon`` is the
     ``hardfork.history.PastHorizonException``.
     """
 
@@ -332,7 +333,7 @@ class TraceSystemClockMovedBack:
     """The clock moved back within ``max_clock_rewind``; the slot is kept, not decreased.
 
     Haskell: ``TraceSystemClockMovedBack t t`` (.../BlockchainTime/WallClock/Util.hs:49-60),
-    traced by ``checkValidClockChange`` (HardFork.hs:143-148).
+    traced by ``checkValidClockChange`` (HardFork.hs:125-149).
     """
 
     previous_time: RelativeTime
@@ -418,8 +419,8 @@ def _nominal_delay_seconds(delay: Fraction) -> float:
 class _HardForkBlockchainTime:
     """The :class:`BlockchainTime` returned by :func:`hard_fork_blockchain_time`.
 
-    Haskell: ``BlockchainTime { getCurrentSlot = readTVar slotVar }``
-    (.../BlockchainTime/WallClock/HardFork.hs:89-92). ``slot_var`` is a
+    Haskell: ``BlockchainTime { getCurrentSlot = readTVar slotVar }``, as
+    ``hardForkBlockchainTime`` returns it (.../BlockchainTime/WallClock/HardFork.hs:76-89). ``slot_var`` is a
     ``vibe.core.stm.TVar``, so a consumer may read it inside its own STM
     transaction.
     """
