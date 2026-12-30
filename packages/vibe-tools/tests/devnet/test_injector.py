@@ -1314,6 +1314,11 @@ def _avf(
 
 
 def test_the_equivalence_stands_in_for_haskells_text_on_its_case_only() -> None:
+    """GHC's ErrorCall from cardano-ledger's ``alignedValidFlags``
+    (eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs:284-291,
+    Seq.replicate at 287 and 289, called from the decoder at 233; the vendored
+    pin 8af7a3a9) is Haskell's only class for aligned_valid_flags_dup.
+    """
     got, reason = I.compare(*_avf(), True, False)
     assert got == "pass" and "stands for haskell's" in reason
     # Any other case, vibe's text missing or another Haskell class: no mapping.

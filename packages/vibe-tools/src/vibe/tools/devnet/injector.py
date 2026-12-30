@@ -1858,7 +1858,9 @@ STATUSES = ("pass", "tip-only", "expected-before-C2", "expected-pending", "void"
 #: (M7.3.8; coordinator ruling 2026-12-30): ``case: (vibe's text, Haskell's
 #: needle)``. aligned_valid_flags_dup's IsValid indices make
 #: cardano-ledger's ``alignedValidFlags`` call ``Seq.replicate`` with a
-#: negative count (Alonzo/BlockBody/Internal.hs:279-286, called at 228), and
+#: negative count (eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/
+#: Internal.hs:284-291, Seq.replicate at 287 and 289, called from the decoder
+#: at 233; cardano-ledger at the vendored pin 8af7a3a9), and
 #: GHC's ErrorCall text is Haskell's only trace of it; vibe's port logs
 #: ``alignedValidFlags: Seq.replicate -1``. The gap entry is
 #: docs/specs/gaps/networking.md, "IsValid indices are not ascending". The
