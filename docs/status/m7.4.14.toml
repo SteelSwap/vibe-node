@@ -24,3 +24,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "Haskell's preview likelihood weights with their inputs (committed vector)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/reward_info/preview-1038-likelihoods.json"
+
+[[evidence]]
+label = "M7.4.14c (EVID-4): the committed likelihoods' record names the pinned db-analyser build that wrote preview snapshot A (preview-1038-likelihoods.meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/ledger/reward_info/preview-1038-likelihoods.meta.json"

@@ -128,10 +128,13 @@ _GOV_OWNER = "m7.4.3-conway-gov-types"
 
 @dataclass(frozen=True, slots=True)
 class UndecodedGovState(UndecodedTerm):
-    """The era's ``GovState`` as one undecoded term: the codec's default.
+    """The era's ``GovState`` as one undecoded term.
 
-    The typed form is the caller's (``typed_conway_gov_state`` for Conway, M7.4.3);
-    typing it here at load is held until C2 (milestones, held row, owner M7.4.3).
+    The codec decodes a Conway ``GovState`` into ``ConwayGovState`` at load (M7.4.3b,
+    ``decShareCBOR`` in place, Types.hs:268-284); this form is what it keeps for a
+    pre-Conway era's ``ShelleyGovState`` (held until the pre-Conway hook, milestones
+    held row) and what a caller builds explicitly (``typed_conway_gov_state`` decodes a
+    Conway one).
     """
 
     def obligation_gov_state(self) -> Any:
@@ -254,11 +257,24 @@ def _dec_tx_in(d: D) -> TxIn:
 def _dec_cbor_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
     """The CBOR alternative of ``decShareCBOR`` for the era's ``TxOut``.
 
-    * Shelley (``ShelleyTxOut``, Shelley/TxOut.hs:159-177): ``decodeRecordNamed
-      "ShelleyTxOut" (const 2)`` of a ``CompactAddr`` (``fromCborCompactAddr``, at
-      version 2 the lenient decoder with pointers re-serialised) and a ``CompactForm
-      Coin`` (``decodeWord64``): the value is a coin, never an array.
-    * Babbage and Conway (``BabbageTxOut``, Babbage/TxOut.hs:534-541):
+    * Shelley, Allegra and Mary (``ShelleyTxOut``, Shelley/TxOut.hs:159-177):
+      ``decodeRecordNamed "ShelleyTxOut" (const 2)`` of a ``CompactAddr``
+      (``fromCborCompactAddr`` = ``snd <$> fromCborBothAddr``, Address.hs:453-476: below
+      version 7 the lenient decoder, pointers re-serialised) and a ``CompactForm (Value
+      era)``. Shelley and Allegra (``Value = Coin``): ``decodeWord64``
+      (Coin.hs:193-194), never an array. Mary: ``DecCBOR (CompactForm MaryValue)``,
+      derived from ``CompactValue``'s (Mary/Value.hs:432-434): ``decodeMaryValue``
+      (:299-308) then ``to`` (:441-448).
+    * Alonzo (``AlonzoTxOut``, Alonzo/TxOut.hs:390-426): ``decodeListLenOrIndef``, 2 or 3
+      items (indefinite: 2 or 3 before the break), ``fromCborBothAddr``, the compact
+      value and the ``DataHash``.
+
+      These are the decoders the era's transaction body runs on key 1 (``From`` of
+      the output sequence in ``boxBody``, Shelley/TxBody.hs:194-203, and ``bodyFields``,
+      Allegra/TxBody.hs:197-225 and Alonzo/TxBody.hs:472-480), at the same version (the state's is
+      the era's ``eraProtVerLow``), so the output is the fork's at that version, as in
+      ``decode_<era>_era_tx``, with Shelley's and Allegra's coin-only check.
+    * Babbage and Conway (``BabbageTxOut``, Babbage/TxOut.hs:524-541):
       ``decodeBabbageTxOut fromCborBackwardsBothAddr`` at the state's version: the map
       or array form with the fork's decoder, except that the address is read leniently
       at every version (a pointer out of range is normalised, bytes after the address
@@ -267,8 +283,8 @@ def _dec_cbor_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
     The fork decodes the output (``decode_tx_out_bytes``); for Babbage and Conway an
     address the strict decoder would refuse is first replaced by its normalised
     serialisation, so that the fork judges the rest of the output, and the compact form
-    keeps the bytes ``fromCborBackwardsBothAddr`` keeps. Allegra, Mary and Alonzo
-    states (``ShelleyTxOut`` with a Mary value, ``AlonzoTxOut``) are held off (M7.1.15).
+    keeps the bytes ``fromCborBackwardsBothAddr`` keeps. Before Babbage the compact
+    address is ``fromCborBothAddr``'s at the era's version (``tx_out_from_wire``).
     """
     from vibe.cardano.binary.decoder import VersionedDecoder
     from vibe.cardano.binary.decoding import DecoderError, DecoderErrorDeserialiseFailure
@@ -276,19 +292,21 @@ def _dec_cbor_tx_out(d: D, era: TxOutEra) -> CompactTxOut:
     from vibe.cardano.ledger.core.tx_out import tx_out_field_spans, tx_out_from_wire
     from vibe.cardano.ledger.eras.conway.tx_out import decode_tx_out_bytes
 
-    if era in (TxOutEra.ALLEGRA, TxOutEra.MARY, TxOutEra.ALONZO):
-        raise NotImplementedError(f"M7.1.15: CBOR-encoded TxOut inside a {era.name} UTxOState")
     start = d.offset()
     _, raw = d.with_slice(lambda d: d.skip_term())
     version = int(d.version)
-    if era is TxOutEra.SHELLEY:
+    if era < TxOutEra.BABBAGE:
         out = decode_tx_out_bytes(raw, version, start)
-        spans = tx_out_field_spans(raw)
-        sub = VersionedDecoder(raw, d.version, offset=spans[1][0])
-        if sub.peek_token_type() not in (TokenType.UINT, TokenType.UINT64):
-            # ``decCBOR @(CompactForm Coin)`` is ``decodeWord64`` (Coin.hs:193-194).
-            raise DecoderErrorDeserialiseFailure("", start, "expected word")
-        return tx_out_from_wire(out, era)
+        if era <= TxOutEra.ALLEGRA:
+            spans = tx_out_field_spans(raw)
+            sub = VersionedDecoder(raw, d.version, offset=spans[1][0])
+            if sub.peek_token_type() not in (TokenType.UINT, TokenType.UINT64):
+                # ``decCBOR @(CompactForm Coin)`` is ``decodeWord64`` (Coin.hs:193-194).
+                raise DecoderErrorDeserialiseFailure("", start, "expected word")
+        try:
+            return tx_out_from_wire(out, era)
+        except ValueError as e:  # a field the era's TxOut cannot hold
+            raise DecoderErrorDeserialiseFailure("", start, str(e)) from e
     compact: bytes | None = None
     decode_raw = raw
     try:
@@ -384,12 +402,25 @@ def _dec_utxo_state(d: D, ix: Interns, era: EraCodec) -> UTxOState:
         deposited = dec_coin(d)
         fees = dec_coin(d)
         gov: Any
-        if ix.store is not None and era.name == "Conway":
-            # decision 1 (M7.4.4c): the completed DRep pulser's psDRepState goes to the store
-            from vibe.cardano.ledger.state_store.snapshots import dec_gov_state_into_store
+        if era.name == "Conway":
+            # ``utxosGovState <- decShareCBOR is`` (Types.hs:281): the era's GovState is
+            # decoded in place, on the file's decoder (already at Conway's version), so a
+            # failure inside it carries the file offset as Haskell's does (M7.4.3b).
+            if ix.store is not None:
+                # decision 1 (M7.4.4c): the completed DRep pulser's psDRepState goes to
+                # the store; the other fields are decoded with the typed decoders too.
+                from vibe.cardano.ledger.state_store.snapshots import dec_gov_state_into_store
 
-            gov = dec_gov_state_into_store(d, ix.store)
+                gov = dec_gov_state_into_store(d, ix.store)
+            else:
+                from vibe.cardano.ledger.eras.conway.governance.state import (
+                    decode_conway_gov_state,
+                )
+
+                gov = decode_conway_gov_state(d)
         else:
+            # Pre-Conway (Shelley..Babbage): held undecoded until the pre-Conway
+            # ShelleyGovState hook (milestones, held row; docs/specs/gaps/consensus.md).
             _, raw = d.with_slice(lambda d: d.decode_term())
             gov = UndecodedGovState(_GOV_OWNER, raw)
         stake = era.dec_instant_stake(d, ix)

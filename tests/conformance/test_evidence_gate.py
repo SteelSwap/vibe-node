@@ -400,14 +400,17 @@ RETIRED = (
         part="stake-total",
         # 20f9a80's packages/vibe-cardano/tests/consensus/test_consensus_parity.py:101-200;
         # the live sigma reads calculatePoolDistr over the active stake since M7.3.11b
-        # (SnapShots.hs:647-667, Stake.hs:157-160 sumAllActiveStake).
-        deleted=("packages/vibe-cardano/tests/consensus/test_consensus_parity.py",),
+        # (SnapShots.hs:647-667, Stake.hs:157-160 sumAllActiveStake). The legacy ring
+        # (consensus/snap.py) and test_snap_rotation.py, whose total_stake assertions
+        # were the last hits, were deleted by M7.4.26 (ledger-legacy-removal).
+        deleted=(
+            "packages/vibe-cardano/tests/consensus/test_consensus_parity.py",
+            "packages/vibe-cardano/tests/consensus/test_snap_rotation.py",
+            "packages/vibe-cardano/src/vibe/cardano/consensus/snap.py",
+        ),
         pattern=r"take_mark_snapshot\([^)]*\)\.total_stake",
         scope="tests",
-        replacement=(
-            "tests/conformance/test_epoch_boundary_matches_haskell.py",
-            "packages/vibe-cardano/tests/consensus/test_snap_rotation.py",
-        ),
+        replacement=("tests/conformance/test_epoch_boundary_matches_haskell.py",),
     ),
     Retired(
         part="chain-order",
@@ -561,9 +564,6 @@ UNPLACED: dict[str, str] = {
         "a capture script's scratch copy of a Byron database: it hashes the immutable/ and "
         "volatile/ files cardano-node left behind (an absent directory means the node removed "
         "it); not committed evidence, and the frozen answers it writes are read directly"
-    ),
-    "tests/test_mithril_nonce.py::MITHRIL_DB / 'immutable'": (
-        "a Mithril-restored preview database outside the repository (MITHRIL_SNAPSHOT_PATH)"
     ),
     "tests/benchmark/test_bench_sqlite_utxo_backend.py::d / f'{FILE_NAME}-wal'": (
         "the SQLite WAL file of a benchmark's temporary database"

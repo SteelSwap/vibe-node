@@ -130,16 +130,17 @@ them to Haskell's bytes; the stand-in structure round trip is kept as a second l
 Haskell's Proposals and GovActionReorderSpec properties are ported in `test_proposals.py`.
 
 **The store-held typed view (wave X, the held row; finding EPOCH-10).** The
-`NewEpochState` codec holds a Conway gov state in one of three forms: the typed
-`ConwayGovState`, one undecoded term (`UndecodedGovState`, the default) or, decoded into
-the state store, a `StoredPulserGovState` (the completed pulser's `psDRepState` in a
+`NewEpochState` codec holds a Conway gov state in one of two forms: the typed
+`ConwayGovState` (the default since M7.4.3b) or, decoded into the state store, a
+`StoredPulserGovState` (the completed pulser's `psDRepState` in a
 `pulsing_snapshot` group, the rest of the record as bytes around it).
 `StoredPulserGovState.typed()` (`governance.state.decode_conway_gov_state_around`) reads
 those bytes with the decoders `decode_conway_gov_state` uses, in Haskell's order
 (`decodeRecordNamedT "ConwayGovState" (const 7)`, `Governance.hs:350-358`; `RecD
 DRComplete`, `RecD PulsingSnapshot`, `DRepPulser.hs:164-170, 482-486`), and puts the
 store's map in `psDRepState`: nothing is copied out of the store.
-`typed_conway_gov_state` gives the typed record of any of the three forms. Every rule
+`typed_conway_gov_state` gives the typed record of either form, and of a third that
+only a caller builds (one undecoded term, `UndecodedGovState`). Every rule
 and query that took only the typed record now reads the store-loaded state through it:
 NEWEPOCH (and so EPOCH's `setFreshDRepPulsingState` and `fresh_drep_pulser`), TICKF,
 TICK's `solidifyNextEpochPParams`, RUPD's `startStep` (`prevPParamsEpochStateL`), the
@@ -156,9 +157,29 @@ kernel's forecast past the tip now equals Haskell's frozen view
 `solidifyNextEpochPParams`) read an undecoded term as Conway's, as the parameter
 accessors beside them already did; a pre-Conway undecoded gov state is not read there
 (gap entry "the HFC reads Conway's next-epoch parameters by projection, and has no
-pre-Conway `ShelleyGovState`" in `docs/specs/gaps/consensus.md`). The codec still keeps
-the gov state undecoded by default: typing it at load is a held row (the live path
-takes no new rejections before C2).
+pre-Conway `ShelleyGovState`" in `docs/specs/gaps/consensus.md`).
+
+**The gov state typed at load (M7.4.3b, VNODE-777).** The codec decodes a Conway gov
+state in place, on the file's decoder, as Haskell's `decShareCBOR` of `UTxOState` does
+(`utxosGovState <- decShareCBOR is`, Shelley `LedgerState/Types.hs:268-284`): without a
+store with `decode_conway_gov_state`, with one through `dec_gov_state_into_store`, which
+now decodes every field with the same typed decoders (the `RatifyState` with `RecD
+RatifyState`, Governance/Internal.hs:686-687) and keeps the store's layout. A malformed
+gov state is refused at load, at its file offset, with Haskell's text: each set tag of
+the 1349 devnet snapshot's gov state tagged 259 gives `DeserialiseFailure <tag offset +
+3> "Expecteg tag 258 but got tag 259"` from both restores
+(`test_sqlite_restore.py`; the text and offset are cborg's `allowTag`,
+cardano-ledger-binary `Decoding/Decoder.hs:1338-1345`, which fails once the 3-byte tag
+is consumed, and are observed from 11.2.4: the pinned e7 ledger oracle's `load_snapshot`
+refuses all 52 set-tag mutants of two committed snapshots this way and loads both
+controls, `vectors/ledger/set-tag-mutants`), and a seeded 1500-flip fuzz of the gov state gives both the
+same answer in every case. Good snapshots still re-encode byte for byte (the ten
+db-analyser snapshots, the 18 epoch-boundary states, the disk goldens). The vector
+tools that splice the gov state's fields (`vibe.tools.oracle.gov_state_edit`) write the
+same snapshots as before: 43 tool outputs are byte-identical to the pre-M7.4.3b tools'
+and 17 committed Haskell `pre.nes.cbor` gov states equal the edited ones. A pre-Conway
+gov state (Shelley to Babbage) is still one undecoded term, held to the pre-Conway
+`ShelleyGovState` hook ([milestones](../milestones.md#s0s4)).
 
 ## Protocol parameters (Conway)
 
@@ -277,8 +298,10 @@ becomes `TxOut_AddrHash28_AdaOnly[_DataHash32]`, anything else keeps its address
 Decoding validates exactly what the era's `unpackM` validates (unknown tags, `VarLen`
 overflow, short or leftover bytes, a native reference script that does not decode).
 
-The governance state is kept as one undecoded CBOR term until its owners land (m7.4.3,
-with m7.4.2's protocol parameters); re-encoding writes the bytes back. `nesRu` is typed
+A Conway governance state is decoded in place at load into m7.4.3's `ConwayGovState`
+(M7.4.3b, below) and re-encoded with its encoder; a pre-Conway one (Shelley to Babbage)
+is still kept as one undecoded CBOR term, written back as its bytes, until the
+pre-Conway `ShelleyGovState` hook lands. `nesRu` is typed
 (m7.4.15a, below). A CBOR-form `TxOut` inside `UTxOState` (snapshots
 written before MemPack) waits for m7.1.8's wire decoder (strict-xfail, finding CDB-16).
 
@@ -366,8 +389,11 @@ Five behaviours to know:
 * **The tables decoder is stricter than the state decoder.** Inside `UTxOState` a
   `TxIn` may be MemPack bytes or CBOR `[txid, ix]`; in the `tables` file only MemPack
   is accepted (`decodeMemPack`). A Byron tip has an empty map.
-* **The governance state stays undecoded by default.** `typed_gov=True` decodes the
-  Conway `ConwayGovState` into m7.4.3's types and writes it back with its encoder.
+* **A Conway governance state is typed at load (M7.4.3b).** `ledger_state_codec`
+  decodes it in place into m7.4.3's `ConwayGovState` and writes it back with its
+  encoder; a pre-Conway one stays one undecoded term until the `ShelleyGovState` hook.
+  `typed_gov=True` only matters for a store-held state (`StoredPulserGovState`, given
+  its typed view); for an in-memory Conway state it changes nothing.
   Credentials (m7.1.4), proposal procedures (m7.1.9, `decode_proposal_procedure`
   and `decode_gov_action`) and, since M7.4.23a, the pulser snapshot's `DRepState`
   values (the `_wire` leaf delegates to the voting state's port, DRep.hs:178-199)
@@ -376,10 +402,11 @@ Five behaviours to know:
   `GovAction`, which m7.1.9 now decodes, so the `queryProposals` and `queryRatifyState`
   goldens decode and re-encode byte for byte.
 
-Until module 3.14 replaces the `ExtLedgerState` strip, three positions accept any
-well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip`, the
-`PerasState`, and (unless `typed_gov=True`) the governance state. A snapshot that is
-malformed in one of those places loads here and fails in Haskell. The codec is not on
+Until module 3.14 replaces the `ExtLedgerState` strip, two positions accept any
+well-formed CBOR term where 11.2.4 checks the structure: the `WithOrigin AnnTip` and the
+`PerasState`. A snapshot that is malformed in one of those places loads here and fails
+in Haskell. (The Conway governance state was a third until M7.4.3b typed it at load; a
+pre-Conway one is still undecoded, held to the `ShelleyGovState` hook.) The codec is not on
 the live path, and the gap is recorded in the
 [storage gaps](../../specs/gaps/storage.md). The AnnTip and PerasState cases are strict
 xfails owned by 3.14.
@@ -407,10 +434,52 @@ about 26 s and 4.5 GB peak memory, with the table read through a read-only `mmap
 The files were written by a Haskell node after 10.7, not by 11.2.4 itself, so the
 byte-for-byte result shows that we write what that node wrote. 11.2.4's own re-encoding
 of the preview `state` has not been compared; on the devnet it has (the
-`ext_ledger_state_sha256` above). The `cardano-cli` query
-comparison on preview (`GetCurrentPParams`, `GetStakeSnapshots`,
-`GetStakeDistribution2`, `GetGovState`, `GetChainAccountState`, `GetUTxOWhole`,
-`GetPoolState`) is not run here: the N2C answers for those queries are module 4.20's.
+`ext_ledger_state_sha256` above).
+
+**cardano-cli on the preview snapshot (run 2026-12-29).** A Haskell cardano-node
+11.2.4 opened that snapshot on the devnet host
+(`infra/ledger-oracle/scripts/preview_snapshot_cli.py`, through
+`preview_snapshot_cli_devnet.sh`, in the devnet-init image with no network). Its
+database held only the snapshot, the one ImmutableDB chunk that ends at the snapshot's
+block (chunk 30415, whose last block is slot 131,397,079), `protocolMagicId` and a
+`clean` marker. With the marker the ImmutableDB validates only that chunk
+(`ValidateMostRecentChunk`), so the node's tip was the snapshot's (block 4,987,892, hash
+`41116eba…632bc8`, epoch 1520) and it replayed no block. The published preview
+configuration was used unchanged, with a topology of no peers (`bootstrapPeers: null`;
+an empty list is refused at start). The tip was the same before and after the commands.
+cardano-cli 11.7.0.0 then ran `query protocol-parameters` (`GetCurrentPParams`),
+`stake-snapshot --all-stake-pools` (`GetCBOR GetStakeSnapshots`), `stake-distribution`
+(`GetStakeDistribution2`), `gov-state` (`GetGovState`), `treasury` (`GetAccountState`,
+the card's `GetChainAccountState`), `pool-state --all-stake-pools` (`GetEpochNo`, then
+`GetCBOR GetPoolState`), `utxo --whole-utxo` (`GetUTxOWhole`) and `query tip` (the era
+probe, `GetInterpreter`, the chain point, block number and system start) through a
+proxy that recorded both byte streams of every connection.
+`vibe.tools.oracle.preview_snapshot_queries` answered every `MsgQuery` from vibe's own
+decode of the same `state` and `tables` and encoded vibe's `MsgResult` with the node's
+codec at the negotiated version (NodeToClientV_23). All 41 answers are byte-identical to
+Haskell's, the whole UTxO included: a 664,822,482-byte result, 3,205,496 entries,
+29,991,822,969,130,829 lovelace (cardano-cli's own count and sum). The comparison took
+about 12 minutes and 5.7 GB peak memory.
+
+vibe's server does not answer these queries yet: its pure-query hook fails closed
+until m7.8.13 lands. So the harness maps each Conway query to the ledger function
+Haskell's `answerPureBlockQuery` arm calls (Shelley/Ledger/Query.hs:409-525):
+`getPParams`, `queryStakeSnapshots`, `poolsByTotalStakeFraction`, `queryGovState` on
+the typed `ConwayGovState`, `queryChainAccountState`, `queryPoolState`, the compact
+genesis, and `encodeShelleyResult maxBound` for `GetCBOR`. Every other query goes
+through vibe's own `answerQuery` on a V2 LedgerDB forker, including `GetUTxOWhole` on
+the traversing path (m7.8.13c). On the devnet cli capture the same harness gives
+Haskell's bytes for every query of the same eight commands, and that check runs in CI.
+The Haskell side is frozen in
+`tests/conformance/vectors/ledger/preview-snapshot-cli`: every client stream, every
+server stream except three, and a record naming the node version and every file. The
+three are kept as SHA-256 and length only: the whole UTxO's (664 MB), and the gov-state
+and pool-state answers, which carry what other preview operators registered on chain
+(pool relays, many of them private-network addresses, and metadata URLs); the
+repository does not republish those, so cardano-cli's stdout of those two commands is
+kept as SHA-256 and length too. `tests/conformance/test_preview_snapshot_cli.py`
+repeats the comparison when `VIBE_PREVIEW_SNAPSHOT` names the snapshot directory, after
+checking its SHA-256 against the record.
 
 ### Where the state lives (decisions A2 and A3)
 
@@ -2234,9 +2303,108 @@ The setup:
 * *The storage* (`linux_quiet_rerun_io.json`). After the container's page drop, a random
   4 KiB read of the store took 18 µs at p50 and 147-172 µs at p99. A 4 KiB `fdatasync`
   took 0.1 ms at p50. The cold-read figures (18 µs p50) were served from a cache below
-  the container, not from the device, so they hold for this storage only; re-measure on
-  an uncached disk (VNODE-602). The CPU-bound boundary does not depend on this. The
-  I/O-bound paths do: the commit gate and the WAL folds.
+  the container, not from the device, so they hold for this storage only. The
+  CPU-bound boundary does not depend on this. The I/O-bound paths do: the commit gate
+  and the WAL folds. They were re-measured on an uncached disk (VNODE-602, below), and
+  there they are several to tens of times slower, and the gate fails with a reap pending.
+
+*The uncached-disk re-measure* (M7.4.4, VNODE-602, 2026-12-29;
+`benchmarks/state_store/linux/uncached_remeasure.sh`,
+`linux_quiet_rerun_uncached_*.json`). The same two trees (the probes of 082dd749, the
+node's packages of 952571da) and the same `quiet_rerun.py` series ran again on the
+devnet host, whose containers use the host's own kernel and disk, so a dropped page is
+read from the device. The stores were regenerated the same way (8,720 and 9,354 MiB).
+The quiet rule held (no `pytest -n`, host load at most 4; 345 s of waits in all).
+Host load was 1.3-4.0 and container load 1.3-4.9.
+
+* *The storage* (`linux_quiet_rerun_uncached_io.json`, 20,000 reads × 3 per store,
+  before and after the series). A random 4 KiB read of a dropped store took 96-99 µs at
+  p50 (it was 18 µs), 108-176 µs at p99, and up to 3.2 ms at most. A 4 KiB `fdatasync`
+  took 2.4-3.3 ms at p50 (it was 0.1 ms), 5.7-20 ms at p99, and up to 91 ms at most.
+* *The commit gate, no reap* (`_uncached_gate.json`, 900 / 90 flushes per case): it
+  passed in 20 of the 24 run-cases, with p99 0.09-0.83 s. It failed in four.
+  Three were cold N = 1 runs, with p99 5.82, 4.75 and 3.35 s and max 8.05, 6.67 and
+  4.18 s. The fourth was a warm N = 10 run at 5.2 M, where 2 of the 30 flushes took
+  19.9 s (p99 19.87 s, just under the 20 s max). The p50 rose from 0.005-0.017 s to
+  0.028-0.042 s at N = 1, and from 0.10-0.20 s to 0.26-0.42 s at N = 10. Anon stayed at
+  109-117 MiB.
+* *The commit gate with a reap pending* (`_uncached_gate_reap.json`): it **failed in
+  every run**. The p50 was 0.65-0.78 s at N = 1 (it was 0.15 s) and 0.75-1.12 s at
+  N = 10 (it was 0.29-0.33 s). The p99 was 2.5-24.1 s at N = 1 and 2.0-21.2 s at
+  N = 10. The max was 8.6-38.7 s at N = 1 and 2.0-21.2 s at N = 10. The gate allows
+  2 s at p99 and 20 s at max.
+* *The WAL folds* (`_uncached_maint.json`, one sequential and one concurrent repetition
+  per run; the quiet re-run had two sequential, so the first is compared):
+  * The boundary's build and flush took 7.1-36.2 s; it was 1.6-3.6 s.
+  * `maintain()` took 2.4-48.5 s; it was 0.31-0.66 s.
+  * The tip flushes around it took 0.22-2.38 s; they were 0.08-0.36 s.
+  * In the concurrent step, the fold took 6.1-20.9 s, with 11 tip flushes during it
+    at p50 0.28-1.60 s and max 0.89-6.02 s (no errors). WAL growth was 260-262 MiB;
+    it was 22-69 MiB.
+
+Every run of every series exited 0, and the reaps and folds were complete. Only the
+time changed. The run did not show why the slow outliers happen. They come in a
+minority of runs (in the gate without a reap, mostly cold runs that started at a host
+load of 2.8-4.0), and a 4 KiB `fdatasync` here costs 24 to 33 times what it did, which
+alone moves every synchronous flush. **The recommendations below that rest on
+the quiet re-run's I/O figures (the gate passes with a reap; items 34 and 35) do not
+hold on this disk.** This is a verdict-level finding for the owner of M7.4.4: it is
+recorded here and not fixed.
+
+*The parts re-run* (M7.4.4, VNODE-602, 2026-12-29;
+`benchmarks/state_store/linux/parts_remeasure.sh` and `parts.py`,
+`linux_quiet_rerun_parts_{gate_reap_sync,gate_reap_nosync,maint_sync,maint_nosync}.json`).
+The two failing series, the gate with a reap pending and maint, ran again on the same
+disk, probes, code and stores, with timers on the store's own functions. This time the
+host had to be quiet before each run: a 1-minute host load of 1.0 or less (2,747 s of
+waits in all; each run started at host load 0.81-1.05). Each case ran after `sync(2)`,
+and the 5.2 M cases also ran without it.
+
+* *The gate with a reap pending passed in all six run-cases.* N = 1 gave p50 0.50-0.52 s,
+  p99 0.99-1.11 s and max 1.53-1.79 s. N = 10 gave p99 and max 1.01-1.59 s. The gate
+  allows 2 s at p99 and 20 s at max. With or without the `sync` the result was the same.
+  The earlier failures (p99 2.0-24.1 s) ran at host load 1.3-4.0. So on this disk the
+  gate tracks the host's other load, not the reap alone.
+* *The reap is most of a tip flush.* Over the gate's 1,053 timed flushes, `_reap`
+  took 75-77 % of flush time. Each reap deleted 250,000 rows in 0.37-0.40 s on average and at most 1.6 s. Collecting
+  the groups took nothing measurable. The rest (map writes and the commit's
+  `fdatasync`) took about 0.12 s a flush.
+* *Around a WAL fold, the tip flush's commit stalls, not its reap.*
+  * `maintain()` took 1.3-9.8 s, almost all of it in its first `PASSIVE` checkpoint
+    (1.0-9.5 s).
+  * In the concurrent step, one `maintain()` call's checkpoint took up to 14.4 s,
+    and the tip flushes during the fold took up to 4.8, 7.7, 9.1 and 20.05 s. Their reap took 0.07 s; the rest is the commit waiting for the device
+    the checkpoint is writing to.
+  * The first drain flushes after a fold took 14-33 s, nearly all in `_reap` (13.9-32.8 s
+    for 250,000 rows): the reap reads pages the fold has just dropped.
+  * No run gave an error. Every fold completed.
+
+*Where Haskell does this work.* Haskell's LedgerDB V2 keeps the equivalent work off the
+path that adds blocks:
+* `launchBgTasks` forks `ledgerDbTaskWatcher` as its own linked thread
+  (`ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Background.hs:107-115`).
+* That thread runs `tryTakeSnapshot` and `garbageCollect` when the immutable tip moves
+  (`Background.hs:321-342`).
+* Its `implGarbageCollect` drops old states from the in-memory `LedgerSeq` and closes
+  their handles (`Storage/LedgerDB/V2.hs:348-355`).
+* The snapshot itself is written by `snapshotRunner` (`Background.hs:128-130`).
+
+Ours runs inside each flush's transaction: `StateStore.flush` calls
+`self._reap(REAP_ROWS)` before the commit (`ledger/state_store/store.py:1607`,
+`_reap` at 1841). Today no node code calls the SQLite backend's commit; only the test
+harnesses do. So whether this commit would sit on block adoption is for the store's
+wiring to decide.
+
+**The follow-up (VNODE-780, ruled 2026-12-29):** move the reap out of the flush into a
+background linked thread, as Haskell's `ledgerDbTaskWatcher` does, so that a tip
+commit pays only its map writes and `fdatasync`. Keep the fold off any thread that
+must commit a tip. It lands before any node code commits through the SQLite backend.
+Its acceptance measures the commit p99 with a fold running at the same time, and re-runs
+the no-reap and reap-pending gates at host load at most 1 with the code as wired.
+**The gate depends on host load:** every failure came at host load 1.3-4.0. The memory
+and timing soaks run beside a Haskell node, so they must take this into account. The gate figures above say the reap is three quarters of a tip
+flush, and the fold figures say a commit that shares the device with a fold can wait
+20 s.
 
 *1. The commit gate* (`commit_gate_review.py ... driver`, `linux_quiet_rerun_gate.json` and
 `_gate_reap.json`). The `run_maintenance` loop ran in a `ResourceRegistry` linked thread
@@ -2368,8 +2536,9 @@ What the numbers imply. These are recommendations for Elder Millenial, not decis
   2.6 M and 0.95-1.24 s at 5.2 M, once per boundary that a scan pinned. With a driver it
   is 0.07-0.10 s. Both pass the gate, and the no-driver path releases the backlog's page
   cache sooner. Recommendation: the tip-path fold is acceptable until S6 wires the
-  loop, so the wiring is not a precondition for merging. Re-measure on an uncached disk
-  before the claim. *Follow-up 5* makes the API S6 wires stable and safe under the
+  loop, so the wiring is not a precondition for merging. On an uncached disk
+  (VNODE-602, above) the gate fails with a reap pending, and the folds take 2.4-48.5 s,
+  so this recommendation holds for cached storage only. *Follow-up 5* makes the API S6 wires stable and safe under the
   registry's cancellation (below).
 * **35.** A tip flush appends 22.3-24.2 MiB of WAL on the 44 M store, the same as on the
   1 M store, and a working step grows the WAL 22-69 MiB (at most 27% of the bound).
@@ -3392,14 +3561,15 @@ taken at a boundary still holds a pool that retires there, with its old paramete
 re-registered, and without the deposit refund. A reaped pool stays in `nesPd` for one
 more epoch, and in the go snapshot for two more. The Imp `SnapSpec` checks the same.
 
-**Not wired.** The live path calls only `calculatePoolDistr` and `mkStakePoolSnapShot`
-yet. The kernel's snapshot ring (`node/kernel.py`, `consensus/snap.py`) still runs until
-M7.8.18; since M7.3.11b its boundary hook turns the ring's mark into an exact `PoolDistr`
-with them (`snap.mark_pool_distr`), and the forge loop's leader check reads `nesPd` of the
-held `ExtLedgerState` through `NodeKernel.ledger_view`. NEWEPOCH (M7.4.23a), TICK and the
-forecast (M7.4.24) are libraries; they join the live path through the Shelley ledger glue
-(M7.4.25) and the HFC ledger (M7.3.13). The legacy `consensus/epoch_boundary.py` keeps only `StakeSnapshot` for that
-ring. Its own boundary processing is deleted, along with its tests.
+**Wiring.** When this module merged, the live path called only `calculatePoolDistr` and
+`mkStakePoolSnapShot`, from the kernel's snapshot ring (`node/kernel.py`,
+`consensus/snap.py`, `snap.mark_pool_distr`). Since the M7.6.9d ChainDB cutover SNAP and
+POOLREAP run live inside TICK, NEWEPOCH and EPOCH on every block ChainSel applies (the
+Shelley ledger glue, M7.4.25, and the HFC ledger, M7.3.13), and the leader check reads the
+forecast's `plvPoolDistr`; `node/kernel.py` went with the cutover. The legacy
+`consensus/epoch_boundary.py` kept only `StakeSnapshot` for that ring after this module
+deleted its boundary processing and tests; M7.4.26 deleted it with `consensus/snap.py` and
+the ring's test (`test_snap_rotation.py`).
 
 **Verification.**
 
@@ -3437,8 +3607,8 @@ ring. Its own boundary processing is deleted, along with its tests.
 | Question | Decision |
 |---|---|
 | Is M7.4.13's evidence (11.2.4 ledger-oracle ticks of `db-synthesizer` chains and edited states, not `GetStakeDistribution2` on a live devnet) enough? | Yes, for the module. The live LSQ comparison belongs with the LSQ codec modules. |
-| EPOCH-12 | Split. The ledger half (`calculatePoolDistr`, `nesPd`) closes here. The live sigma half, while consensus still reads `consensus/snap.py`, closes with M7.3.11b. |
-| EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. |
+| EPOCH-12 | Split. The ledger half (`calculatePoolDistr`, `nesPd`) closes here. The live sigma half, while consensus still reads `consensus/snap.py`, closes with M7.3.11b. (`consensus/snap.py` itself was deleted by M7.4.26.) |
+| EPOCH-21 | Credited in part: this module deletes the dead boundary code in `consensus/epoch_boundary.py`. It closes when M7.4.26 deletes `StakeSnapshot`. *Closed in M7.4.26:* `consensus/epoch_boundary.py` (`StakeSnapshot`), `consensus/snap.py`, `ledger/shelley_delegation.py`, `ledger/delegation.py` and `ledger/stake_credential.py` are deleted, so one module per Haskell rule is left (SNAP, POOLREAP, DELEG, POOL). |
 | Leios committee selection with a non-zero size (Dijkstra only, BLS proof-of-possession) | Rolled into the 11.3 watch-list card (VNODE-598), for the Dijkstra planning pass. |
 | M7.4.14's pledge-influence term (a0 > 0), which has no Haskell-computed check yet | M7.4.15b's end-to-end balances have `a0 = 0` (the devnet's); waits for a reward update with `a0 > 0` and a pledge through the oracle (an edited pre-state or a preview epoch); no new oracle op. *Done for M7.4.14 in its verification (wave V):* preview epoch 1037, read from the `Pulsing` `nesRu` that Haskell 11.2.4 wrote into preview snapshot A (`a0 = 0.3`, 517 pools, most with pledges): every block producer's `PoolRewardInfo` equals Haskell's byte for byte (120 pools), the other 397 are `Left sigma`, the leader rewards equal `rewLeaders`, and both the pledge and `a0` move Haskell's pots (`test_reward_info_preview.py`, gated on `VIBE_PREVIEW_SNAPSHOT_A`); the 51,700 likelihood weights equal Haskell's bit for bit where the C library is glibc (`vectors/ledger/reward_info/preview-1038-likelihoods.json`, committed; ledger gaps, the pool-ranking likelihoods entry). `startStep` on the same state is M7.4.15's row. |
 | PoolRank query-side ranking for `GetNonMyopicMemberRewards` | Rolled into M7.4.20 (VNODE-572). |
@@ -3448,7 +3618,7 @@ ring. Its own boundary processing is deleted, along with its tests.
 | M7.4.16's split | M7.4.16a here; M7.4.16b (RATIFY inside `finishDRepPulser`, the `RatifyState` half of `DRComplete`, needs M7.4.17) is its own part card, VNODE-662. |
 | Haskell's #5014 Imp specs (SPO voting stake lags DRep voting stake) | Added to M7.4.23's acceptance. *In part in M7.4.23a:* the reaped-pool case (`SnapSpec.hs:200-204`) is transcribed and passes; the cases built on an active, expired or enacted proposal (`:168-181`, `:188-198`, `:206-211`, `:213-220`) need RATIFY over proposals and wait on M7.4.17. |
 | A deposit pot above 2^64 | A one-line note in gap entry 106. |
-| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the S4 wave with M7.4.20 and M7.4.10: `stake_credential.py` now cites Conway's `StakeRefBase`-only instant stake for pointer addresses, the replay test and benchmark no longer name the deleted test, and `vnode-416-phase-2b.md` already recorded the deletion. `ledger_state.py`'s docstring no longer calls its annotation-only names "not on main yet": they are on main, and stay unimported because they are not contract modules (`Coin` and `BlocksMade`, which are, are imported for type checking). |
+| Stale references to the deleted ppm-tolerance NES test in 4 legacy files | Cleaned in the S4 wave with M7.4.20 and M7.4.10: `stake_credential.py` now cites Conway's `StakeRefBase`-only instant stake for pointer addresses (the file itself was deleted by M7.4.26), the replay test and benchmark no longer name the deleted test, and `vnode-416-phase-2b.md` already recorded the deletion. `ledger_state.py`'s docstring no longer calls its annotation-only names "not on main yet": they are on main, and stay unimported because they are not contract modules (`Coin` and `BlocksMade`, which are, are imported for type checking). |
 | A store-loaded `StoredPulserGovState` cannot feed `fresh_drep_pulser` | Done in M7.4.3 (wave X): the store-held form's typed view feeds EPOCH and its fresh pulser; TICK across every frozen tick, epoch-boundary and hard-fork case gives Haskell's post-state byte for byte on a store-loaded state (`test_stored_gov_state_view.py`). |
 
 ### The reward update in the state: `nesRu` codecs (m7.4.15a)
@@ -3624,10 +3794,11 @@ the number of delegators.
   one is pinned in the suite: `test_reading_the_current_parameters_misses_haskells_pulser`).
   Completing the update reads no parameters (`completeRupd`, `:242-280`).
 
-**Not wired.** Nothing on the live path calls RUPD, NEWEPOCH or the pulser (the C2
-cutover). **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
-caller and is deleted; `DelegationState.pending_rewards` is still written by the legacy
-certificate path and goes with M7.4.26.
+**Wiring.** When this module merged nothing on the live path called RUPD, NEWEPOCH or
+the pulser. Since the M7.6.9d ChainDB cutover they run live inside TICK and NEWEPOCH on
+every block ChainSel applies. **Cleanup.** `apply_pending_rewards` (`ledger/shelley_delegation.py`) had no
+caller and is deleted; `DelegationState.pending_rewards` was still written by the legacy
+certificate path. M7.4.26 deleted both (`ledger/shelley_delegation.py`, `ledger/delegation.py`).
 
 ### Conway NEWEPOCH and EPOCH as a library (m7.4.23a)
 
@@ -3703,22 +3874,41 @@ path calls this code before checkpoint C2.
 
 **Still pending.**
 
-* The NEWEPOCH oracle vectors beyond the nine devnet boundaries (donations, dormant
-  epochs, withdrawals, committee changes, a single reaped pool, a `Complete` reward
-  update, definite updates, non-boundary and skipped epochs, three chained
-  boundaries). The whole-`NewEpochState` comparison itself is done: with each
-  pre-state's gov state decoded typed (the credential leaf of #265 and the `DRepState`
-  leaf this module took), NEWEPOCH gives Haskell's post-state byte for byte on the
-  nine frozen boundaries (`test_new_epoch_gives_haskells_whole_state`).
+* *Done 2026-12-29:* the NEWEPOCH oracle vectors beyond the nine devnet boundaries
+  (`python -m vibe.tools.oracle.newepoch_vectors`, frozen by the pinned arm64 e7 oracle
+  `sha256:47a3d1a8...` in `tests/conformance/vectors/ledger/newepoch/`, 36 cases). A
+  donation and one reaped pool (`epoch_boundary_mutations.NEWEPOCH_MUTATIONS`); a
+  `Complete` reward update (the oracle cannot tick a ticked state, so each ticked state
+  is written back as a snapshot and re-loaded: RUPD starts at 901, pulses at 902 to 905
+  until Haskell's `nesRu` is `Complete`, then the boundary takes NewEpoch.hs:174); the
+  13 RATIFY states across their boundary into epoch 3 (the working proposals stay, so
+  the dormant counter is not counted; the committee comes from the enact state) and,
+  re-loaded from Haskell's own answer with the ledger tip moved to slot 1999 so the
+  horizon covers epoch 4, across the next boundary (chained boundaries: the enacted
+  withdrawals, the removed actions' deposits, a no-confidence motion wiping the hot
+  keys, a new committee and constitution, parameter changes adopted as the definite
+  update TICK solidified, the hard fork to 11.0). The withdrawal and return accounts of
+  `ratify_vectors`' world are unregistered, so four cases are run again with them
+  registered in Haskell's state first, and the payouts land (3,000,010 ada on `mixed`).
+  Two genesis edits (`securityParam` in the copied `shelley-genesis.json`, its hash in
+  `configuration.yaml`): with k = 1 the point of no return of epoch 1 is slot 880, so
+  a tick to 874 runs the non-boundary branch on an unsolidified prediction and
+  `predictFuturePParams` replaces it (the identity branch is all the devnet genesis
+  shows), and with k = 20 a tick from epoch 1 to slot 1500 skips epoch 2 and stays in
+  epoch 1. vibe's TICK gives Haskell's whole `NewEpochState` and pool distribution byte
+  for byte on all 36 (`conway/test_newepoch_vectors.py`); a NEWEPOCH crossing on a
+  skipped epoch and an identity prediction each fail. The whole-`NewEpochState`
+  comparison on the nine frozen boundaries stays
+  (`test_new_epoch_gives_haskells_whole_state`).
 * The store-loaded gov state: done in M7.4.3 (VNODE-491, wave X). NEWEPOCH and TICK
   run on a state loaded into the store through the `StoredPulserGovState`'s typed view
   (`test_stored_gov_state_view.py`); the EPOCH store tests run on the view too.
 * The reward-balance memory on the store (item 38 above): `apply_r_upd_filtered` adds
   every reward in one `with_delta`, faithful to Haskell, but at mainnet size that diff is
   large. A chunked or streamed apply is VNODE-699 (memory, not a verdict).
-* The non-identity branch of `predictFuturePParams` is covered by unit tests only: on
-  the devnet genesis, TICK solidifies the prediction before NEWEPOCH runs
-  (Tick.hs:149-156), so the oracle shows only the identity branch.
+* *Done 2026-12-29:* the non-identity branch of `predictFuturePParams` against the
+  oracle. On the devnet genesis TICK solidifies the prediction before NEWEPOCH runs
+  (Tick.hs:149-156); the `newepoch` vectors' k = 1 genesis reaches it (above).
 * A `Pulsing` `nesRu` at the boundary is completed first (`completeRupd`, M7.4.15b,
   NewEpoch.hs:170-173), then paid out by `updateRewards`. RATIFY and ENACT with proposals are M7.4.17's (ported;
   EPOCH runs them through `setFreshDRepPulsingState`), HARDFORK M7.4.23b's and TICK
@@ -3971,8 +4161,8 @@ runs consensus's `ledgerViewForecastAt` under the HFC-completed Conway config
 (`complete_ledger_config` with the summary's `EpochInfo`) at every slot from 1500 to
 `maxFor - 1` (150 and 159 slots) and compares the view's `PoolDistr` with Haskell's pool by
 pool (the exact sigma, the stake, the VRF key hash, the total) and as bytes. It does so on
-two forms of the held state: the kernel's snapshot decode, whose gov state is undecoded,
-and a `StateStore` decode of the same `NewEpochState` (`StoredPulserGovState`); TICKF's
+two forms of the held state: the kernel's snapshot decode, whose gov state is typed at
+load (M7.4.3b; undecoded when this was written), and a `StateStore` decode of the same `NewEpochState` (`StoredPulserGovState`); TICKF's
 boundary branch reads both through M7.4.3's `typed_conway_gov_state`. The tip's `nesPd`
 is checked to differ from the answer. Two TICKF mutants fail it
 (`test_post_boundary_forecast_mutants_are_killed`): one keeps the tip's `nesPd`, the other
@@ -4238,7 +4428,8 @@ fails closed there until 8.13.
 
 Verification (wave V), item by item:
 
-* **The initial state against Haskell's, byte for byte.** `tests/conformance/test_genesis_block0_state.py` builds `pInfoInitLedger` from the 11.2.4 `conway` devnet's `env/`, applies the devnet's empty block 0 through the M7.4.25 glue (`tickThenApply` and `tickThenReapply`), and requires the snapshot `state` file (the `ExtLedgerState` with the whole `NewEpochState`) and the `tables` file to equal what db-analyser 11.2.4 wrote after block 0 (`vectors/block/devnet-conway-chain/snapshot/0_db-analyser`). Mutants killed: no `resetStakeDistribution`, no DRep and delegation injection, no `alonzoInjectCostModels`. This closes EPOCH-16. Limit (wave V review): that devnet's genesis, like every genesis fixture on hand, has no `staking` pools or stake and no `initialDReps` or `delegs`, so the injection of those (`registerInitialStakePools`, `injectStakeCredentials`, `registerDRepsThenDelegs` with content) has no Haskell-state check yet; stake credentials are checked through DelegSpec below. Held row in the [milestones](../milestones.md#held-off-with-owner-and-tracking), owner M7.4.18.
+* **The initial state against Haskell's, byte for byte.** `tests/conformance/test_genesis_block0_state.py` builds `pInfoInitLedger` from the 11.2.4 `conway` devnet's `env/`, applies the devnet's empty block 0 through the M7.4.25 glue (`tickThenApply` and `tickThenReapply`), and requires the snapshot `state` file (the `ExtLedgerState` with the whole `NewEpochState`) and the `tables` file to equal what db-analyser 11.2.4 wrote after block 0 (`vectors/block/devnet-conway-chain/snapshot/0_db-analyser`). Mutants killed: no `resetStakeDistribution`, no DRep and delegation injection, no `alonzoInjectCostModels`. This closes EPOCH-16.
+* **Injection with content, both sources.** The wave V review held a row saying no genesis fixture had pools, stake, DReps or delegations. That was not quite so: create-env writes them into the genesis files' `extraConfig` (the `EmbeddedInjection` source), and `devnet-conway-chain` injects three pools, three stake credentials, three DReps and three delegations that way. What had no Haskell-state check was the legacy-field source (`resolveInjectionSource` with no `extraConfig` entry, Shelley Transition.hs:497-517). `vectors/block/devnet-conway-genesis-staking` checks it: `infra/devnet/scripts/genesis_staking_chain.py`, run in the devnet-init image on the devnet host, moves the content to Shelley `initialFunds` and `staking` and Conway `initialDReps` and `delegs`, adds two pools (the old `publicKey`/`rewardAccount` and the new `poolId`/`accountAddress` field names, owners, a script reward account, all three relay kinds, metadata), three staked credentials, a funded base address, a key DRep with an anchor and a script DRep, and delegations to a pool, to a DRep, to both, to `alwaysAbstain` and `alwaysNoConfidence`, and from an unregistered script credential; then 11.2.4's db-synthesizer forges the chain and `db-analyser --store-ledger 4` stores the state after its first block. The same test runs on both chains: vibe's `state` and `tables` after that block are db-analyser's byte for byte, in both modes. Haskell's state holds 5 pools and 5 DReps, and the unregistered credential sits in a pool's delegators and a DRep's delegations, as `processDelegation` puts it there without registering it (Conway Deleg.hs:308-375).
 * **GenesisSpec.** The golden (`conway-genesis.json` equals `expectedConwayGenesis`) was already ported; `prop "Upgrades"` (`propConwayPParamsUpgrade`, GenesisSpec.hs:28, 43-60) is a Hypothesis property over random Babbage parameters and random `UpgradeConwayPParams` (`packages/vibe-cardano/tests/genesis/test_conway_pparams_upgrade.py`), which also checks the Babbage fields `upgradeConwayPParams` keeps (PParams.hs:1098-1140). Mutants killed: the DRep deposit taken from the action deposit, `tau` from `rho`, the Babbage cost models winning over the upgrade's PlutusV3 model.
 * **DelegSpec "Transition creates the delegations correctly"** (DelegSpec.hs:595-612): `injectStakeCredentials` against three `DelegStake` certificates, PV 9 to 11 (`test_deleg_spec_imp.py`). Mutant killed: the pool's delegator set not updated.
 
@@ -4274,12 +4465,14 @@ The tests run the certificates through vibe's CERTS and CERT (M7.4.11, below) in
 test-only MEMPOOL > LEDGER stand-ins (`vibe.tools.oracle.certs_standin`; the real rules are
 M7.4.21's). The `ApplyTxError` lists one certificate's failures newest first.
 
-**Not wired.** Nothing on the live path calls DELEG or POOL. The live certificate path
-(`ledger/delegation.py`, lenient) stays until M7.4.26, which also deletes what is left of
-`ledger/shelley_delegation.py` (`DelegationState` with its write-only `pending_rewards`,
-`promote_future_pools`, the hash helpers, still imported by `consensus/snap.py`,
-`node/kernel.py` and `ledger/delegation.py`). M7.4.15b deleted `apply_pending_rewards`,
-which had no caller.
+**Wiring.** When this module merged nothing on the live path called DELEG or POOL. Since
+the M7.6.9d ChainDB cutover every block goes through them (ChainSel's `validateFork`,
+BBODY > LEDGERS > LEDGER > CERTS > CERT). M7.4.26 deleted the lenient live certificate
+path (`ledger/delegation.py`) and what was left of `ledger/shelley_delegation.py`
+(`DelegationState` with its write-only `pending_rewards`, `promote_future_pools`, the hash
+helpers), whose importers `consensus/snap.py` and `ledger/delegation.py` went with them
+(`node/kernel.py` went at the cutover). M7.4.15b deleted `apply_pending_rewards`, which had
+no caller.
 
 **Cleanup.** Nothing on the live path (node/, consensus/, network/, mempool, forge)
 imported any of these, which grep confirmed before each deletion. Deleted:
@@ -4323,7 +4516,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | CERTS/CERT dispatch, GOVCERT (DRep and committee certificates) | done in M7.4.11 |
 | LEDGER/MEMPOOL failure nesting (the stand-in's other half) | M7.4.21 |
 | The certificate decoder (the hand encoder in the test tooling) | M7.1.9 |
-| The live certificate path and the rest of `shelley_delegation.py` | M7.4.26 |
+| ~~The live certificate path and the rest of `shelley_delegation.py`~~ | done in M7.4.26 (deleted; blocks go through the ported rules since M7.6.9d) |
 | `ShelleyProtocolParams` and the legacy validators | M7.4.21 |
 | Conway `DelegSpec` "Twice the same certificate" (`OSet` in the body). Through the oracle's `applyTx`, a body whose certificate set holds two byte-identical certificates fails at the decode stage at PV 9, 10 and 11; two different certificates with the same effect reach DELEG/POOL and agree with vibe. | M7.1.9 |
 | *Done in wave V:* Conway `DelegSpec` "unregistered and reregistered DRep" (DelegSpec.hs:230-252, through GOV, GOVCERT and EPOCH at PV 10 and 11, `test_deleg_spec_imp.py`; a GOVCERT mutant that keeps the delegations fails it) | done |
@@ -4333,7 +4526,7 @@ imported any of these, which grep confirmed before each deletion. Deleted:
 | Shelley `PoolSpec` "Two Pools", Babbage `PoolSpec` "Pool to pool member rewards" (reward events) | M7.4.15 |
 | Pre-Conway DELEGS/DELPL/Shelley DELEG | DEFER-LOW |
 | EPOCH-M1's other half, split (Elder, 2026-12-25): its CERTS half (`Certs.hs:219-225`) | done in M7.4.11 |
-| EPOCH-M1's live verdict | M7.4.26 |
+| EPOCH-M1's live verdict | Split (Elder, 2026-12-29, ruling (a)). *Blocks: done in M7.4.26.* The node validates blocks only through ChainSel's `validateFork` over these rules (M7.6.9d), and Haskell 11.2.4's frozen verdict for a block with a `DelegFailure` (`tests/conformance/vectors/block/tx-chain-verdicts.jsonl` line 13, case `orphan/4`: `ConwayCertsFailure (CertFailure (DelegFailure (DelegateeDRepNotRegisteredDELEG ...)))`, then `StakeKeyNotRegisteredDELEG`) is reproduced, the error path and both DELEG failures in Haskell's order, through `ExtLedgerApplyBlock`, the entry point `validateFork` calls (`tests/conformance/differential/block/test_block_differential.py::test_ledger_sink_verdicts[devnet-conway-tx-chain-orphan]`). Transactions: M7.8.9 (an invalid-certificate transaction through LocalTxSubmission against Haskell's `ApplyTxErr` bytes) |
 
 ### Certificates: Conway CERTS, CERT and GOVCERT (m7.4.11)
 
@@ -4437,9 +4630,10 @@ certificate lists, with and without failures before CERTS, and runs 600 certific
   the fold, the expiry updates, and the withdrawal functions
   (`tests/ledger/eras/conway/test_govcert_rules.py`).
 
-**Not wired.** Nothing on the live path calls CERTS, CERT or GOVCERT. The live certificate
-path (`ledger/delegation.py`, which drops some tags and has no phase-2 filter) stays until
-M7.4.26.
+**Wiring.** When this module merged nothing on the live path called CERTS, CERT or GOVCERT.
+Since the M7.6.9d ChainDB cutover every block goes through them (ChainSel's
+`validateFork`). M7.4.26 deleted the old lenient certificate path (`ledger/delegation.py`,
+which dropped some tags and had no phase-2 filter).
 
 **Cleanup.** Deleted `TestCommitteeMemberResignation` from
 `tests/unit/test_conway_enact_drep.py`. It deleted a member from a dict, while Haskell
@@ -4452,7 +4646,7 @@ records a resignation in the committee state and keeps the committee.
 | LEDGER itself: the withdrawal checks, the expiry updates, the drain, the `isValid` gate, the treasury and reference-script checks, CERTS then GOV then UTXOW (`Ledger.hs:365-451`; the stand-in has this composition) | M7.4.21 |
 | *Done in wave V:* `GovCertSpec` "the vote is counted / discarded" at PV 10 and the vote half of "cannot vote until elected" (`test_govcert_spec_votes_imp.py`) | done |
 | *Done in M7.4.6:* `CertsSpec` "wrong network" (`WrongNetworkWithdrawal` is UTXO's) | done |
-| The live certificate path | M7.4.26 |
+| ~~The live certificate path~~ | done in M7.4.26 (deleted; blocks go through CERTS since M7.6.9d) |
 
 ### Fees and minimum UTxO (m7.4.5)
 
@@ -4511,6 +4705,10 @@ its minimum coin):
   4,400 × 18 more); and multi-asset, inline-datum, datum-hash and reference-script
   outputs in both wire forms and non-canonical ones. vibe's minimum fee, its minimum coin
   of each output and its re-encoding of each output are Haskell's.
+  The same 34 rows hold Haskell's whole `ApplyTxErr`, and
+  `tests/conformance/differential/tx/test_min_fee_full_error.py` (M7.4.8d) compares all
+  of it: through the node's mempool and through the library `applyTxWithFullValidation`,
+  every case gives Haskell's error byte for byte (see "Conway UTXOW (m7.4.8)").
 * the same test over `tests/conformance/vectors/ledger/min-fee-preview/`: all 908
   transactions of the 1,211 preview blocks between the two db-analyser snapshots (A at
   slot 89,735,034, B at 89,771,093; 651 with reference inputs, 10 of them above one
@@ -4519,6 +4717,16 @@ its minimum coin):
   vibe's minimum fee equals Haskell's for every one. The freeze holds Haskell's answers
   and the inputs' SHA-256 only; the comparison runs where `VIBE_PREVIEW_DB` points at
   the same files.
+* the same test over `tests/conformance/vectors/ledger/min-fee-preview-tiers/`
+  (2026-12-29): the A to B window stops at tier 1, so this set reads the 1,103,746
+  preview transactions from B to slot 124,917,052 of a later preview ChainDB written by
+  an 11.2.4 node. By vibe's reading 11,971 reach tier 2, 10 tier 3, 3 tier 5 and one
+  each tiers 6 and 7 (179,414 bytes); none reach 4 or 8, which stay on the devnet set.
+  Every one of tier 3 and up and every tenth of tier 2 is frozen (912, with B's
+  parameters; the 3,004 over B's `maxTxExUnits`, which preview raised later in the
+  window, are left out, since Haskell's mempool refuses them in `txMeasure` before the
+  fee) by the pinned arm64 e7 oracle (`sha256:47a3d1a8...`). vibe's minimum fee equals
+  Haskell's on all 912 (1,074,824 to 5,166,630 lovelace).
 * the Haskell test suites: `tierRefScriptFee`'s table and linearity property (Conway
   impl/test/Main.hs:57-63), the Conway Imp `Reference scripts` cases (Imp/UtxoSpec.hs:
   143-185), and the Alonzo `goldenMinFee` block of node issue 4228 (Alonzo/Golden.hs:
@@ -5063,9 +5271,35 @@ is equivalent, in Haskell too: UTXOW's missing-script check reads its own
 `getReferenceScripts` of the same union (`sRefs`, Babbage Rules/Utxow.hs:354-369), and a
 native script outside `ScriptsProvided` is only not evaluated.
 
-Held off, with owners: the CBOR of `MissingRedeemers` for a certifying purpose (the
-`ConwayTxCert` encoder, m7.1.9); the `ConwayContextError` CBOR inside `BadTranslation`
-(m7.8.10). Done since: the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types (m7.4.9a),
+**The whole error of the min-fee cases (M7.4.8d, gap G2).** The min-fee freeze
+(`tests/conformance/vectors/ledger/min-fee/`, e5 oracle) holds Haskell's whole
+`ApplyTxErr` for each of its 34 cases, but its test read only `FeeTooSmallUTxO` and
+`BabbageOutputTooSmallUTxO`. `tests/conformance/differential/tx/test_min_fee_full_error.py`
+now runs every case through the node's mempool (`addTx` for a local client, the
+`GateCorpusMempoolSink` path, the N2C encoder at `CardanoNodeToClientVersion19`) and
+through the library `applyTxWithFullValidation` (the `CorpusLibrarySink` path), on
+Haskell's own tick of the devnet-conway snapshot to slot 1350 (the corpus's
+`mempool_start`, whose UTxO is the snapshot's table) with the case's outputs added. All
+34 errors are Haskell's byte for byte on both paths, envelope included. The largest is
+cardano-ledger's Conway golden `tx.cbor`: 61 failures (19 from CERTS, 23 from GOV, 15
+from UTXOW and UTXO, three from LEDGER itself and the MEMPOOL rule's unelected-voter
+text), among them `MissingVKeyWitnessesUTXOW` over 13 key hashes (`getConwayWitsVKeyNeeded`,
+Conway/UTxO.hs:172-196). A failing case names each top-level constructor that differs.
+
+What that one vector tells apart is pinned in the test: a needed-witness source is
+told apart when it alone adds a key Haskell reports missing, and only five do (the
+stake-pool voter, the required signer, the spent input, the tag-2 and tag-11
+delegations). Dropping the stake-pool voter from `voterWitnesses` changes exactly the
+`MissingVKeyWitnessesUTXOW` item on both paths. The tag-7 registration and the DRep
+voter share their key with the tag-8 deregistration, the committee voter shares its key
+with a delegation, and the pool owner is the pool's own key, which the transaction
+signs. So G2's tag-7, committee-voter, DRep-voter and pool-owner sub-cases are held for
+their own Haskell answers (corpus kinds, M7.4.21; milestones, "Held off").
+
+Held off, with owners: the `ConwayContextError` CBOR inside `BadTranslation`
+(m7.8.10). Done since: the CBOR of `MissingRedeemers` for a certifying purpose (m7.1.9's
+`ConwayTxCert` encoder; Haskell's `ApplyTxError` bytes on the 48 scripts-needed cases
+that report one), the UTXO rule and the `UtxoEnv`/`AlonzoStAnnTx` types (m7.4.9a),
 the Plutus scripts with context for phase 2 (m7.4.9b), the ledger-level differential
 sink (m7.4.21).
 
@@ -5152,8 +5386,14 @@ constructor by constructor, down to each leaf failure, plus every failure's payl
 Haskell's text, in order, LEDGERS's nested failures included (values, collateral deltas,
 integrity hashes, redeemer purposes, credentials, ex-units, sizes), is vibe's. It kills a
 fifth mutant the other block tests missed: `ValueNotConservedUTxO` with consumed and
-produced swapped. Constructor names inside a payload (`KeyHashObj` or `ScriptHashObj`)
-are not compared.
+produced swapped. Constructor names inside a payload were not compared at first; since
+M7.0.11f a credential's constructor (`KeyHashObj` or `ScriptHashObj`) and a `Network`
+(`Mainnet` or `Testnet`, as in `WrongNetworkInTxBody`'s supplied and expected) are, and
+sets sort in Haskell's derived `Ord` (constructor order first). Since M7.0.11f the same argument comparison is part of
+`compare_verdicts` itself (`haskell_atoms` / `vibe_atoms`, moved from this test into
+`blockdiff.py` and widened to byte strings, byte arrays, bare hashes and rationals),
+so every block-differential case, header errors included, compares its arguments, and
+each failure's constructor spine must be Haskell's down to the leaf, not a prefix of it.
 
 The preview replay of m7.4.25 (1,211 blocks from a db-analyser snapshot A to the next
 one, B, across the epoch 1038/1039 boundary, every block through `tickThenApply` with
@@ -5349,8 +5589,9 @@ sequenceDiagram
 What each step does:
 
 - **Tick.** `SL.applyTickNoEvents` (TICK, m7.4.24) on the `NewEpochState`, whose gov
-  state is typed first (the snapshot loader keeps it as one undecoded term; Haskell's is
-  always a `ConwayGovState`). The tip is kept; `shelleyAfterVoting` resets to 0 when the
+  state is typed first when it is not already (the snapshot loader types a Conway one
+  at load since M7.4.3b; a store-held one gets its typed view; Haskell's is always a
+  `ConwayGovState`). The tip is kept; `shelleyAfterVoting` resets to 0 when the
   slot is in a later epoch than the tip (`isNewEpoch`); the ticked tables are
   `emptyLedgerTables`, because only blocks and era translations change the UTxO.
 - **Apply.** `applyHelper`: the values handed in (the block's keys, as the LedgerDB read
@@ -5465,11 +5706,17 @@ Evidence:
     app/DBAnalyser/Parsers.hs:193-200), 1,211 Conway blocks across the epoch 1038 to 1039
     boundary at slot 89,769,600, 908 transactions in 621 blocks, 543 blocks with Plutus
     scripts (`vectors/block/preview-replay`, digests only: the blocks' slots, hashes and
-    transaction counts, and the SHA-256 of every input file). That freeze is
+    transaction counts, and the SHA-256 of every input file). The first freeze was
     e5's: the oracle replays A to B with `tickThenApply` and digests its state at 51
     blocks (every 25th, the epoch-1039 block at slot 89,769,600, the first and the last),
     and its end state equals db-analyser's B on all 11 control fields (tip, the six
-    digests, NES, epoch, and the state file). e5's `digests` op encodes the whole
+    digests, NES, epoch, and the state file). *Re-frozen in M7.0.11c (2026-12-28)* with
+    the pinned amd64 e7 image on the devnet host (`preview_replay_devnet.sh`:
+    `replay_vectors --ext-digest --nes-every 25`, then `--check`): Haskell's
+    `ExtLedgerState` digest after every one of the 1,211 blocks (`apply_block`'s
+    `ext_digest`, equal to `digests`' on the 51 scheduled blocks), the whole
+    `NewEpochState` digest at 49 blocks, and the same control, now with the end NES; it
+    reproduces e5's freeze on every digest that one had. The freeze took 110 minutes. e5's `digests` op encodes the whole
     2.8-million-entry UTxO, measured at about 20 s and 6 GB a call (2.8 GB resident after
     `load_snapshot`), so the freeze runs with `--rts "-c -M5g"`, about 6 GB of container
     memory to itself and about 52 minutes; it digests every 25th block rather than every
@@ -5483,6 +5730,10 @@ Haskell's, and at the end vibe's `state` and `tables` files are db-analyser's B 
 (more than the card's 1,000) end in exactly the state `db-analyser --store-ledger` wrote,
 and `tick_then_apply`, which runs every Plutus script, ends there too. A scratch run that
 digested vibe's state after every block found the two modes equal at every block.
+Against the M7.0.11c e7 re-freeze the same test compares more (2026-12-28): vibe's
+`ExtLedgerState` digest equals Haskell's after every one of the 1,211 blocks, and its
+whole `NewEpochState` (the UTxO included) equals Haskell's at all 49 NES-digested blocks,
+in both modes.
 
 The acceptance evidence was reviewed by mutation: 29 one-line mutants of the key sets,
 the glue's stow and unstow, the diff plumbing (`diff`, `_block_diffs`, the sink's
@@ -5545,12 +5796,10 @@ boundary (both above). The devnet hard-fork chain adds the PV 10 to 11 boundary
 (M7.4.23, "The devnet hard fork"): there the Haskell side is db-analyser's snapshots,
 not the oracle.
 
-Held off: Haskell digests after *every* preview block
-(the e5 `digests` op encodes the whole UTxO; `digests_ext` and `apply_block` `ext_digest`
-from the e7 image hash only the `ExtLedgerState`, m7.0.11c, and the preview freeze with
-them waits for a preview re-run); a preview
-`NewEpochState` digest (a preview `nes_cbor` is over a gigabyte of hex; the oracle client
-reads it buffered since m7.0.11c, and the freeze waits for a preview re-run); a mempool vector with a Plutus
+*Done in M7.0.11c:* Haskell's `ExtLedgerState` after *every* preview block and a preview
+`NewEpochState` digest at every 25th block (the e7 re-freeze above); vibe's replay gives
+both in `tick_then_apply` and in `tick_then_reapply` (`test_preview_replay.py`, gated on
+the preview inputs; 14 minutes for both modes). Held off: a mempool vector with a Plutus
 transaction that has a validity interval (the path the system-start fix also repairs);
 a block that Haskell rejects because an `IsValid = False` transaction's scripts pass
 (`PassedUnexpectedly` through BBODY: every frozen block's `IsValid = False` transactions
@@ -5559,6 +5808,83 @@ hand-built block; the rule itself is checked against Haskell's bytes by the M7.4
 vectors, `test_utxos_phase2_matches_haskell.py`'s `pass-invalid` cases);
 ledger events. Nothing on the live path calls the glue before checkpoint C2: wiring it
 into ChainSel and the LedgerDB is M7.6.9d / M7.7.12c.
+
+### Legacy ledger removal (m7.4.26)
+
+The ledger's pre-rework code, deleted once nothing on the node's path imported it
+(VNODE-538, finding EPOCH-21). Since the M7.6.9d ChainDB cutover the node validates blocks
+only through ChainSel's `validateFork`, which runs the ported rules (BBODY > LEDGERS >
+LEDGER > CERTS > CERT > DELEG, POOL and GOVCERT; TICK, NEWEPOCH, EPOCH, SNAP and POOLREAP at
+the boundaries), and the LedgerDB `initialize` restores the ledger and header state from
+the newest snapshot that loads. A walk of the static import graph from
+`vibe.cardano.node.run`, function-local imports included, reached none of the files below,
+and a grep found no importer in any `src` package.
+
+```mermaid
+flowchart LR
+    subgraph deleted["Deleted by M7.4.26"]
+        D1["ledger/delegation.py<br/>lenient certificate path"]
+        D2["ledger/shelley_delegation.py<br/>DelegationState"]
+        D3["ledger/stake_credential.py<br/>cred_stakes upkeep"]
+        D4["consensus/snap.py<br/>legacy SnapShots ring"]
+        D5["consensus/epoch_boundary.py<br/>StakeSnapshot"]
+        D6["sync/mithril.py<br/>positional decoders, anchor marker"]
+    end
+    subgraph live["The live path since M7.6.9d"]
+        L1["eras/conway/rules/certs, cert, deleg, govcert<br/>eras/shelley/rules/pool"]
+        L2["eras/shelley/rules/snap, pool_reap<br/>core/state/snapshots, stake"]
+        L3["LedgerDB initialize<br/>consensus/ledger/snapshot.py"]
+    end
+    D1 -.replaced by.-> L1
+    D2 -.replaced by.-> L1
+    D3 -.replaced by.-> L2
+    D4 -.replaced by.-> L2
+    D5 -.replaced by.-> L2
+    D6 -.replaced by.-> L3
+```
+
+| Deleted | Haskell counterpart, as ported |
+|---|---|
+| `ledger/delegation.py` (`apply_block_certs`, `apply_certs_from_block_body`, `diff_states`, `compute_pool_stake_distribution`) | `conwayCertsTransition` (Conway/Rules/Certs.hs:200), `conwayDelegTransition` (Conway/Rules/Deleg.hs:182), `poolTransition` (Shelley/Rules/Pool.hs:209): `eras/conway/rules/{certs,cert,deleg,govcert}.py`, `eras/shelley/rules/pool.py` |
+| `ledger/shelley_delegation.py` (`DelegationState`, `promote_future_pools`) | `DState`, `PState` (State/CertState.hs:163, :238) and the future-parameter promotion in `poolReapTransition` (Shelley/Rules/PoolReap.hs:131-166): `core/state/cert_state.py`, `eras/shelley/rules/pool_reap.py` |
+| `ledger/stake_credential.py` (`extract_stake_credential`, `apply_utxo_deltas`) | `addInstantStake` (State/Stake.hs:195): `core/state/stake.py` |
+| `consensus/snap.py` (`take_mark_snapshot`, `rotate_snapshots`, `mark_pool_distr`) | `snapTransition` (Shelley/Rules/Snap.hs:75-104), `calculatePoolDistr` (State/SnapShots.hs:647): `eras/shelley/rules/snap.py`, `core/state/snapshots.py` |
+| `consensus/epoch_boundary.py` (`StakeSnapshot`) | `SnapShot` (State/SnapShots.hs:316): `core/state/snapshots.py` |
+| `sync/mithril.py` `bootstrap_protocol_params`, `bootstrap_delegation_state` (positional `legacy_cbor` reads, pycardano `PoolParams`) and `write/read/ensure_mithril_anchor` | `readExtLedgerState` (Storage/LedgerDB/Snapshots.hs:383-414) and `initialize` (Storage/LedgerDB/API.hs:532-637): `consensus/ledger/snapshot.py`, `storage/ledger_db/api.py`; the anchor marker has no counterpart |
+
+Their tests went with them: `tests/ledger/{test_conway_certs,test_delegation_state,
+test_stake_credential}.py`, `tests/consensus/test_snap_rotation.py` and
+`tests/sync/{test_mithril_pool_params,test_mithril_snapshot_marker}.py`.
+`consensus/journal.py` and `consensus/rewards.py`, also named in the plan, were already
+gone (M7.6.9d and M7.4.14).
+
+**Kept.** `sync/mithril.py`'s `bootstrap_ext_ledger_state`, for the legacy tools and the
+ledger-view vectors until M7.8.18 deletes it. The module's nonce bootstrap
+(`bootstrap_praos_nonce`, `_extract_nonce_fields`, its last `legacy_cbor` use) was deleted
+by M7.3.14b, so `sync/mithril.py` is off `legacy_cbor`. The pycardano dependency (Elder's fork) and the `vendor/pycardano`
+submodule, which is the source of the frozen Haskell-oracle vectors
+(`test/resources/haskell/ledger_oracle/`) and sits at the same commit as the dependency's
+git rev (`tests/conformance/test_vendor_pins.py`, Elder's ruling of 2026-12-29).
+
+**Guards.** The pycardano allowlist (`tests/contracts/test_core_types_facade.py`) lost its
+nine m7.4.26 entries (ceiling 18 to 9). EVID-11's stake-total retirement now lists
+`test_snap_rotation.py` and `consensus/snap.py` as deleted, and its strict xfail is gone.
+
+**What is left in `ledger/` on pycardano or `cbor2`.** Only `ledger/byron.py` imports
+pycardano (`pycardano.address.Address`; M7.4.27, DEFER-LOW). No file under `ledger/`
+names `cbor2`. Twenty other files name pycardano only in docstrings and comments: they
+describe the fork's wire types (`Tx`, `TxBody`, `TxOut`, `TxIn`, `Credential`, the
+witness set), which they reach through the facade `vibe.cardano.core_types`.
+
+**EPOCH-M1's live verdict.** Split by Elder's ruling (a) of 2026-12-29. Blocks: closed
+here. A block with a certificate that DELEG refuses gets Haskell's answer: case `orphan/4`
+of `tests/conformance/vectors/block/tx-chain-verdicts.jsonl` (line 13), which Haskell 11.2.4
+rejects with `DelegateeDRepNotRegisteredDELEG` then `StakeKeyNotRegisteredDELEG` under
+`ConwayCertsFailure (CertFailure (DelegFailure ...))`, gets the same error path and both
+failures in order through `ExtLedgerApplyBlock`, the entry point ChainSel's `validateFork`
+calls (`test_block_differential.py::test_ledger_sink_verdicts[devnet-conway-tx-chain-orphan]`).
+Transactions: M7.8.9, where an invalid-certificate transaction through LocalTxSubmission is
+compared with Haskell's `ApplyTxErr` bytes.
 
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*

@@ -1096,13 +1096,14 @@ and index parsers, and `VIBE_MITHRIL_SNAPSHOT_PATH`) is deleted.
 | Chain tip when the VolatileDB has no chain | the ImmutableDB tip anchor (`getTipAnchor`, API.hs:612-615; ChainSel.hs:161-169) | `initial_chain_selection` of the ported ChainDB (since M7.6.9d) |
 | Copy blocks deeper than k | `copyToImmutableDB` → `appendBlock` (Impl.hs:498-623) | `chain_db/background.py` `copy_to_immutable_db`, a linked thread (since M7.6.9d) |
 | Look a block up | `getBlockComponent` by `RealPoint` (ChainDB/Impl/Query.hs) | `ChainDB.get_block_component` by point (since M7.6.9d) |
-| Ledger state | LedgerDB `initialize`: the newest usable snapshot in `ledger/`, then a replay of the ImmutableDB blocks (LedgerDB/API.hs:532-658) | `ledger_db/api.py` `initialize` (since M7.6.9d; the nonces are in its ledger states) |
+| Ledger state | LedgerDB `initialize`: the newest usable snapshot in `ledger/`, then a replay of the ImmutableDB blocks (LedgerDB/API.hs:532-658) | `ledger_db/api.py` `initialize` (since M7.6.9d; the nonces are in its ledger states: the loaded snapshot's `HeaderState` is the replay's start, M7.3.14b, `tests/node/test_boot_snapshot_header_state.py`) |
 
 A Mithril download carries the Haskell node's `ledger/` snapshots, which the LedgerDB
 `initialize` restores from (since M7.6.9d; before, the node ran legacy nonce, stake,
-delegation and protocol-parameter bootstraps from it). `sync/mithril.py` keeps the
-`mithril_anchor.json` marker (`ensure_mithril_anchor`); its reader, the `cred_stakes`
-replay, was deleted at the cutover.
+delegation and protocol-parameter bootstraps from it). The `mithril_anchor.json` marker
+(`ensure_mithril_anchor`), whose only reader was the `cred_stakes` replay deleted at the
+cutover, was deleted by M7.4.26 with the positional stake, delegation and
+protocol-parameter reads.
 
 Byron chunks are parsed under both policies since M7.2.13b (the M7.2.7 fallback to
 `VALIDATE_MOST_RECENT_CHUNK` is deleted at M7.2.7b), and a Byron block without a matching CRC

@@ -28,6 +28,10 @@ memoised body's key-4 slice and get Haskell's failure offsets. Its leaf decoders
 imported when it runs (contracts import only contracts at import time):
 ``decode_credential`` (m7.1.4), the governance ``_wire`` leaves (``dec_drep``,
 ``dec_anchor``, ``dec_key_hash``) and ``state_codec.dec_stake_pool_params_flat``.
+
+The encoder, ``EncCBOR (ConwayTxCert era)`` (T:783-787), is m7.1.9's
+``encode_conway_tx_cert`` in ``governance/_wire.py`` with the other wire-type encoders
+(no contract declares it, and the writer's ``Encoder`` is not a contract type).
 """
 
 from __future__ import annotations
@@ -267,7 +271,7 @@ def decode_conway_tx_cert(d: Decoder) -> ConwayTxCert:
     (T:729-778), ``shelleyTxCertDelegDecoder`` / ``poolTxCertDecoder``
     (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:539-567),
     ``decodeStakePoolParamsFlat``
-    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:731-760).
+    (vendor/cardano-ledger/libs/cardano-ledger-core/src/Cardano/Ledger/State/StakePool.hs:731-757).
 
     The fields are read as Haskell reads them: ``decCBOR @(Credential _)``
     (``decode_credential``), ``decCBOR @Coin`` and ``decCBOR @EpochNo``
@@ -431,7 +435,7 @@ def shelley_total_refunds_tx_certs(
     otherwise it refunds the deposit ``lookup_deposit`` finds for the credential.
 
     Haskell: ``shelleyTotalRefundsTxCerts``
-    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:692-720).
+    (vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/TxCert.hs:692-719).
     """
     from vibe.cardano.ledger.core.coin import Coin
 

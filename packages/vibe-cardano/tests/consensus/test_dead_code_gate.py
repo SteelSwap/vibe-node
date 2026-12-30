@@ -1,6 +1,6 @@
-"""M7.3.1 gate: the dead consensus duplicates it deleted stay deleted (VNODE-532).
+"""M7.3.1 and M7.3.14c gate: the dead consensus duplicates they deleted stay deleted.
 
-M7.3.1 (PR #162, closes CDB-19 and CPH-21) deleted:
+M7.3.1 (VNODE-532, PR #162, closes CDB-19 and CPH-21) deleted:
 
 * ``consensus/praos.py``: a second ``PraosState`` with ``apply_header``,
   ``leader_check`` and ``ActiveSlotCoeff``;
@@ -22,11 +22,15 @@ unescaped dot matches the ``consensus/praos-header-replay`` vector paths. This
 test is the narrowed gate: it checks the deleted modules and names, not names
 that merely contain them.
 
-``consensus/praos_state.py`` (the legacy nonce state; since the M7.6.9d
-ChainDB cutover only the Mithril nonce bootstrap, ``sync/mithril.py``, reads
-it, and its cache file is gone) is out of M7.3.1's scope; it goes with the
-post-C2 switch to ``consensus.protocol.praos.PraosState`` (VNODE-638). So the
-gate allows those two ``PraosState`` definitions and no third one.
+M7.3.14c (VNODE-523) deleted ``consensus/praos_state.py``, the legacy nonce
+state. The M7.6.9d ChainDB cutover removed its cache file and its node readers,
+and M7.3.14b deleted its last reader, the Mithril nonce bootstrap in
+``sync/mithril.py``. The node's nonces are now the ``PraosState`` of
+``Ouroboros.Consensus.Protocol.Praos`` (``consensus/protocol/praos.py``),
+held as the ``headerStateChainDep`` of the LedgerDB's ``ExtLedgerState``
+(``HeaderValidation.hs:185-187``) and decoded from the snapshot's
+``HeaderState`` at boot. This gate keeps that module deleted too, and allows
+one ``PraosState`` definition, the port.
 """
 
 from __future__ import annotations
@@ -47,20 +51,20 @@ CONSENSUS = VC / "consensus"
 SCANNED = ("packages", "tests", "infra")
 SKIP_PARTS = {".venv", "node_modules", "__pycache__", "dist-newstyle", ".git"}
 
-#: The deleted modules, as import paths. ``praos`` is matched whole, so
-#: ``consensus.praos_state`` and ``consensus.protocol.praos`` are not hits.
+#: The deleted modules, as import paths. Each is matched whole, so
+#: ``consensus.protocol.praos`` is not a hit for ``consensus.praos``.
 DELETED_MODULES = (
     "vibe.cardano.consensus.praos",
     "vibe.cardano.consensus.chain_selection",
+    "vibe.cardano.consensus.praos_state",
 )
 
 #: Names that only the deleted code defined. Matched as whole words in every
 #: text file under ``SCANNED``.
 DELETED_NAMES = ("apply_header", "validate_checkpoint", "CHECKPOINT_MISMATCH", "leader_check")
 
-#: The two ``PraosState`` classes allowed (see the module docstring).
+#: The one ``PraosState`` class allowed (see the module docstring).
 PRAOS_STATE_HOMES = {
-    "packages/vibe-cardano/src/vibe/cardano/consensus/praos_state.py",
     "packages/vibe-cardano/src/vibe/cardano/consensus/protocol/praos.py",
 }
 
@@ -149,7 +153,7 @@ def _imported_modules(path: Path, tree: ast.Module) -> list[tuple[int, str]]:
 
 
 def test_the_deleted_module_files_are_gone() -> None:
-    for name in ("praos", "chain_selection"):
+    for name in ("praos", "chain_selection", "praos_state"):
         assert not (CONSENSUS / f"{name}.py").exists(), f"consensus/{name}.py is back"
         assert not (CONSENSUS / name).exists(), f"consensus/{name}/ is back"
 
@@ -166,7 +170,7 @@ def test_nothing_imports_a_deleted_module() -> None:
 
 def test_no_text_file_names_a_deleted_module_path() -> None:
     # Strings and docs too: monkeypatch targets, importlib names, mkdocstrings.
-    pattern = re.compile(r"vibe\.cardano\.consensus\.(praos|chain_selection)(?![\w-])")
+    pattern = re.compile(r"vibe\.cardano\.consensus\.(praos|chain_selection|praos_state)(?![\w-])")
     hits = [
         f"{p.relative_to(ROOT)}:{n}"
         for p in _files((".py", ".md", ".toml", ".sh", ".yml", ".yaml", ".json", ".txt"))
@@ -212,7 +216,7 @@ def test_header_validation_has_no_invented_checkpoints() -> None:
     assert not invented & _bound_names(tree)
 
 
-def test_no_third_praos_state() -> None:
+def test_no_second_praos_state() -> None:
     homes = {
         str(p.relative_to(ROOT))
         for p, _, classes in _py_facts()
@@ -220,7 +224,7 @@ def test_no_third_praos_state() -> None:
         if "PraosState" in classes
     }
     assert homes <= PRAOS_STATE_HOMES, (
-        f"PraosState defined outside its homes: {homes - PRAOS_STATE_HOMES}"
+        f"PraosState defined outside its home: {homes - PRAOS_STATE_HOMES}"
     )
 
 

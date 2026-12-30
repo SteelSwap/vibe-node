@@ -16,3 +16,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/m7.3.7-protocol-config-genesi
 [[evidence]]
 label = "Devnet R1, runs 20261223t184408-5c6d (conway, tip block 1027: every header 11.6) and 20261223t194019-535b (conway-experimental, tip block 25: every header 12.0), 2026-12-23: test_protocol_version_live.py passed on both profiles"
 url = "https://github.com/SteelSwap/vibe-node/pull/239"
+
+[[evidence]]
+label = "M7.3.7c (EVID-4): the genesis payload, injection and Read Natural goldens re-frozen byte for byte with the pinned deps image and their records tied to it"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/node/genesis/payloads.json"

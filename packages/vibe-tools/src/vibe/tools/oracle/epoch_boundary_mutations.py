@@ -35,10 +35,11 @@ assertions, exactly as for a state the rules produced.
   their sum).
 
 The hard-fork mutations (module m7.4.23b, :data:`HARDFORK_MUTATIONS`) also edit the
-gov state, which vibe does not decode yet: its seven fields are split as CBOR terms
-and ``curPParams``/``futurePParams`` re-encoded with vibe's ``ConwayPParams`` and
-``FuturePParams`` codecs (Governance.hs:358-373, State/Governance.hs:150-155), the
-other five kept as bytes. Each sets ``futurePParams = DefinitePParamsUpdate`` with a
+gov state: its ``EncCBOR`` bytes (``gov_state_edit``; the codec types it at load,
+M7.4.3b) are split into the seven fields as CBOR terms and ``curPParams``/
+``futurePParams`` re-encoded with vibe's ``ConwayPParams`` and ``FuturePParams``
+codecs (Governance.hs:358-373, State/Governance.hs:150-155), the other five kept as
+bytes, and the record decoded back, checked to write the same bytes. Each sets ``futurePParams = DefinitePParamsUpdate`` with a
 new protocol version, so EPOCH runs HARDFORK (Conway Rules/HardFork.hs:66-118):
 
 * ``hf10``: PV 9.0 -> 10.0 (``updateDRepDelegations``) over inconsistent DRep
@@ -80,6 +81,15 @@ state (slot 1349, before its reward window, with 26 blocks made the epoch before
   ``a0`` 3/10, ``nOpt`` 2, protocol version 9.0, as after a hard fork), ``curPParams``
   as it was;
 * ``cur-pparams``: the reverse, ``curPParams`` with them and ``prevPParams`` as it was.
+
+Two more (module M7.4.23, :data:`NEWEPOCH_MUTATIONS`) give NEWEPOCH's boundary branch
+work the nine devnet boundaries do not (``vibe.tools.oracle.newepoch_vectors``):
+
+* ``donation``: ``utxosDonation`` of 1,234,567,890 lovelace, which EPOCH adds to the
+  treasury and clears (Conway Rules/Epoch.hs:351-360);
+* ``reap-one``: only pool 1 retires at the boundary, with a 500 ada deposit refunded to
+  its registered reward account (POOLREAP, Shelley Rules/PoolReap.hs:168-229); the other
+  two pools stay.
 """
 
 from __future__ import annotations
@@ -92,7 +102,13 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-__all__ = ["HARDFORK_MUTATIONS", "MUTATIONS", "TICK_MUTATIONS", "write_mutated_snapshot"]
+__all__ = [
+    "HARDFORK_MUTATIONS",
+    "MUTATIONS",
+    "NEWEPOCH_MUTATIONS",
+    "TICK_MUTATIONS",
+    "write_mutated_snapshot",
+]
 
 _NEW_VRF = b"\x77" * 32
 _HF_VRF = b"\x88" * 32
@@ -307,15 +323,12 @@ def _gov_with_versions(nes: Any, cur: tuple[int, int], future: tuple[int, int]) 
         encode_future_pparams,
     )
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     es = nes.nes_es
     ls = es.es_l_state
     us = ls.ls_utxo_state
-    gov = us.utxos_gov_state
-    if not isinstance(gov, UndecodedGovState):
-        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
-    raw = gov.raw
+    raw = gov_state_bytes(us.utxos_gov_state)
     r = CborReader(raw)
     if r.decode_list_len() != 7:
         raise ValueError("ConwayGovState is a record of 7 fields")
@@ -331,7 +344,7 @@ def _gov_with_versions(nes: Any, cur: tuple[int, int], future: tuple[int, int]) 
     fut_pp = dc.replace(pp, cpp_protocol_version=ProtVer(*future))
     items[3] = cur_pp.to_cbor()
     items[5] = encode_future_pparams(DefinitePParamsUpdate(fut_pp), lambda p: p.to_cbor())
-    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    gov2 = gov_state_from_bytes(b"\x87" + b"".join(items))
     us2 = dc.replace(us, utxos_gov_state=gov2)
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
 
@@ -430,15 +443,13 @@ def _gov_future(nes: Any, future: Callable[[Any], Any]) -> Any:
     from vibe.cardano.binary.reader import CborReader
     from vibe.cardano.ledger.core.state.governance import encode_future_pparams
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     es = nes.nes_es
     ls = es.es_l_state
     us = ls.ls_utxo_state
-    gov = us.utxos_gov_state
-    if not isinstance(gov, UndecodedGovState):
-        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
-    raw = gov.raw
+    raw = gov_state_bytes(us.utxos_gov_state)
     r = CborReader(raw)
     if r.decode_list_len() != 7:
         raise ValueError("ConwayGovState is a record of 7 fields")
@@ -451,7 +462,7 @@ def _gov_future(nes: Any, future: Callable[[Any], Any]) -> Any:
         raise ValueError("trailing bytes after ConwayGovState")
     pp = ConwayPParams.from_cbor(items[3], CONWAY.version)
     items[5] = encode_future_pparams(future(pp), lambda p: p.to_cbor())
-    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    gov2 = gov_state_from_bytes(b"\x87" + b"".join(items))
     us2 = dc.replace(us, utxos_gov_state=gov2)
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
 
@@ -531,15 +542,13 @@ def _gov_reward_pp(nes: Any, field: int) -> Any:
     """
     from vibe.cardano.binary.reader import CborReader
     from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
-    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY, UndecodedGovState
+    from vibe.cardano.ledger.eras.shelley.ledger_state_codec import CONWAY
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     es = nes.nes_es
     ls = es.es_l_state
     us = ls.ls_utxo_state
-    gov = us.utxos_gov_state
-    if not isinstance(gov, UndecodedGovState):
-        raise TypeError(f"expected an undecoded gov state, not {type(gov).__name__}")
-    raw = gov.raw
+    raw = gov_state_bytes(us.utxos_gov_state)
     r = CborReader(raw)
     if r.decode_list_len() != 7:
         raise ValueError("ConwayGovState is a record of 7 fields")
@@ -556,7 +565,7 @@ def _gov_reward_pp(nes: Any, field: int) -> Any:
     if pp.to_cbor() != items[field]:
         raise ValueError("the parameters do not round-trip")
     items[field] = _reward_pp(pp).to_cbor()
-    gov2 = UndecodedGovState(gov.owner, b"\x87" + b"".join(items))
+    gov2 = gov_state_from_bytes(b"\x87" + b"".join(items))
     us2 = dc.replace(us, utxos_gov_state=gov2)
     return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
 
@@ -578,6 +587,31 @@ TICK_MUTATIONS: dict[str, Callable[[Any], Any]] = {
 }
 
 
+def _donation(nes: Any) -> Any:
+    from vibe.cardano.ledger.core.coin import Coin
+
+    es, ls, _cs, _ps = _parts(nes)
+    us2 = dc.replace(ls.ls_utxo_state, utxos_donation=Coin(1_234_567_890))
+    return dc.replace(nes, nes_es=dc.replace(es, es_l_state=dc.replace(ls, ls_utxo_state=us2)))
+
+
+def _reap_one(nes: Any) -> Any:
+    from vibe.cardano.ledger.core.address import AccountId
+
+    _es, ls, cs, ps = _parts(nes)
+    pools, (p1, _p2, _p3), deleg, _vrf = _pools(ps)
+    pools[p1] = dc.replace(pools[p1], sps_account_id=AccountId(deleg[p1]))  # registered
+    pools, ls = _with_deposits(ls, pools, {p1: 500_000_000})
+    ps2 = dc.replace(ps, ps_stake_pools=pools, ps_retiring={p1: nes.nes_el + 1})
+    return _with(nes, ls=ls, cs=cs, ps=ps2)
+
+
+NEWEPOCH_MUTATIONS: dict[str, Callable[[Any], Any]] = {
+    "donation": _donation,
+    "reap-one": _reap_one,
+}
+
+
 def write_mutated_snapshot(src: Path, dst: Path, mutation: str) -> Path:
     """``src``'s snapshot with its current ``NewEpochState`` edited by ``mutation``.
 
@@ -596,7 +630,7 @@ def write_mutated_snapshot(src: Path, dst: Path, mutation: str) -> Path:
         raise ValueError(f"{src}: the state file does not round-trip")
     cur = st.ledger_state.current
     sls = cur.current_state
-    edit = {**MUTATIONS, **HARDFORK_MUTATIONS, **TICK_MUTATIONS}[mutation]
+    edit = {**MUTATIONS, **HARDFORK_MUTATIONS, **TICK_MUTATIONS, **NEWEPOCH_MUTATIONS}[mutation]
     sls2 = dc.replace(sls, shelley_ledger_state=edit(sls.shelley_ledger_state))
     ledger = dc.replace(st.ledger_state, current=dc.replace(cur, current_state=sls2))
     new = encode_snapshot_state(dc.replace(st, ledger_state=ledger))

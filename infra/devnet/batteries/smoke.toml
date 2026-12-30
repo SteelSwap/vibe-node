@@ -1,5 +1,8 @@
 # The smoke battery: the battery runner's own acceptance (infra/devnet/README.md,
-# "Battery runner"). Two Haskell nodes only; every outcome is deliberate:
+# "Battery runner") and the M7.0.6 smoke. Two Haskell nodes, plus vibe-relay for
+# the first step only; every outcome is deliberate:
+#   vibe-follows      pass   vibe-relay syncs to a Haskell tip at block >= 20 (fails
+#                            on a block it cannot decode)
 #   chain-at-20       pass   both Haskell nodes agree on a tip at block >= 20
 #   tip-node-1/2      pass   one concurrent group of two read-only tip queries
 #   start-tipmon      pass   a passive step that brings up tipmon (starts = ["tipmon"]) ...
@@ -20,6 +23,19 @@
 name = "smoke"
 compose_files = ["infra/devnet/docker-compose.yml"]
 requires = { profile = "conway", f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
+
+[[step]]
+# vibe-node syncs from the Haskell nodes: vibe-relay (the base file's, built and
+# started by the step, removed at its end) must reach a Haskell node's tip at
+# block >= 20 within 900 s, and fails at once on a block it cannot decode. The
+# first step, so no later result is read without it.
+name = "vibe-follows"
+run = "infra/devnet/scripts/battery_steps/vibe_follows.sh"
+args = ["20", "900"]
+kind = "destructive"
+timeout_s = 2400
+needs_services = ["haskell-node-1", "haskell-node-2"]
+wipe_volumes = ["relay"]
 
 [[step]]
 name = "chain-at-20"

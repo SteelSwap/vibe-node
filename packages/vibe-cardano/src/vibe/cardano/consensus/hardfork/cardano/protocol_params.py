@@ -97,7 +97,8 @@ CARDANO_PROTOCOL_VERSION = ProtVer(11, 6)
 
 The greatest protocol version the node declares it handles; Shelley-era
 envelope checks reject headers whose major version exceeds it
-(``ObsoleteNode``). Haskell: Protocol/Cardano.hs:192-194 (cardano-node 11.2.4).
+(``ObsoleteNode``). Haskell: the field ``mkSomeConsensusProtocolCardano`` sets
+(cardano-node 11.2.4 Protocol/Cardano.hs:63-265, its lines 192-194).
 """
 
 CARDANO_PROTOCOL_VERSION_EXPERIMENTAL = ProtVer(12, 0)
@@ -108,7 +109,8 @@ def cardano_protocol_version(experimental_hard_forks_enabled: bool) -> ProtVer:
     """The node's declared protocol version, chosen as cardano-node 11.2.4 chooses it.
 
     Haskell: ``if npcExperimentalHardForksEnabled then ProtVer 12 0 else
-    ProtVer 11 6`` (Protocol/Cardano.hs:192-194).
+    ProtVer 11 6`` in ``mkSomeConsensusProtocolCardano`` (Protocol/Cardano.hs:63-265, its
+    lines 192-194).
     """
     if experimental_hard_forks_enabled:
         return CARDANO_PROTOCOL_VERSION_EXPERIMENTAL
@@ -331,7 +333,7 @@ class ByronSecurityParamZero(Exception):
 
 
 def max_major_prot_ver(params: CardanoProtocolParams) -> int:
-    """``MaxMajorProtVer (pvMajor cardanoProtocolVersion)`` (Node.hs:588).
+    """``maxMajorProtVer = MaxMajorProtVer $ pvMajor cardanoProtocolVersion`` (Node.hs:588-589).
 
     Headers whose major protocol version exceeds it are ``ObsoleteNode``.
     """
@@ -356,7 +358,10 @@ def read_cardano_protocol_params(
 
 
 def protocol_params_from_files(npc: NodeProtocolConfiguration, read: Any) -> CardanoProtocolParams:
-    """The ``CardanoProtocolParams`` record of Protocol/Cardano.hs:160-264 from the read files."""
+    """The ``CardanoProtocolParams`` record (Node.hs:471) from the read files.
+
+    Haskell: as ``mkSomeConsensusProtocolCardano`` builds it (Protocol/Cardano.hs:63-265).
+    """
     from vibe.cardano.ledger.eras.conway.transition import mk_transition_config
     from vibe.cardano.node.protocol.shelley import genesis_hash_to_praos_nonce
 

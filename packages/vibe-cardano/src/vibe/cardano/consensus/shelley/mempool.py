@@ -681,8 +681,9 @@ def apply_alonzo_based_tx(
 
 #: The last gov state typed for the mempool: ``(held form, ConwayGovState)``. One
 #: ticked ledger state serves every transaction until the next sync, so its
-#: undecoded (``UndecodedGovState``) or store-backed (``StoredPulserGovState``) gov
-#: state is decoded once per ticked state, keyed by identity. The states the instance
+#: store-backed (``StoredPulserGovState``) or explicitly undecoded
+#: (``UndecodedGovState``) gov state is decoded once per ticked state, keyed by
+#: identity (a plain snapshot decode already holds it typed, M7.4.3b). The states the instance
 #: returns already hold the typed value.
 _typed_gov_cache: tuple[object, object] | None = None
 

@@ -1,5 +1,13 @@
 module = "m7.1.0"
 vnode = "VNODE-458"
 pr = 164
-state = "merged"
-summary = "Serialization and crypto contracts: binary decoder and MemoBytes, DSIGN/KES/VRF, ledger-core keys, credentials, addresses and TxIn, Conway tx/body/out/cert/wits and governance procedures, Praos header, NS envelope, Cardano block and GenTx codecs, each traced to its 11.2.4 Haskell source; crypto package re-exports removed."
+state = "verified"
+summary = "Serialization and crypto contracts: binary decoder and MemoBytes, DSIGN/KES/VRF, ledger-core keys, credentials, addresses and TxIn, Conway tx/body/out/cert/wits and governance procedures, Praos header, NS envelope, Cardano block and GenTx codecs, each traced to its 11.2.4 Haskell source; crypto package re-exports removed. Verified 2026-12-28: the tightened citation audit (M7.0.0) passes on every contract file, each cited range holding the declaration or instance head of the symbol its sentence names (66 citations fixed against the Haskell heads; the S2N, S2C and I aliases, which the audit had skipped, are now audited), every public class and function cites its Haskell source or is listed with a reason in NO_HASKELL_SYMBOL, and the layering test passes."
+
+[[evidence]]
+label = "Contract citation audit at the 11.2.4 pins, every public symbol cited (tests/contracts/test_contract_citations.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_contract_citations.py"
+
+[[evidence]]
+label = "Layering test (tests/contracts/test_api_layering.py)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/contracts/test_api_layering.py"
