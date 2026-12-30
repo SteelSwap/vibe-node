@@ -35,7 +35,8 @@ import gzip
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 
@@ -73,7 +74,7 @@ def test_files_are_what_the_meta_says() -> None:
     gen = META["generator"]
     assert gen["seed"] == tx_corpus_gen.SEED
     # The frozen version is the generator's, or the one before it while the newer
-    # version's rows wait for their freeze in pending/ (test_tx_corpus_pending.py).
+    # version's rows wait for their freeze in pending/ (test_tx_corpus_v3.py).
     assert gen["version"] == tx_corpus_gen.GENERATOR_VERSION or (
         gen["version"] == tx_corpus_gen.GENERATOR_VERSION - 1 and tx_corpus.PENDING.exists()
     )
@@ -609,3 +610,146 @@ def test_a_fixed_epoch_info_in_the_gate_sink_would_disagree(pv: int) -> None:
     got = sink.judge({"cbor": row["cbor"], "base_n": None})
     assert got.stage is txdiff.Stage.ACCEPTED
     assert got.stage.value != row[f"pv{pv}"]["stage"]
+
+
+# ---------------------------------------------------------------------------
+# Generator version 3 (M7.4.21d): the audit's G2, G7 and C-04 rows
+# ---------------------------------------------------------------------------
+
+#: The rule each version-3 kind was built to reach, as the conformance audit names it
+#: (G2, G7, C-04), and the ``ConwayUtxowFailure`` constructor that rule raises
+#: (Shelley Rules/Utxow.hs:395, 434 and 453; Alonzo Rules/Utxow.hs:241-242 and 272-273;
+#: Babbage Rules/Utxow.hs:218 and 282). ``None``: a kind whose cases the rule lets through.
+V3_RULES: dict[str, tuple[str | None, str | None]] = {
+    # (at PV 10, at PV 11)
+    "reg_deposit_unsigned": ("MissingVKeyWitnessesUTXOW",) * 2,
+    "vote_drep_unsigned": ("MissingVKeyWitnessesUTXOW",) * 2,
+    "vote_cc_unsigned": ("MissingVKeyWitnessesUTXOW",) * 2,
+    "vote_spo_unsigned": ("MissingVKeyWitnessesUTXOW",) * 2,
+    "vote_many_one_unsigned": ("MissingVKeyWitnessesUTXOW",) * 2,
+    "pool_reg_owner_unsigned": ("MissingVKeyWitnessesUTXOW",) * 2,
+    "plutus_datum_supplied": (None, None),
+    "plutus_datum_missing": ("MissingRequiredDatums",) * 2,
+    "plutus_no_datum_v1v2": ("UnspendableUTxONoDatumHash",) * 2,
+    "plutus_no_datum_v3": (None, None),
+    "out_ref_script_plutus": (None, None),
+    "out_ref_script_malformed": ("MalformedReferenceScripts",) * 2,
+    "out_ref_script_pv11": ("MalformedReferenceScripts", None),
+    "coll_return_ref_script_malformed": ("MalformedReferenceScripts",) * 2,
+    "md_plutus_ok": (None, None),
+    "md_plutus_malformed": ("InvalidMetadata",) * 2,
+    "md_plutus_pv11": ("InvalidMetadata", None),
+    "wd_script_native": (None, None),
+    "wd_script_native_missing": ("MissingScriptWitnessesUTXOW",) * 2,
+    "wd_script_plutus": (None, None),
+    "wd_script_plutus_wire_index": ("MissingRedeemers",) * 2,
+    "prop_guard_script_missing": ("MissingScriptWitnessesUTXOW",) * 2,
+}
+#: The edge kinds (a script at the size, version or builtin limits): some cases on each side.
+V3_EDGE = {"out_ref_script_edge": "MalformedReferenceScripts", "md_plutus_edge": "InvalidMetadata"}
+
+
+def test_the_version_3_kinds_reach_their_rules_in_haskells_answers() -> None:
+    """Coverage, read from the frozen answers: every case of a version-3 kind reaches the
+    rule it was built for in Haskell's verdict (the constructor is among Haskell's failure
+    classes), or Haskell accepts it where the kind is the rule's accepted side; an edge kind
+    has both. So the audit's G2, G7 and C-04 rows have Haskell answers in CI, and the
+    verdict-and-bytes gates above (library, instance, node mempool, N2C server) judge vibe
+    on them. Nothing here is vibe's.
+    """
+    rows = tx_corpus.load_cases()
+    v3 = {k for k, v in tx_corpus_gen.KINDS.items() if v.since == 3}
+    assert set(V3_RULES) | set(V3_EDGE) == v3
+    for i, pv in enumerate(PVS):
+        vs = tx_corpus.load_verdicts(pv)
+        setup = [vs[r["n"]] for r in rows if r["family"] == tx_corpus.SETUP_FAMILY]
+        assert [v["stage"] for v in setup] == ["accepted"], pv
+        for kind in v3:
+            got = [vs[r["n"]] for r in rows if r["kind"] == kind]
+            assert len(got) == tx_corpus_gen.KINDS[kind].count, (pv, kind)
+            leaves = [{c.split(".")[-1] for c in v["classes"] or []} for v in got]
+            if kind in V3_EDGE:
+                assert any(V3_EDGE[kind] in x for x in leaves), (pv, kind)
+                assert any(v["stage"] == "accepted" for v in got), (pv, kind)
+                continue
+            rule = V3_RULES[kind][i]
+            if rule is None:
+                assert all(v["stage"] == "accepted" for v in got), (pv, kind)
+            else:
+                assert all(v["mempool_stage"] == "applyTx" for v in got), (pv, kind)
+                assert all(rule in x for x in leaves), (pv, kind)
+
+
+def _no_regs(real: Callable[..., Any]) -> Callable[..., Any]:
+    from vibe.cardano.ledger.eras.conway.tx_cert import ConwayRegCert
+
+    return lambda cert: None if isinstance(cert, ConwayRegCert) else real(cert)
+
+
+def _without_voters(cls_name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    def mutate(real: Callable[..., Any]) -> Callable[..., Any]:
+        import dataclasses
+
+        from vibe.cardano.ledger.eras.conway.governance import procedures as gp
+
+        cls = getattr(gp, cls_name)
+
+        def f(vp: Any) -> Any:
+            kept = {v: p for v, p in vp.procedures.items() if not isinstance(v, cls)}
+            return real(dataclasses.replace(vp, procedures=kept))
+
+        return f
+
+    return mutate
+
+
+def _no_owners(real: Callable[..., Any]) -> Callable[..., Any]:
+    import dataclasses
+
+    from vibe.cardano.ledger.eras.conway.tx_cert import RegPool
+
+    def f(utxo: Any, body: Any) -> Any:
+        certs = tuple(
+            dataclasses.replace(c, params=dataclasses.replace(c.params, spp_owners=frozenset()))
+            if isinstance(c, RegPool)
+            else c
+            for c in body.certs
+        )
+        return real(utxo, dataclasses.replace(body, certs=certs))
+
+    return f
+
+
+#: G2's mutants of vibe's ``getConwayWitsVKeyNeeded`` (Conway UTxO.hs:172-194), each
+#: dropping one needed-witness source, and the version-3 kind that must kill it.
+G2_MUTANTS: dict[str, tuple[str, Callable[[Callable[..., Any]], Callable[..., Any]], str]] = {
+    # a tag-7 registration (with a deposit) needs its key (getVKeyWitnessConwayTxCert,
+    # Conway TxCert.hs:836-837); the mutant treats it as tag 0, which needs none
+    "tag7": ("get_vkey_witness_conway_tx_cert", _no_regs, "reg_deposit_unsigned"),
+    # voterWitnesses (UTxO.hs:182-194), one voter kind dropped
+    "committee": ("voter_witnesses", _without_voters("CommitteeVoter"), "vote_cc_unsigned"),
+    "drep": ("voter_witnesses", _without_voters("DRepVoter"), "vote_drep_unsigned"),
+    "spo": ("voter_witnesses", _without_voters("StakePoolVoter"), "vote_spo_unsigned"),
+    # the owners of a pool registration (Shelley UTxO.hs:237-244)
+    "owners": ("get_shelley_wits_vkey_needed_no_gov", _no_owners, "pool_reg_owner_unsigned"),
+}
+
+
+@pytest.mark.parametrize("mutant", sorted(G2_MUTANTS))
+def test_the_g2_kinds_kill_a_needed_witness_mutant(
+    mutant: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate has teeth on the missing-signature class: with one needed-witness source
+    dropped from vibe's ``getConwayWitsVKeyNeeded``, vibe's ``MEMPOOL`` differs from
+    Haskell's frozen verdict on every case of the kind built for that source (it accepts a
+    transaction Haskell refuses, or its ``ApplyTxError`` bytes lose the missing key).
+    Without the mutant the same cases agree (``test_vibe_matches_haskell``).
+    """
+    from vibe.cardano.ledger.eras.conway import utxo as cu
+
+    name, mutate, kind = G2_MUTANTS[mutant]
+    sink = _prepared(10)
+    monkeypatch.setattr(cu, name, mutate(getattr(cu, name)))
+    report = tx_corpus.run_shard(sink, 10, None, kinds=frozenset({kind}))
+    assert len(report.rows) == tx_corpus_gen.KINDS[kind].count
+    assert {d.n for d in report.disagreements} == {c.n for c, _, _ in report.rows}, mutant

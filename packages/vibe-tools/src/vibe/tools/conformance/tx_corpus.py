@@ -43,13 +43,14 @@ The cases (:func:`cases`)
       judged against the state it leaves (Plutus-locked outputs with and without a
       datum hash, two script stake accounts). The ticked state itself is unchanged.
 
-Version 3's cases wait for their freeze (pending/)
+A new generator version's cases wait for their freeze (pending/)
     Until the corpus is re-frozen at :data:`~vibe.tools.conformance.tx_corpus_gen.GENERATOR_VERSION`,
-    the rows that version adds are committed without verdicts as the oracle's input:
+    the rows a version adds are committed without verdicts as the oracle's input:
     ``pending/cases.jsonl.gz`` (the rows after the frozen ones, same fields) and
     ``pending/manifest.json`` (the kinds, the setup transaction, the sources' hashes and
     the freeze commands; :func:`pending_files`). ``--freeze`` judges exactly those bytes
-    (it refuses if the regenerated rows differ) and removes ``pending/``.
+    (it refuses if the regenerated rows differ) and removes ``pending/``. Version 3
+    (M7.4.21d) went this way and was frozen with the pinned e7 image on 2026-12-30.
 
 What is frozen (tests/conformance/differential/tx/corpus/)
     ``cases.jsonl.gz`` (per case: ``n``, ``family``, ``cls``, ``kind``,
@@ -70,13 +71,17 @@ vibe's side (m7.4.21's differential closer)
     stage, TxId and error bytes, and Haskell's post-``applyTx`` state where it is frozen
     (``post_nes_sha256``); ``reapplyValidatedTx`` and ``reapplyTx`` are checked
     against the same verdicts (same major version: the ``applyTx`` state again; another
-    major version: full validation, so the other version's frozen verdict).
+    major version: full validation, so the other version's frozen verdict). The
+    consensus instance (test_tx_corpus_consensus.py) and the node's ``MempoolImpl``
+    (test_cardano_mempool.py) judge the same cases; the node's LocalTxSubmission server
+    judges the version-3 rows (``test_n2c_server_matches_haskell_on_version_3``).
 
 Held off (owners also in tests/conformance/differential/tx/corpus/README.md)
-    * the :data:`PHASE2_KINDS` (Plutus script collection and evaluation): m7.4.9b
-      (LTX-12), strict xfails per version and kind in
-      tests/conformance/divergences/ledger-tx.toml.
-    * the N2C sink over the corpus: M7.8.10 (VNODE-573). The mempool's own steps
+    * the bytes of ``plutus_extra_redeemer``'s ``BadTranslation`` payload (M7.8.10,
+      PLU-1; strict xfails in tests/conformance/divergences/ledger-tx.toml). m7.4.9b's
+      phase 2 gives Haskell's verdicts on every :data:`PHASE2_KINDS` case.
+    * the N2C server over the version-2 rows: M7.8.10 (VNODE-573); the version-3 rows
+      are done (M7.4.21d). The mempool's own steps
       (``txMeasurePhase1``/``txMeasurePhase2``, 120 cases per PV), which
       :class:`CorpusLibrarySink` skips, are judged since m7.8.9b through the consensus
       instance: :mod:`vibe.tools.conformance.tx_corpus_consensus` and
@@ -84,8 +89,6 @@ Held off (owners also in tests/conformance/differential/tx/corpus/README.md)
     * a PV 11 state captured from a devnet that enacted ``HardForkInitiation``
       (this one is the PV 10 state edited as ``HARDFORK`` edits it): an
       m7.4.21 follow-up on the devnet lane.
-    * registering ``corpus.meta.json`` with the M7.0.15 evidence gate, when
-      tests/conformance/test_evidence_gate.py is on the base.
 
 Usage (needs the pinned image, infra/ledger-oracle/README.md)::
 

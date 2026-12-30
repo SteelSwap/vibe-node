@@ -38,7 +38,7 @@ from typing import Any
 import pytest
 
 from vibe.tools.conformance import cardano_mempool as cm
-from vibe.tools.conformance import tx_corpus, txdiff
+from vibe.tools.conformance import tx_corpus, tx_corpus_gen, txdiff
 from vibe.tools.oracle.ledger import is_pinned
 
 pytestmark = [pytest.mark.golden, pytest.mark.conformance]
@@ -99,6 +99,77 @@ def test_every_non_plutus_case_is_judged(pv: int) -> None:
             seen[v["stage"]] += 1
     assert sum(seen.values()) == 8727, seen
     assert seen["accepted"] > 4000 and seen["ledger_reject"] > 3700, seen
+
+
+#: The version-3 rows (M7.4.21d: the setup transaction and the G2, G7 and C-04 kinds).
+V3 = [
+    r
+    for r in ROWS
+    if r["family"] == tx_corpus.SETUP_FAMILY
+    or (r["kind"] in tx_corpus_gen.KINDS and tx_corpus_gen.KINDS[r["kind"]].since == 3)
+]
+#: Version-3 rows per N2C test (each case is one LocalTxSubmission connection).
+N2C_CHUNK = 205
+N2C_CHUNKS = range(-(-len(V3) // N2C_CHUNK))
+
+
+def _haskell_reply(v: dict[str, Any]) -> bytes | None:
+    """11.2.4's LocalTxSubmission reply to the case: ``MsgAcceptTx`` (``[1]``), ``MsgRejectTx``
+    (``[2, ApplyTxErr]``, ouroboros-network Protocol/LocalTxSubmission/Codec.hs:117-124) or
+    the connection closed (``None``, an undecodable ``GenTx``). The ``ApplyTxErr`` is the oracle's
+    ``encodeNodeToClient`` at ``CardanoNodeToClientVersion19`` (ledger-oracle
+    ``LedgerOracle/Ledger.hs:487``), whose hard fork envelope the freeze checked and stripped
+    (:func:`vibe.tools.conformance.tx_corpus._verdict`): it is put back, unchanged.
+    """
+    if v["stage"] == "accepted":
+        return b"\x81\x01"
+    if v["stage"] == "ledger_reject":
+        return b"\x82\x02" + tx_corpus._N2C_CONWAY + bytes.fromhex(v["err"])
+    return None
+
+
+@pytest.mark.parametrize(
+    ("pv", "chunk"),
+    [(pv, c) for pv in PVS for c in N2C_CHUNKS],
+    ids=[f"pv{pv}-{c}" for pv in PVS for c in N2C_CHUNKS],
+)
+def test_n2c_server_matches_haskell_on_version_3(pv: int, chunk: int) -> None:
+    """The version-3 rows through the node's LocalTxSubmission server, byte for byte.
+
+    Each case is one ``MsgSubmitTx`` on a fresh connection to
+    ``run_local_tx_submission_server`` (the node's wired N2C server,
+    :func:`~vibe.tools.conformance.txdiff.in_process_n2c_transport`) over this module's
+    ``MempoolImpl``, at the state the case is judged on; the reply message must be the one
+    Haskell's server sends: ``MsgAcceptTx``, or ``MsgRejectTx`` with Haskell's hard fork
+    ``ApplyTxErr`` bytes. The G2 kinds (a tag-7 registration, voters and a pool owner who
+    do not sign) are the missing-signature class an N2C submitter reaches with no keys.
+    """
+    sink = _sink(pv)
+    transport = txdiff.in_process_n2c_transport(lambda: sink.harness.mempool)
+    vs = tx_corpus.load_verdicts(pv)
+    bad = []
+    for r in V3[chunk * N2C_CHUNK : (chunk + 1) * N2C_CHUNK]:
+        state = sink.state_for(r)
+        sink.harness.restore(state)
+        try:
+            reply = transport(txdiff.msg_submit_tx(bytes.fromhex(r["cbor"])))
+        finally:
+            sink.harness.restore(state)
+        want = _haskell_reply(vs[r["n"]])
+        if reply != want:
+            bad.append((r["n"], r["kind"], want and want.hex(), reply and reply.hex()))
+    assert not bad, bad[:3]
+
+
+def test_the_n2c_chunks_cover_every_version_3_row() -> None:
+    """811 rows (the setup transaction and 810 cases), every one decodable and outside the
+    Plutus kinds, so none falls outside the N2C test and none waits on M7.8.10.
+    """
+    assert len(V3) == 811 and len(N2C_CHUNKS) * N2C_CHUNK >= len(V3)
+    assert not {r["kind"] for r in V3} & PHASE2
+    for pv in PVS:
+        vs = tx_corpus.load_verdicts(pv)
+        assert all(vs[r["n"]]["stage"] != "undecodable" for r in V3), pv
 
 
 _PHASE2: dict[int, tuple[list[Any], int, Counter[str]]] = {}

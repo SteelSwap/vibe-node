@@ -13,7 +13,10 @@ the rows sat in ``tests/conformance/differential/tx/corpus/pending/`` (no verdic
 one freeze with the pinned e7 image (``python -m vibe.tools.conformance.tx_corpus
 --freeze``) judged them and removed ``pending/``. test_tx_corpus.py,
 test_tx_corpus_consensus.py and test_cardano_mempool.py judge every version-3 case
-against Haskell like the others. Nothing here states a verdict.
+against Haskell like the others, test_cardano_mempool.py also through the node's
+LocalTxSubmission server, and test_tx_corpus.py checks which rule each kind reaches in
+Haskell's answers and that the G2 kinds kill a needed-witness mutant. Nothing here
+states a verdict.
 
 These tests pin what the bytes are (each kind's name says what its bytes do), that they
 regenerate from the seed, and that the freeze's Haskell side judges each case on the
