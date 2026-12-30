@@ -1,0 +1,1 @@
+{"profile": "conway", "testnet_magic": 42, "epoch_length": 500, "slot_length": 0.1, "active_slots_coeff": 0.05, "system_start": "2026-12-29T05:10:50Z", "security_param": 5, "genesis_protocol_version": {"major": 10, "minor": 0}, "expected_header_protocol_version": [11, 6]}

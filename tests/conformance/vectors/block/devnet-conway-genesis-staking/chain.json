@@ -1,0 +1,104 @@
+{
+  "chain_slots": 450,
+  "blocks": [
+    {
+      "slot": 4,
+      "block_no": 0
+    },
+    {
+      "slot": 10,
+      "block_no": 1
+    },
+    {
+      "slot": 17,
+      "block_no": 2
+    },
+    {
+      "slot": 19,
+      "block_no": 3
+    },
+    {
+      "slot": 23,
+      "block_no": 4
+    },
+    {
+      "slot": 38,
+      "block_no": 5
+    },
+    {
+      "slot": 50,
+      "block_no": 6
+    },
+    {
+      "slot": 53,
+      "block_no": 7
+    },
+    {
+      "slot": 64,
+      "block_no": 8
+    },
+    {
+      "slot": 99,
+      "block_no": 9
+    },
+    {
+      "slot": 124,
+      "block_no": 10
+    },
+    {
+      "slot": 172,
+      "block_no": 11
+    },
+    {
+      "slot": 175,
+      "block_no": 12
+    },
+    {
+      "slot": 178,
+      "block_no": 13
+    },
+    {
+      "slot": 213,
+      "block_no": 14
+    },
+    {
+      "slot": 219,
+      "block_no": 15
+    },
+    {
+      "slot": 283,
+      "block_no": 16
+    }
+  ],
+  "snapshots": [
+    {
+      "slot": 4,
+      "snapshot": "4_db-analyser"
+    }
+  ],
+  "genesis": {
+    "forging_pools": [
+      "3550af83123e73a4618d5d7c7f1e86e97e6daf1a2057db242b3ebd9d",
+      "d44541ff7bc75b676eaad1fd8d5112b0db6ceae3ba7a95fb475316a9",
+      "ddc4e65cfb667bb6effdcfcbcd97ccccd6353dccb0ec7226238bc645"
+    ],
+    "added_pools": [
+      "bd64bafea33b8ff40c7e72a4e71b9a0d35a6707dc62a028b0fd5ebfe",
+      "8ca3dfc5fd2e0425c067e0fd157f0ede371f0bc542d845f677022b49"
+    ],
+    "added_stake": [
+      "25a190daf689677154b6c6072a03c9b19e3b222c8728a3d071d1da94",
+      "d3a89e791cccab69955d8d65a2cf3d62732bab34cedd4e921cce535c",
+      "5dc115138f4c62a16ac3384ec50da85217c6bf313db624871f65a23f"
+    ],
+    "unregistered_delegator": "scriptHash-acbfcb2e4f2b69542488ea51c5b918e120e344d620dc3095e7da0f8c",
+    "added_dreps": [
+      "keyHash-7212fe3b27ce0dd450c360fdec76793eb56bd63779e0264d1897aa53",
+      "scriptHash-ef545d44e19f5fa3a0de07fd4107253e033ebc1c879fede59869c0db"
+    ],
+    "initial_funds": 7,
+    "stake": 6,
+    "dreps": 5,
+    "delegs": 7
+  }
+}
