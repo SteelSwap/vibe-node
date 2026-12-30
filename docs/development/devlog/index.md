@@ -8,6 +8,10 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-30 — A throw can no longer leave a storage lock held for `close_db` to wait on](2026-12-30-m7-7-12f-throw-safe-locks-storage.md)** (M7.7.12f lane S6)
+    - The VolatileDB `RAWLock` is a `general_bracket` over a `MaskedCondition`; the plain storage locks are `MaskedLock`s
+    - `copyToImmutableDB`'s wait and `PromiseVar.read_blocking` are STM `retry`s; the queue and promise sections run masked
+    - The index cache's load count and the parallel readers' pool can no longer be left counted or holding `concurrent.futures`' global lock
 - **[2026-12-30 — A throw can no longer leave the registry's locks held or hit the wrong thread](2026-12-30-m7-7-12f-throw-safe-locks-core.md)** (M7.7.12f)
     - The locks survey: CPython raises a throw after a `with` statement's acquire and before its body, so the release never runs; GHC's `withMVar` has no such window
     - Thread handles pin the thread, not its reused ident; signals reach the main thread as a relay thread's `throwTo`, as cardano-node's handler does
