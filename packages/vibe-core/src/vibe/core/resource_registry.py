@@ -211,6 +211,7 @@ __all__ = [
     "ExceptionInLinkedThread",
     "ExitCaseException",
     "ExitCaseSuccess",
+    "MaskedCondition",
     "MaskedLock",
     "RegistryClosedException",
     "ResourceKey",
@@ -1088,6 +1089,192 @@ class MaskedLock:
         return self._lock  # type: ignore[return-value]
 
 
+class MaskedCondition(MaskedLock):
+    """A condition variable on a :class:`MaskedLock`: ``withMVar`` plus a wait a throw cannot break.
+
+    ``with cond:`` and ``with cond.masked():`` hold the lock exactly as a
+    :class:`MaskedLock` does. :meth:`wait`, :meth:`wait_for`, :meth:`notify`
+    and :meth:`notify_all` are ``threading.Condition`` 's, called with the lock
+    held. A bare ``threading.Condition`` is not safe against ``throwTo``: its
+    ``__enter__``/``__exit__`` are Python functions (a throw lands after the
+    C acquire, before the ``with`` body, and the lock stays held), and so is
+    ``wait``, which releases the lock and takes it back in a ``finally`` a
+    throw can cut short (M7.7.12f survey: ``timer._lock`` left held every
+    time, row 4). Here the wait runs masked from the release to the re-take,
+    so it always returns, or raises, with the lock held again, and the
+    ``with`` statement's release (the lock's C ``__exit__``) frees it.
+
+    The wait is interruptible, as a blocking wait under GHC's ``mask`` is: it
+    waits in slices of :data:`_ACQUIRE_POLL_S` and raises a throw deferred
+    meanwhile (with the lock held again). ``interruptible=False`` waits with
+    the throw deferred instead, for a thread no throw targets (the timer
+    thread) or a wait Haskell runs under ``uninterruptibleMask``. A throw
+    that arrives while an unmasked caller waits is raised as the wait returns.
+
+    D3 (a), Elder 2026-12-30: this helper serves only the ``RAWLock``
+    internals and the timer thread; where Haskell has a ``TVar`` and our site
+    mirrors one, the site waits with STM ``retry`` on that ``TVar`` instead.
+
+    Haskell: an ``MVar ()`` lock with a wait on a ``TVar`` (``atomically $
+    readTVar v >>= check``), the shape ``RAWLock`` (RAWLock.hs:185-198) and
+    the timer manager's ``registerDelay`` have; GHC base ``mask``.
+    """
+
+    __slots__ = ("_cond",)
+
+    def __init__(self, *, reentrant: bool = False) -> None:
+        super().__init__(reentrant=reentrant)
+        self._cond = threading.Condition(self._lock)
+
+    def wait(self, timeout: float | None = None, *, interruptible: bool = True) -> bool:
+        """``threading.Condition.wait`` with the lock held: ``False`` only once ``timeout`` has passed.
+
+        Masked from before the release to after the re-take. Interruptible
+        (the default): raises a throw deferred during the wait, lock held,
+        and may return ``True`` without a notify (a spurious wake-up, at
+        most every :data:`_ACQUIRE_POLL_S`), so wait in a loop that rechecks
+        the predicate, or use :meth:`wait_for`. ``interruptible=False`` is
+        one plain ``Condition.wait``.
+        """
+        _mask_push()
+        try:
+            notified = self._wait_masked(timeout, interruptible)
+        except BaseException:
+            deferred = _mask_pop()
+            if deferred is not None:
+                try:
+                    raise deferred
+                finally:
+                    deferred = None  # no frame cycle: see _take_deferred
+            raise
+        _pop_mask_raising()
+        return notified
+
+    def _wait_masked(self, timeout: float | None, interruptible: bool) -> bool:
+        cond = self._cond
+        if not interruptible:
+            return cond.wait(timeout)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            deferred = _take_deferred()
+            if deferred is not None:
+                try:
+                    raise deferred
+                finally:
+                    deferred = None  # no frame cycle: see _take_deferred
+            if deadline is None:
+                slice_s = _ACQUIRE_POLL_S
+            else:
+                slice_s = deadline - time.monotonic()
+                if slice_s <= 0:
+                    return False
+                slice_s = min(slice_s, _ACQUIRE_POLL_S)
+            if cond.wait(slice_s):
+                return True
+            # The slice ended. A notify that raced its end went to this wait
+            # anyway (CPython's Condition hands it to a waiter that has timed
+            # out but is still listed), so it would be lost if we waited
+            # again: report a wake-up, spurious as a condvar's may be, and
+            # let the caller recheck its predicate. Only a throw that arrived
+            # meanwhile, or the caller's own deadline, ends it otherwise.
+            deferred = _take_deferred()
+            if deferred is not None:
+                try:
+                    raise deferred
+                finally:
+                    deferred = None  # no frame cycle: see _take_deferred
+            return deadline is None or time.monotonic() < deadline
+
+    def wait_for(
+        self,
+        predicate: Callable[[], Any],
+        timeout: float | None = None,
+        *,
+        interruptible: bool = True,
+    ) -> Any:
+        """``threading.Condition.wait_for`` over :meth:`wait`: the predicate's last value."""
+        end: float | None = None
+        wait_s = timeout
+        result = predicate()
+        while not result:
+            if wait_s is not None:
+                if end is None:
+                    end = time.monotonic() + wait_s
+                else:
+                    wait_s = end - time.monotonic()
+                    if wait_s <= 0:
+                        break
+            self.wait(wait_s, interruptible=interruptible)
+            result = predicate()
+        return result
+
+    def notify(self, n: int = 1) -> None:
+        """Wake up to ``n`` waiters (lock held), masked so a throw cannot cut the hand-off short."""
+        with _MASK:
+            self._cond.notify(n)
+
+    def notify_all(self) -> None:
+        """Wake every waiter (lock held), masked."""
+        with _MASK:
+            self._cond.notify_all()
+
+
+class _MaskedEvent:
+    """``threading.Event`` that a throw cannot wedge: an ``_OSThread``'s ``_done`` (M7.7.12f row 8).
+
+    A bare ``Event`` waits under its own ``Condition``: a throw that lands
+    in ``wait`` just after its lock's acquire left that lock held by the
+    waiter (16 of 200 in the survey), and the ending thread's masked
+    ``_done.set()`` then waited for it forever. Here :meth:`set` and the
+    uninterruptible wait take the lock masked with no wait a throw could
+    interrupt (its holders run a few bytecodes), and the interruptible wait
+    is :class:`MaskedCondition` 's.
+
+    Haskell: ``async`` 's result ``TMVar``: ``putTMVar`` when the thread
+    ends, ``readTMVar`` in ``waitCatch`` (an STM ``retry``, interruptible;
+    under ``uninterruptibleCancel`` it is not).
+    """
+
+    __slots__ = ("_cond", "_flag")
+
+    def __init__(self) -> None:
+        self._cond = MaskedCondition()
+        self._flag = False
+
+    def is_set(self) -> bool:
+        return self._flag
+
+    def set(self) -> None:
+        cond = self._cond
+        with _MASK:
+            cond._lock.acquire()
+            try:
+                self._flag = True
+                cond._cond.notify_all()
+            finally:
+                cond._lock.release()
+
+    def wait(self, timeout: float | None = None, *, interruptible: bool = True) -> bool:
+        """Wait until set or ``timeout``; return whether set.
+
+        ``interruptible=False``: the whole wait is masked and a throw that
+        arrives meanwhile is raised once it ends (``uninterruptibleMask``);
+        ``True``: raised in the wait, as GHC's ``readTMVar`` is interruptible.
+        """
+        if self._flag:
+            return True
+        cond = self._cond
+        if interruptible:
+            with cond:
+                return bool(cond.wait_for(self.is_set, timeout))
+        with _MASK:
+            cond._lock.acquire()
+            try:
+                return cond._cond.wait_for(self.is_set, timeout)
+            finally:
+                cond._lock.release()
+
+
 # ---------------------------------------------------------------------------
 # Masked sections: mask_ and generalBracket (public, m7.8.7c)
 # ---------------------------------------------------------------------------
@@ -1670,7 +1857,9 @@ class _OSThread[A]:
         self._lock = MaskedLock()
         self._state = _NEW
         self._cancel_requested = False
-        self._done = threading.Event()
+        # Masked set and waits (M7.7.12f row 8): a bare Event's lock could be
+        # left held by a waiter a throw hit, and the masked set waited forever.
+        self._done = _MaskedEvent()
         self._result: A | None = None
         self._exception: BaseException | None = None
         self._links: list[Callable[[BaseException], None]] = []
@@ -1827,7 +2016,9 @@ class _OSThread[A]:
                     # Under the lock: once _run has set _DONE it ends masked
                     # and drops a throw (m7.8.16c), so none is left behind.
                     _throw_to(ident, AsyncCancelled())
-        self._done.wait(max(0.0, deadline - time.monotonic()))
+        # uninterruptibleCancel: the wait is masked (a throw to the caller is
+        # raised once it ends) and cannot be cut short (M7.7.12f row 8).
+        self._done.wait(max(0.0, deadline - time.monotonic()), interruptible=False)
 
     def wait_thread(self) -> A:
         self._done.wait()
