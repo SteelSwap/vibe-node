@@ -585,8 +585,10 @@ def process_jump_result(
     their candidate; a rejected one disengages them with a restart. A
     jumper takes an accepted ``JumpTo`` as its candidate; a rejection
     starts or continues the bisection (:func:`_look_for_intersection`). A
-    ``Happy FreshJumper`` ignores results: it was reset while the jump was
-    in flight.
+    ``Happy FreshJumper`` was reset while the jump was in flight: an
+    accepted ``JumpTo`` still sets its candidate and jump info (J:618-619)
+    but not its jumper state, and a rejected one changes nothing (J:632-633,
+    :653-654).
 
     Haskell: ``processJumpResult`` (J:568-735).
 

@@ -1203,8 +1203,10 @@ stateDiagram-v2
   the triggering header is validated, so the jump target is the candidate
   without it. An objector is replaced only by a jumper whose disagreement
   is strictly older; `sortOn` is stable, so ties go to the earlier peer in
-  registration order. A fresh jumper ignores the result of a jump made
-  before it was reset.
+  the handle sequence (registration order, with a rotated dynamo moved to
+  the end). A fresh jumper that accepts a jump made before it was reset
+  still takes the jump as its candidate and jump info (J:618-619), but its
+  jumper state does not change; a rejection leaves it untouched.
 - **The GSM is read once.** A peer that registers while the GSM is
   `CaughtUp` stays disengaged for the life of its connection
   (`Jumping.hs:795-841`).
