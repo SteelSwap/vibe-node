@@ -10,7 +10,7 @@ The Cardano protocol implementation. Contains all domain-specific logic: consens
 
 | Subsystem | Description |
 |-----------|-------------|
-| [consensus](cardano/consensus/index.md) | Ouroboros Praos — epoch nonces, slot arithmetic, VRF leader election |
+| [consensus](cardano/consensus/index.md) | Ouroboros Praos — epoch nonces, hard-fork time and era history, VRF leader election |
 | [crypto](cardano/crypto/index.md) | Cryptographic primitives — VRF, KES, operational certificates |
 | [forge](cardano/forge/index.md) | Block production — leadership check, block assembly |
 | [ledger](cardano/ledger/index.md) | Ledger rules — delegation, stake distribution, UTxO |

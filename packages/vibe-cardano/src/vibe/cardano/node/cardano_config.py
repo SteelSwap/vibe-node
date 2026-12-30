@@ -736,7 +736,13 @@ def _build_from_envelope(args: RunArgs, value: dict[str, Any]) -> NodeConfigurat
         "tx_submission_logic_version": n(
             "TxSubmissionLogicVersion", pom._tx_submission_logic_version
         ),
-        "genesis_config_flags": consensus.get("LowLevelGenesisOptions") or {},
+        # CardanoConfigAdapter.hs:183-186: GenesisMode's flags, else the defaults
+        # (which makeNodeConfiguration then ignores). cardano-config's decoder of
+        # the object is assumed to be Orphans.hs:49-59's (Q7, genesis-mode page).
+        "genesis_config_flags": _get(
+            consensus, "Consensus", "LowLevelGenesisOptions", pom.genesis_config_flags
+        )
+        or pom.DEFAULT_PARTIAL["genesis_config_flags"],
         "socket_config": SocketConfig(args.host_addr, args.host_ipv6_addr, args.port, socket_path),
         "rpc_enabled": enable_grpc,
         "ledger_db_config": LedgerDbConfiguration(

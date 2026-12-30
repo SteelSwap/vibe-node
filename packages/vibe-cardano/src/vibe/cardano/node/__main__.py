@@ -393,8 +393,6 @@ def runtime_config(
     if sg.sg_slot_length.micro == 0:
         # A slotLength below a microsecond floors to 0 (``Micro``).
         raise ZeroDivisionError("Ratio has zero denominator")
-    slot_length = float(sg.sg_slot_length.seconds)
-    epoch_length = sg.sg_epoch_length
     security_param = sg.sg_security_param
     active_slot_coeff = float(sg.sg_active_slots_coeff.unbound_rational())
     slots_per_kes_period = sg.sg_slots_per_kes_period
@@ -435,8 +433,6 @@ def runtime_config(
     trace_config = read_trace_config(nc.config_file)
     return NodeConfig(
         network_magic=network_magic,
-        slot_length=slot_length,
-        epoch_length=epoch_length,
         security_param=security_param,
         active_slot_coeff=active_slot_coeff,
         system_start=system_start,

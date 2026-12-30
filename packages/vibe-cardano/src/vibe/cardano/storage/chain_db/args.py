@@ -28,6 +28,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from vibe.cardano.storage.chain_db.api import LOE_DISABLED, GetLoEFragment
 from vibe.cardano.storage.chain_db.background import seconds_to_diff_time
 from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs
 from vibe.cardano.storage.immutable_db.types import ValidationPolicy
@@ -61,9 +62,6 @@ GC_DELAY = seconds_to_diff_time(60)
 #: ``cdbsGcInterval = secondsToDiffTime 10`` (Args.hs:131), picoseconds.
 GC_INTERVAL = seconds_to_diff_time(10)
 
-#: ``LoEDisabled`` (``Ouroboros.Consensus.Config.LoE``): the node's default.
-LOE_DISABLED = "LoEDisabled"
-
 
 @dataclass(frozen=True, slots=True)
 class RelativeMountPoint:
@@ -87,6 +85,9 @@ class ChainDbSpecificArgs:
     below the blocks that arrive in 70 s (Args.hs:105-125). ``registry``,
     ``has_fs_gsm_db``, ``top_level_config`` and ``snapshot_delay_rng`` have
     no default (``noDefault``): :func:`complete_chain_db_args` sets them.
+    ``loe`` is ``cdbsLoE``, the ``GetLoEFragment`` action (Args.hs:91-93),
+    ``pure LoEDisabled`` by default (Args.hs:136); Genesis mode's
+    ``setLoEinChainDbArgs`` (module 19d) replaces it.
 
     Haskell: ``ChainDbSpecificArgs`` (Args.hs:76-97) and
     ``defaultSpecificArgs`` (:126-139).
@@ -99,7 +100,7 @@ class ChainDbSpecificArgs:
     tracer: Callable[[object], None] = lambda _ev: None
     has_fs_gsm_db: Any = None
     top_level_config: Any = None
-    loe: Callable[[], Any] = lambda: LOE_DISABLED
+    loe: GetLoEFragment[Any] = lambda: LOE_DISABLED
     snapshot_delay_rng: Any = None
     delay_snapshots: Callable[[], bool] = lambda: True
 

@@ -1,0 +1,14 @@
+{
+  "cases": 29,
+  "check": "python -m vibe.tools.conformance.block_only_cases --check",
+  "covers": [
+    "verdicts.jsonl"
+  ],
+  "manifest_sha256": "3bb2607134b330093de47c036a8fcab46dfd9b052d3f12c6a17d951ccc41cf1c",
+  "module": "m7.0.11g",
+  "oracle": {
+    "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+    "target": "cardano-node 11.2.4"
+  },
+  "verdicts": 58
+}

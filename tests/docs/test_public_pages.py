@@ -3,6 +3,8 @@
 * The two public pages the kickoff added, ``docs/development/haskell-fidelity-review.md``
   and ``docs/development/rework-plan.md``, contain no local absolute paths
   (a home directory, a temp directory, a drive letter, a ``file://`` URL).
+  The Genesis mode design page (``docs/development/genesis-mode.md``, M7.3.19)
+  is held to the same rule.
 * ``mkdocs build`` renders the generated status tables: ``mkdocs.yml`` runs
   the ``m7_status`` hook, ``milestones.md`` carries both markers, and the hook
   turns them into a summary row per system and a row per registry module.
@@ -18,7 +20,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGES = ["docs/development/haskell-fidelity-review.md", "docs/development/rework-plan.md"]
+PAGES = [
+    "docs/development/haskell-fidelity-review.md",
+    "docs/development/rework-plan.md",
+    "docs/development/genesis-mode.md",
+]
 
 # Written with character classes so this file itself names no such path.
 LOCAL_PATH = re.compile(

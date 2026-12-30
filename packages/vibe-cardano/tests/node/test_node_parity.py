@@ -1,4 +1,9 @@
-"""Node integration test parity — config, epoch, KES, slot clock.
+"""Node integration test parity — config, epoch.
+
+The slot clock tests went with the legacy ``SlotClock`` and ``slot_arithmetic``
+(M7.3.17b): the node's time is the hard fork ``BlockchainTime``, tested in
+tests/consensus/test_hard_fork_blockchain_time.py and against Haskell's
+answers in tests/conformance/consensus/test_hard_fork_time_vectors.py.
 
 Haskell references:
     - Ouroboros.Consensus.Node (run, NodeKernel)
@@ -8,15 +13,7 @@ Haskell references:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
-from vibe.cardano.consensus.slot_arithmetic import (
-    SlotConfig,
-    slot_to_wall_clock,
-    wall_clock_to_slot,
-)
 from vibe.cardano.node.config import NodeConfig
-from vibe.cardano.node.run import SlotClock
 
 # ---------------------------------------------------------------------------
 # Startup config validation
@@ -76,67 +73,3 @@ class TestEpochBoundaryDetection:
         slot = epoch_length * 5
         assert slot // epoch_length == 5
         assert (slot - 1) // epoch_length == 4
-
-
-# ---------------------------------------------------------------------------
-# SlotClock accuracy
-# ---------------------------------------------------------------------------
-
-
-class TestSlotClockAccuracy:
-    """Verify SlotClock behavior."""
-
-    def test_current_slot_returns_positive(self) -> None:
-        config = SlotConfig(
-            system_start=datetime(2022, 9, 6, tzinfo=UTC),
-            slot_length=1.0,
-            epoch_length=432000,
-        )
-        clock = SlotClock(config)
-        slot = clock.current_slot()
-        assert slot > 0
-
-    def test_stop_sets_flag(self) -> None:
-        config = SlotConfig(
-            system_start=datetime(2022, 9, 6, tzinfo=UTC),
-            slot_length=1.0,
-            epoch_length=432000,
-        )
-        clock = SlotClock(config)
-        assert not clock._stopped
-        clock.stop()
-        assert clock._stopped
-
-    def test_slot_config_property(self) -> None:
-        config = SlotConfig(
-            system_start=datetime(2022, 9, 6, tzinfo=UTC),
-            slot_length=1.0,
-            epoch_length=432000,
-        )
-        clock = SlotClock(config)
-        assert clock.slot_config is config
-
-    def test_wall_clock_to_slot_roundtrip(self) -> None:
-        """Slot → wall clock → slot should be identity."""
-        config = SlotConfig(
-            system_start=datetime(2022, 9, 6, tzinfo=UTC),
-            slot_length=1.0,
-            epoch_length=432000,
-        )
-        slot = 1000
-        wall_time = slot_to_wall_clock(slot, config)
-        recovered = wall_clock_to_slot(wall_time, config)
-        assert recovered == slot
-
-    def test_monotonic_slots(self) -> None:
-        """Later wall clock time → higher slot."""
-        config = SlotConfig(
-            system_start=datetime(2022, 9, 6, tzinfo=UTC),
-            slot_length=1.0,
-            epoch_length=432000,
-        )
-        t1 = datetime(2023, 1, 1, tzinfo=UTC)
-        t2 = datetime(2023, 6, 1, tzinfo=UTC)
-        s1 = wall_clock_to_slot(t1, config)
-        s2 = wall_clock_to_slot(t2, config)
-        assert s2 > s1

@@ -426,7 +426,7 @@ How the refusal stays a refusal:
 
 *Evidence* (`tests/conformance/differential/tx/test_cardano_mempool.py` and `test_tx_differential.py`):
 
-- The gate corpus through `MempoolImpl` at PV 10 and PV 11: all 7916 decodable non-Plutus cases per PV give Haskell's stage, TxId and bytes. The 430 Plutus cases per PV fail closed.
+- The gate corpus through `MempoolImpl` at PV 10 and PV 11: all 8727 decodable non-Plutus cases per PV give Haskell's stage, TxId and bytes (7916 when this entry was written; M7.4.21d added 811). Its 811 version-3 rows also give Haskell's `MsgAcceptTx`/`MsgRejectTx` bytes through the LocalTxSubmission server. The 430 Plutus cases per PV failed closed before M7.4.9b (below).
 - The tx differential's mempool and N2C sinks agree on all 39 kinds: 278 accepted and 491 rejected byte for byte, plus 175 connection closes.
 - Revalidation after a tip change keeps and drops the same transactions as Haskell (203 and 15), with the same bytes.
 

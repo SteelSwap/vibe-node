@@ -9,7 +9,8 @@ The cutover (M7.6.9d) replaced the node's boot path with Haskell's
 were ``xfail(strict=True)`` until the cutover and pass since. The legacy names
 they look for are inlined below (:data:`LEGACY`, from the former
 ``c2_cutover_manifest.toml``, deleted with its growth guard at M7.6.9d), so a
-use that comes back fails its gate.
+use that comes back fails its gate. Later C2-train cutovers add their legacy
+names and a gate the same way (M7.3.17b: :func:`test_gate_hard_fork_time`).
 
 The scanner walks every AST node, not only module level, because the legacy
 boot imported lazily inside functions. It resolves relative imports, judges
@@ -76,6 +77,12 @@ LEGACY_MODULES: dict[str, str] = {
     "vibe.core.storage.interfaces": "vibe.cardano.storage.chain_db.api",
     # None in the node: the in-memory ChainDB is the storage tests' model.
     "vibe.core.storage.memory": "vibe.cardano.testing.fakes.chain_db.FakeChainDB",
+    # M7.3.17b: single-era float slot/epoch/wall-clock arithmetic. The node's time is
+    # hardForkBlockchainTime over the ledger's Summary (BlockchainTime/WallClock/
+    # HardFork.hs:68-151; HardFork/History/Qry.hs:534-660).
+    "vibe.cardano.consensus.slot_arithmetic": (
+        "vibe.cardano.consensus.blockchain_time.hard_fork_blockchain_time"
+    ),
 }
 
 #: Distinctive attribute names only the pre-port stack used (``ledger_db``,
@@ -98,6 +105,12 @@ LEGACY_ATTRIBUTES = frozenset(
         "_cred_stakes",  # none: the stake is in the ExtLedgerState (Ledger/Extended.hs:120-125)
         "PERSIST_FILENAME",  # none: ChainDepState is only in the snapshot (Extended.hs:411-433)
         "LEGACY_FILENAME",  # none: there is no nonce oracle file
+        # M7.3.17b: the legacy clock (run.py's SlotClock over slot_arithmetic's
+        # SlotConfig). The node reads knownSlotWatcher btime (API.hs:57-77).
+        "SlotClock",
+        "SlotConfig",
+        "wall_clock_to_slot",  # History.wallclockToSlot (Qry.hs:606-620)
+        "slot_to_wall_clock",  # History.slotToWallclock (Qry.hs:622-630)
     }
 )
 
@@ -548,6 +561,58 @@ def test_gate_boot_through_open_db() -> None:
         remaining.append("vibe.cardano.storage.chain_db.impl does not exist (6.7b)")
     elif "open_db" not in _defined_names(impl):
         remaining.append("vibe.cardano.storage.chain_db.impl defines no open_db")
+    assert not remaining, "\n".join(remaining)
+
+
+def test_scanner_sees_the_legacy_clock(tmp_path: Path) -> None:
+    """A returning ``slot_arithmetic`` import or ``SlotClock`` class is a use (M7.3.17b)."""
+    _tree(tmp_path)
+    _write(tmp_path, f"{VC}/consensus/__init__.py", "")
+    _write(
+        tmp_path,
+        f"{VC}/node/run.py",
+        "def f():\n    from vibe.cardano.consensus.slot_arithmetic import wall_clock_to_slot\n"
+        "class SlotClock: ...\n",
+    )
+    uses, errors = scan(tmp_path)
+    assert errors == []
+    assert {u for u in uses if u.user == "vibe.cardano.node.run"} == {
+        Use("vibe.cardano.node.run", "module", "vibe.cardano.consensus.slot_arithmetic"),
+        Use("vibe.cardano.node.run", "attribute", "wall_clock_to_slot"),
+        Use("vibe.cardano.node.run", "attribute", "SlotClock"),
+    }
+
+
+def test_gate_hard_fork_time() -> None:
+    """The node's time is the hard fork ``BlockchainTime``: no single-era clock (M7.3.17b).
+
+    ``runWith`` creates ``btime`` with ``hardForkBlockchainTime`` over
+    ``ledgerState <$> ChainDB.getCurrentLedger`` (``Node.hs:547-563``), and the
+    forge thread runs on ``knownSlotWatcher btime`` (``NodeKernel.hs:539-564``):
+    every slot, epoch and wall-clock conversion goes through the ledger's
+    ``Summary`` (``HardFork/History/Qry.hs:534-660``), with ``PastHorizon`` past
+    its horizon instead of a guess. The legacy ``slot_arithmetic`` module and the
+    node's ``SlotClock`` divided by one era's slot length and epoch length, and
+    ``NodeConfig`` carried those two numbers for them.
+    """
+    remaining = _remaining(
+        modules={"vibe.cardano.consensus.slot_arithmetic"},
+        attributes={"SlotClock", "SlotConfig", "wall_clock_to_slot", "slot_to_wall_clock"},
+    )
+    config = _module_path("vibe.cardano.node.config")
+    assert config is not None
+    for node in ast.walk(ast.parse(config.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ClassDef) and node.name == "NodeConfig":
+            fields = {
+                stmt.target.id
+                for stmt in node.body
+                if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+            }
+            remaining += [
+                f"NodeConfig.{f} is still a field"
+                for f in ("slot_length", "epoch_length")
+                if f in fields
+            ]
     assert not remaining, "\n".join(remaining)
 
 
