@@ -158,16 +158,6 @@ class NodeConfig:
             :class:`vibe.cardano.storage.ledger_db.v2.sqlite_handle.SqliteArgs`,
             vibe's stand-in for ``V2LSM``). No configuration file key sets it
             yet (``Backend: V2LSM`` is refused at start-up).
-        mempool_capacity_override: ``srnMaybeMempoolCapacityOverride``, the
-            configuration file's ``MempoolCapacityBytesOverride``
-            (``ncMaybeMempoolCapacityOverride``, cardano-node Run.hs:525):
-            ``None`` keeps ``NoMempoolCapacityBytesOverride`` (two blocks'
-            capacity), else a ``MempoolCapacityBytesOverride``
-            (``modifyMempoolCapacityOverride``, Consensus/Node.hs:1182-1185).
-        mempool_timeout_config: ``rnMempoolTimeoutConfig``, the configuration
-            file's ``MempoolTimeoutSoft``/``Hard``/``Capacity`` (Run.hs:411-414,
-            always ``Just``); ``None`` means POM's defaults (1, 1.5 and 5 s,
-            ``MEMPOOL_TIMEOUT_DEFAULTS``).
         target_number_of_known_peers: the peer-selection governor's
             ``targetNumberOfKnownPeers``: the configuration's
             ``DeadlineTargetNumberOfKnownPeers`` (150 for a relay, 100 for a
@@ -175,6 +165,18 @@ class NodeConfig:
             (``getPeerSelectionTargets``, cardano-diffusion
             Cardano/Network/PeerSelection/Churn.hs:104-107). The governor
             inserts inbound peers into its known peers only below it.
+        mempool_capacity_override: ``srnMaybeMempoolCapacityOverride``
+            (ouroboros-consensus-diffusion Consensus/Node.hs:385), the
+            configuration file's ``MempoolCapacityBytesOverride``
+            (``ncMaybeMempoolCapacityOverride``, cardano-node
+            Configuration/POM.hs:128), which ``handleSimpleNode`` passes on:
+            ``None`` keeps ``NoMempoolCapacityBytesOverride`` (two blocks'
+            capacity), else a ``MempoolCapacityBytesOverride``
+            (``modifyMempoolCapacityOverride``, Consensus/Node.hs:1182-1185).
+        mempool_timeout_config: ``rnMempoolTimeoutConfig``, the configuration
+            file's ``MempoolTimeoutSoft``/``Hard``/``Capacity`` (Run.hs:411-414,
+            always ``Just``); ``None`` means POM's defaults (1, 1.5 and 5 s,
+            ``MEMPOOL_TIMEOUT_DEFAULTS``).
     """
 
     network_magic: int
@@ -199,9 +201,9 @@ class NodeConfig:
     snapshot_policy_args: Any = None
     query_batch_size: Any = None
     ledger_db_backend: str = "in-memory"
+    target_number_of_known_peers: int = 150
     mempool_capacity_override: Any = None
     mempool_timeout_config: Any = None
-    target_number_of_known_peers: int = 150
 
     @property
     def is_block_producer(self) -> bool:

@@ -1,0 +1,27 @@
+# The one-peer phase of battery_steps/rss_per_peer.sh (M7.7.12c): vibe-relay
+# recreated with a topology that lists only haskell-node-1. Only that driver
+# uses this file: it appends it to COMPOSE_FILE for the one recreate and sets
+# RSS_TOPO_DIR, an absolute directory of the step's logs holding the
+# topology.json rss_per_peer.py one-peer wrote from node3's. The command is
+# the base file's vibe-relay command with only --topology changed
+# (test_rss_per_peer_step.py checks that); the env and relay volumes and any
+# network alias of the other pinned files are kept by the merge.
+
+services:
+  vibe-relay:
+    volumes:
+      - ${RSS_TOPO_DIR:?set by rss_per_peer.sh}:/rss:ro
+    command:
+      - run
+      - --config
+      - /env/configuration.yaml
+      - --topology
+      - /rss/topology.json
+      - --database-path
+      - /data/db
+      - --socket-path
+      - /data/node.socket
+      - --host-addr
+      - 0.0.0.0
+      - --port
+      - "3001"

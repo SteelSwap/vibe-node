@@ -95,6 +95,16 @@ enters vibe. That is the second row's m7.7.12 branch (NET-7, CDB-12). The
 reports and their reproduction are in
 [`vibe-7.7.7e/`](vibe-7.7.7e/README.md).
 
+**Re-run after the m7.7.12c cutover (VNODE-567): pending.** Since m7.7.12c
+vibe runs a chain-sync and a block-fetch client for every peer it dials
+(`node/static_peers.py`, `node/n2n_apps.py`), and one fetch decision over
+every peer's candidate, so with the producers cut apart both producers'
+chains enter vibe. The acceptance is `scenario.sh relay-bridge` passing
+(NET-7) and `scenario.sh --all --seed 7` giving 6 of 6, against the 5 of 6
+of the m7.7.7e re-run. The run, its reports and its reproduction go in a
+`vibe-7.7.12c/` folder beside `vibe-7.7.7e/`, and this paragraph is replaced
+by its result.
+
 ## Reproduce
 
 ```bash

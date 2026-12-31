@@ -251,6 +251,19 @@ class V2LedgerDB[L, Blk, Hdr]:
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implGetHeaderStateHistory`` (V2.hs:286-308).
         """
+        return self.header_state_history_reader()()
+
+    def header_state_history_reader(self) -> Callable[[], Any]:
+        """vibe-only: read the volatile sequence now; build its :meth:`get_header_state_history` when called.
+
+        The read is the STM half of ``implGetHeaderStateHistory`` (one
+        reference to the immutable ``LedgerSeq``); the build, a pure function
+        of that sequence, runs outside whatever lock the caller read it
+        under. The ChainDB reads it together with ``cdbChain``
+        (:func:`vibe.cardano.storage.chain_db.query.get_current_chain_and_header_state_history`).
+
+        Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implGetHeaderStateHistory`` (V2.hs:286-308).
+        """
         from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
         from vibe.cardano.consensus.header_validation import (
             HeaderStateHistory,
@@ -260,14 +273,18 @@ class V2LedgerDB[L, Blk, Hdr]:
         env = self._get_env()
         lseq = self._volatile(env)
         ledger_cfg = env.ops.ext_ledger_cfg.top_level_config.ledger  # type: ignore[attr-defined]
-        summary = hard_fork_summary(ledger_cfg, lseq.current().ledger_state)  # type: ignore[attr-defined]
 
-        def with_time(st: Any) -> Any:
-            return mk_header_state_with_time_from_summary(summary, st.header_state)
+        def build() -> Any:
+            summary = hard_fork_summary(ledger_cfg, lseq.current().ledger_state)  # type: ignore[attr-defined]
 
-        return HeaderStateHistory(
-            with_time(lseq.anchor()), tuple(with_time(r.state) for r in lseq.refs)
-        )
+            def with_time(st: Any) -> Any:
+                return mk_header_state_with_time_from_summary(summary, st.header_state)
+
+            return HeaderStateHistory(
+                with_time(lseq.anchor()), tuple(with_time(r.state) for r in lseq.refs)
+            )
+
+        return build
 
     def get_prev_applied(self) -> AbstractSet[RealPoint]:
         """Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.implGetPrevApplied`` (V2.hs:343-344)."""

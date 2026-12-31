@@ -429,21 +429,37 @@ class ChainDbView:
         get_header_state_history: ``getHeaderStateHistory``: their header states.
         get_past_ledger: ``getPastLedger``: the ledger at a point of the last ``k``.
         get_is_invalid_block: ``getIsInvalidBlock``.
+        get_current_chain_and_header_state_history: vibe-only: the first
+            two read together, as ``findIntersection``'s one ``atomically``
+            reads them (C:1050-1056). Without it the client reads them one
+            after the other, which only a ChainDB no other thread selects
+            on may do.
     """
 
     get_current_chain: Callable[[], AnchoredFragment[Any]]
     get_header_state_history: Callable[[], HeaderStateHistory[Any]]
     get_past_ledger: Callable[[Any], Any] | None = None
     get_is_invalid_block: Callable[[], Any] | None = None
+    get_current_chain_and_header_state_history: (
+        Callable[[], tuple[AnchoredFragment[Any], HeaderStateHistory[Any]]] | None
+    ) = None
 
 
 def default_chain_db_view(chain_db: Any) -> ChainDbView:
-    """Haskell: ``defaultChainDbView`` (C:235-243)."""
+    """Haskell: ``defaultChainDbView`` (C:235-243).
+
+    The joint read is the ChainDB's
+    ``get_current_chain_and_header_state_history`` when it has one (the
+    node's ChainDB does: :func:`vibe.cardano.storage.chain_db.query.get_current_chain_and_header_state_history`).
+    """
     return ChainDbView(
         get_current_chain=chain_db.get_current_chain,
         get_header_state_history=chain_db.get_header_state_history,
         get_past_ledger=chain_db.get_past_ledger,
         get_is_invalid_block=chain_db.get_is_invalid_block,
+        get_current_chain_and_header_state_history=getattr(
+            chain_db, "get_current_chain_and_header_state_history", None
+        ),
     )
 
 
@@ -1067,8 +1083,12 @@ class _Client:
     ) -> _Step:
         """Offer the ``mkOffsets`` points of our *current* chain (C:1050-1088)."""
         view = self.cfg.chain_db_view
-        our_frag = view.get_current_chain()
-        history = view.get_header_state_history()
+        # ``atomically $ (,) <$> getCurrentChain <*> getHeaderStateHistory`` (C:1050-1056).
+        if view.get_current_chain_and_header_state_history is not None:
+            our_frag, history = view.get_current_chain_and_header_state_history()
+        else:
+            our_frag = view.get_current_chain()
+            history = view.get_header_state_history()
         offsets = mk_offsets(self.cfg.security_param, our_frag.length())
         points = our_frag.select_points(offsets)
         uis = UnknownIntersectionState(our_frag, history, u_best_block_no)

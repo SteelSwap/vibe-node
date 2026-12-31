@@ -259,8 +259,12 @@ The client does not wait for each answer before it asks again. It keeps up
 to 300 requests in flight. After reaching 300 it waits until only 200 are
 left before it asks again, so it sends in bursts instead of one request per
 reply. These are the Haskell node's numbers. vibe-node's client is a port of
-its `ChainSync.Client` module (rework module 7.7.8). The node switches to
-it in module 7.7.12, and header validation is added in 7.7.13.
+its `ChainSync.Client` module (rework module 7.7.8), and since module 7.7.12c
+the node runs one for every peer it connects to, beside a block-fetch client
+for the same peer. One decision thread looks at every peer's candidate and
+asks one peer at a time for the blocks it wants, as the Haskell node does.
+Header validation is added in 7.7.13; until then a bad header is caught when
+its block is checked, and the peer that sent it is disconnected.
 
 ## Forks and Chain Selection
 
@@ -284,7 +288,7 @@ The new chain selection that uses these diffs is ported (rework module 6.6a, `vi
 5. **Check the whole block.** Each candidate's blocks are applied to the ledger. An invalid block is remembered, the candidate is cut back to its valid part, and the next best is tried. The peer is disconnected if the invalid block is the one it sent, or one before it.
 6. **Switch in one step.** The new chain, the ledger tip and what every chain-sync follower sees change together, and only the followers that were reading the abandoned blocks are told to roll back.
 
-While a block is checked, its header can already be offered to downstream peers ("diffusion pipelining"); if the block turns out invalid, that header is withdrawn and no later header that is no better is pipelined again. The port is checked against the Haskell node's own ChainDB reference model on 882 recorded cases. It is not wired in yet: the ChainDB that runs it comes in rework module 6.7 and the running node switches over in the cutover (module 6.9). Until then the running node still walks fork candidates with its older code, although the equal-length tiebreak below is already Haskell's.
+While a block is checked, its header can already be offered to downstream peers ("diffusion pipelining"); if the block turns out invalid, that header is withdrawn and no later header that is no better is pipelined again. The port is checked against the Haskell node's own ChainDB reference model on 882 recorded cases. The running node uses it since the ChainDB cutover (module 6.9d), and since module 7.7.12c every block it fetches from a peer goes through it.
 
 ### When Two Forks Are Equally Long
 

@@ -14,7 +14,10 @@ Haskell data (``test_hard_fork_time_vectors.py`` describes both sets):
   slot onsets of Haskell's ``hardForkSummary`` of the same state.
 
 ``PastHorizonException`` must come exactly where Haskell's query was past
-the horizon (Haskell then waits, M7.7.13's; here the client ends).
+the horizon. There ``readLedgerState`` runs ``checkPreferTheirsOverOurs``
+and waits for our selection to move (``MiniProtocol/ChainSync/Client.hs:1786-1830``,
+since m7.7.12c): the last tests check the wait, the ``CandidateTooSparse``
+disconnect and the ``vibe.core.stm`` ``retry`` on ``getCurrentChain``.
 """
 
 from __future__ import annotations
@@ -231,3 +234,107 @@ async def test_the_updated_intersection_is_the_one_read() -> None:
     assert isinstance(r, StillIntersects)
     assert r.kis is moved and r.value == (None, hdr)
     assert asked == [moved.most_recent_intersection]
+
+
+# ---------------------------------------------------------------------------
+# Past the horizon: checkPreferTheirsOverOurs, then retry (m7.7.12c)
+# ---------------------------------------------------------------------------
+
+_OUR_HEAD = Point(slot=7, hash=b"\x07" * 32)
+
+
+def _frag_at(head: Any) -> Any:
+    from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS
+
+    return SimpleNamespace(head_point=lambda: head, head_anchor=lambda: ANCHOR_GENESIS)
+
+
+def _kis_frags(point: Any, our_head: Any = _OUR_HEAD) -> KnownIntersectionState:
+    return KnownIntersectionState(
+        most_recent_intersection=point,
+        our_frag=_frag_at(our_head),  # type: ignore[arg-type]
+        their_frag=_frag_at(None),  # type: ignore[arg-type]
+        their_header_state_history=None,  # type: ignore[arg-type]
+        k_best_block_no=0,
+    )
+
+
+def _placing_up_to_the_ledger(ext: Any, hdr: Any) -> Any:
+    """``mkHeaderWithTime`` over a "ledger" that is the last slot it can place."""
+    slot = hdr.get_header_fields().slot
+    if slot > ext.ledger_state:
+        raise PastHorizonException("slotToWallclock", ())
+    return SimpleNamespace(hwt_slot_relative_time=slot)
+
+
+async def test_past_the_horizon_waits_for_our_chain_then_reads_the_new_intersection() -> None:
+    """``Nothing -> checkPreferTheirsOverOurs kis' >> retry`` (C:1823-1826): the client waits for
+    our selection to move, re-runs ``intersectsWithCurrentChain``, and reads the new
+    intersection's ledger, which can place the slot.
+    """
+    first = _kis_frags(INTERSECTION)
+    moved = _kis_frags(Point(slot=40, hash=b"\x28" * 32), Point(slot=41, hash=b"\x29" * 32))
+    answers = [_still(first), _still(moved)]
+    horizons = {INTERSECTION: 20, moved.most_recent_intersection: 60}
+    waited: list[Any] = []
+    preferred: list[Any] = []
+
+    checks = SlotTimeHeaderChecks(
+        lambda p: SimpleNamespace(ledger_state=horizons[p]),
+        _placing_up_to_the_ledger,
+        prefer_theirs=lambda ours, theirs: preferred.append((ours, theirs)) or True,
+        wait_our_chain_moved=waited.append,
+    )
+    r = await checks.check_time(first, _hdr(50), 50, lambda _k: answers.pop(0))
+    assert isinstance(r, StillIntersects)
+    assert r.kis is moved and r.value == (None, 50)
+    assert waited == [_OUR_HEAD]
+    assert preferred == [(first.our_frag, first.their_frag)]
+
+
+async def test_past_the_horizon_with_a_candidate_ours_beats_is_candidate_too_sparse() -> None:
+    """``checkPreferTheirsOverOurs`` (C:1840-1862): if their fragment is not preferable to ours,
+    the client disconnects with ``CandidateTooSparse`` instead of waiting.
+    """
+    from vibe.cardano.network.chainsync_client import CandidateTooSparse
+
+    kis = _kis_frags(INTERSECTION)
+    checks = SlotTimeHeaderChecks(
+        lambda _p: SimpleNamespace(ledger_state=20),
+        _placing_up_to_the_ledger,
+        prefer_theirs=lambda _o, _t: False,
+        wait_our_chain_moved=lambda _h: pytest.fail("no wait for a candidate ours beats"),
+    )
+    with pytest.raises(CandidateTooSparse) as info:
+        await checks.check_time(kis, _hdr(50), 50, _still)
+    assert info.value.intersection == INTERSECTION
+
+
+async def test_the_wait_is_a_retry_on_get_current_chain() -> None:
+    """The node's wait is a ``vibe.core.stm`` ``retry`` on ``getCurrentChain`` read in the
+    transaction: it blocks while the chain's head is the one the client saw and returns when
+    another thread commits a new chain.
+    """
+    import threading
+    import time
+
+    from vibe.core.stm import TVar, atomically
+
+    chain = TVar(SimpleNamespace(head_point=lambda: _OUR_HEAD))
+    checks = cardano_slot_time_header_checks(
+        lambda _p: None,
+        None,
+        prefer_theirs=lambda _o, _t: True,
+        get_current_chain=lambda tx: tx.read(chain),
+    )
+    wait = checks._wait_our_chain_moved
+    assert wait is not None
+    done = threading.Event()
+    t = threading.Thread(target=lambda: (wait(_OUR_HEAD), done.set()))
+    t.start()
+    time.sleep(0.3)
+    assert not done.is_set(), "returned while our chain's head was unchanged"
+    new_head = Point(slot=8, hash=b"\x08" * 32)
+    atomically(lambda tx: tx.write(chain, SimpleNamespace(head_point=lambda: new_head)))
+    t.join(timeout=5)
+    assert done.is_set()

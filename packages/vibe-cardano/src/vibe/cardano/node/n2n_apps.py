@@ -11,7 +11,11 @@ NTN below):
 * ``mkApps`` (NTN:759-797): :func:`mk_initiator_apps`;
 * ``ExpandedInitiatorContext`` (ouroboros-network ``Context.hs:22-28``):
   :class:`ExpandedInitiatorContext`;
-* the decoders of ``mkCodecs version`` (``defaultCodecs``, NTN:434-544): :class:`N2NCodecs`.
+* the decoders of ``mkCodecs version`` (``defaultCodecs``, NTN:434-544): :class:`N2NCodecs`;
+* the chain-sync client's ``ChainDbView`` over the node's ChainDB:
+  ``defaultChainDbView`` (C:235-243), whose chain and header-state history
+  ``findIntersection`` reads together (the ChainDB's
+  ``get_current_chain_and_header_state_history``).
 
 Each app is a blocking function: the mux's connection layer runs each one in
 an OS thread of its own (Haskell forks one thread per mini-protocol), passes
@@ -23,10 +27,13 @@ reaches it. The registries' brackets (``bracketSyncWithFetchClient``,
 ``bracketFetchClient``, ``bracketKeepAliveClient``) are around the loop, in
 the thread, as in Haskell.
 
-m7.7.12b builds them as a library, tested end to end over the real ChainSel;
-the node's connection layer runs them from the m7.7.12c cutover. Nothing
-here runs a responder, tx-submission or peer sharing: those stay in
-:mod:`vibe.cardano.node.miniprotocol_bundle` until the cutover.
+m7.7.12b built them as a library, tested end to end over the real ChainSel.
+Since the m7.7.12c cutover the node's connection layer
+(:mod:`vibe.cardano.node.n2n_connection`, one runner per outbound
+connection) runs them on every connection it dials. Nothing here runs a
+responder or peer sharing: the responders are
+:mod:`vibe.cardano.node.miniprotocol_bundle`'s. The tx-submission client
+(``aTxSubmission2Client``) is M7.7.11b's.
 
 Implementation module (a ``__haskell_api__`` marker belongs only on the
 contract paths); Haskell counterpart named above.
@@ -37,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import random
+import threading
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import Any
@@ -129,16 +137,36 @@ class N2NCodecs:
     read_block: Callable[[Any], Any] | None = None
 
 
+#: Serialises the codecs' decoder registration: each connection's chain-sync and
+#: block-fetch apps build their codecs on threads of their own, and
+#: ``register_block_decoders`` checks then registers with no lock of its own (a
+#: second registration of a tag is a ``ValueError``).
+_CODEC_REGISTRATION_LOCK = threading.Lock()
+
+
 def _cardano_codecs(_version: object) -> N2NCodecs:
     """The clients' default Cardano decoders, with the strict Shelley-era header
-    decoders registered (m7.7.12d; idempotent): ``decodeNodeToNode`` of
-    ``Header (CardanoBlock c)`` (NTN:434-544), ``unwrapCBORinCBOR
-    decodeShelleyHeader`` (``Shelley/Ledger/Block.hs:347-357``).
+    and block decoders registered (idempotent; the node also registers them at
+    start, beside Byron's): ``decodeNodeToNode`` of ``Header (CardanoBlock c)``
+    and of ``CardanoBlock c`` (``defaultCodecs``, NTN:434-544). The header's
+    is ``unwrapCBORinCBOR decodeShelleyHeader``
+    (``Shelley/Ledger/Block.hs:347-357``), the block's ``unwrapCBORinCBOR
+    decodeDiskHfcBlock`` over ``decodeShelleyBlock``
+    (``Shelley/Ledger/Block.hs:320-327``), with the eras' strict transaction
+    decoders. Without the block decoders, the first block fetched over a
+    fresh database would be read by the placeholder decoders.
     """
-    from vibe.cardano.ledger.eras.block import register_header_decoders
+    from vibe.cardano.ledger.eras.block import register_block_decoders, register_header_decoders
 
-    register_header_decoders()
+    with _CODEC_REGISTRATION_LOCK:
+        register_header_decoders()
+        register_block_decoders()
     return N2NCodecs()
+
+
+# ---------------------------------------------------------------------------
+# The chain-sync client's ChainDbView (C:175-185) over the node's ChainDB
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,7 +201,8 @@ class N2NInitiatorApps:
         ``chainSyncTimeouts peerTrustable``, the apps' limits for the peer's
         ``PeerTrustable`` (NTN:840), and ``chainSyncRng``: every peer's client
         starts from the same generator, split once from the apps' (the
-        ``StMustReply`` draws, NTN:796, :837).
+        ``StMustReply`` draws, NTN:796, :837). Its ``ChainDbView`` is
+        ``defaultChainDbView`` of the kernel's ChainDB.
 
         Haskell: ``aChainSyncClient`` (NTN:799-856).
         """
