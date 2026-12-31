@@ -32,13 +32,9 @@ from vibe.tools.oracle import genesis_traces as G
 
 pytestmark = pytest.mark.conformance
 
-#: Families frozen with an image not built yet: family name -> why.
-PENDING: dict[str, str] = {
-    G.CSJ_GOVERNOR.name: (
-        "M7.0.16c (VNODE-807): the csj-governor family (T1(e)) comes with the "
-        "genesis-traces image rebuild; the frozen file is not committed yet"
-    ),
-}
+#: Families frozen with an image not built yet: family name -> why. None now:
+#: csj-governor (M7.0.16c) is frozen from the 11.2.4-m7016c build.
+PENDING: dict[str, str] = {}
 
 
 def _params(fams: list[G.Family]) -> list[Any]:
@@ -230,7 +226,8 @@ def test_earlier_families_keep_their_first_freeze_data() -> None:
     a meta from a later image names the first one as ``data_unchanged_since``.
     """
     metas = {f.name: f.meta_path for f in G.FAMILIES} | {"peer-sim": G.PEER_SIM.meta_path}
-    assert set(G.FIRST_FREEZE_FILES) == set(metas) - set(PENDING)
+    # csj-governor is first frozen from the M7.0.16c build: it has no earlier data.
+    assert set(G.FIRST_FREEZE_FILES) == set(metas) - set(PENDING) - {G.CSJ_GOVERNOR.name}
     for name, files in G.FIRST_FREEZE_FILES.items():
         for n, sha in files.items():
             assert hashlib.sha256((G.OUT_DIR / n).read_bytes()).hexdigest() == sha, (name, n)

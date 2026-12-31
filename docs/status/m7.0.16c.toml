@@ -1,0 +1,25 @@
+module = "m7.0.16c"
+vnode = "VNODE-807"
+state = "merged"
+closes = []
+summary = "The Genesis oracle's last two Haskell sides, pinned and frozen (2026-12-30). T1(e), CSJ: a csj-governor family in the genesis-traces exporter drives Jumping.hs at its hook level (mkJumping's hooks, registerClient, unregisterClient, rotateDynamo) over a handle collection under IOSim, in 17 scripts (vibe.tools.oracle.csj_governor_cases) that reach every branch of COVERAGE but J's error calls. T3, LoE: the ledger oracle's e8 image adds an LoE ChainDB session (chaindb_open with loe, chaindb_set_loe, chaindb_trigger_reprocess, chaindb_restart, each answer with its ChainSelectionLoEDebug events) and freezes tests/conformance/vectors/chaindb/loe-scenarios.jsonl (the 380 ChainSel scenarios x 4 LoE values: 1,520 scenarios, 52,832 ops, the Haskell-vs-Haskell controls holding). Both images were built twice on the devnet host with the same ID: e8 sha256:dc511eb9... (amd64 only, classic store, on the deps image sha256:414a8371...; reproducibility on that base, not from the toolchain up, VNODE-813), genesis-traces sha256:4347594e... (11.2.4-m7016c; its own tasty run of Haskell's Genesis, GSM and leaky bucket trees passed, 43 tests). The builds' one-time package downloads, approved by Elder, are recorded with their SHA-256s in the ledger-oracle README. Every earlier ledger and ChainDB vector's --check reproduces on e8 (utxo_order differs only by GHC unit IDs on its known cross-arch row). The re-freeze kept all 31 earlier Genesis data files byte for byte (only their metas changed) and --check found every family identical. Vibe against Haskell, both now live: chainsync_jumping gives every step of all 17 CSJ scripts, and ChainSelLoESink gives Haskell's tip, invalid set and LoE debug events after every op of all 1,520 LoE scenarios. 0 mismatches. There is no arm64 e8 pin, so on arm64 the live LoE oracle test skips. Coverage gaps (sanitizeLoEFrag's fallback, an LoE moving before a reprocess) are VNODE-812 (M7.0.16d)."
+
+[[evidence]]
+label = "CSJ governor replay against the frozen Haskell scripts"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/network/test_csj_governor_vectors.py"
+
+[[evidence]]
+label = "LoE ChainSel differential against the frozen e8 answers"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/chainsel/test_chainsel_loe_differential.py"
+
+[[evidence]]
+label = "frozen LoE scenarios (loe-scenarios.jsonl and its meta)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/vectors/chaindb"
+
+[[evidence]]
+label = "frozen Genesis families, csj-governor included (README)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/genesis/README.md"
+
+[[evidence]]
+label = "e8 pin, LoE sessions, genesis-traces pin and the builds' downloads (ledger-oracle README)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/README.md"

@@ -1,0 +1,59 @@
+{
+  "control": {
+    "common_linear_adds": {
+      "equal": 7
+    },
+    "common_linear_adds_differ": [],
+    "final_vs_base": {
+      "other_tip": 475,
+      "same_tip": 1045
+    },
+    "genesis_before_restart": {
+      "within_k": 380
+    },
+    "genesis_before_restart_exceeds": []
+  },
+  "counts": {
+    "kind": {
+      "duplicate": 28,
+      "interleaved": 4,
+      "interleaved_reverse": 4,
+      "invalid_body": 236,
+      "invalid_first": 84,
+      "invalid_kes": 236,
+      "linear": 28,
+      "pair": 168,
+      "reverse": 28,
+      "tie": 704
+    },
+    "loe_kind": {
+      "behind": 380,
+      "common": 380,
+      "genesis": 380,
+      "prefix": 380
+    }
+  },
+  "covers": [
+    "devnet-conway-forks/blocks.bin",
+    "devnet-conway-forks/blocks.json",
+    "devnet-conway-forks/chains.json",
+    "devnet-conway-forks/forks.json"
+  ],
+  "fixture": "devnet-conway-forks",
+  "fixture_sha256": {
+    "blocks.bin": "8f216d818459e353e4acc64d39ebe579647248827a8bb8e7318c294ee0561c67",
+    "blocks.json": "669c6d0f54e44181743f45af515157d59acff19b17359bcf878e3275229c27cd",
+    "chains.json": "79cb81789c05bdb42286f90e089e1d5e1e04f60c1c301d4f55c776a0f64e5b5d",
+    "forks.json": "343a9b17af898b615ab749fcf66508af8b809f642b1457f1a5b94cbdff962045"
+  },
+  "k": 5,
+  "loe_debug_events": 47146,
+  "ops": 52832,
+  "oracle": {
+    "base_deps_image_id": "sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592",
+    "image_id": "sha256:dc511eb95cc808175eedcd40d6e6522cfe0fb8ffb4d220f4cb5265258b843182",
+    "target": "cardano-node 11.2.4"
+  },
+  "scenarios": 1520,
+  "scenarios_sha256": "50853f845fc28ffd7a0869526d59d359c63bb30da7f3b4755aaf232e33f713b1"
+}

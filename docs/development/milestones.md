@@ -429,6 +429,7 @@ registry row: the parent's status file is written when its last part lands.
 | M7.7.18 big-ledger-peers (NET-15, the Genesis slice) | S7 | VNODE-800 (Backlog) | `docs/status/m7.7.18.toml` | C2 train, M7.7.17 |
 | M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 (In Progress) | `docs/status/m7.0.16.toml` | none |
 | M7.0.16b scheduled-injector | S0a | VNODE-802 (Backlog) | parent's | M7.0.16, the M7.0.11c re-signing tooling |
+| M7.0.16c genesis-oracle-csj-loe (T1(e) CSJ governor, T3 LoE ChainDB session) | S0a | VNODE-807 (In Progress) | `docs/status/m7.0.16c.toml` | none |
 | M7.2.14 deterministic-clock | S2 | VNODE-803 (In Progress) | `docs/status/m7.2.14.toml` | none |
 
 **Genesis vectors frozen (M7.0.16, 2026-12-30).** The `genesis-traces` image is built, pinned
@@ -437,9 +438,11 @@ registry row: the parent's status file is written when its last part lands.
 Haskell on every computed field of every row: 19a config 41, 19b GSM 307, 20a GDD 165, 14a
 leaky bucket 215, 16a Genesis fetch decision 200, 17a outbound state 1200. The only
 difference is the text of the 8 configuration refusals (aeson's messages), registered as one
-strict xfail per row under M7.2.10c. Still pending: the CSJ governor's operation sequences
-(T1(e), for 15a) and the ChainDB LoE session (T3, for M7.6.10) are not exported yet, so those
-two replays stay pending; the `peer-sim` records (T2) wait for the vibe peer simulator (T7). The
+strict xfail per row under M7.2.10c. M7.0.16c (2026-12-30) adds the last two Haskell sides:
+the CSJ governor's operation sequences (T1(e), `csj-governor`, 17 scripts) and the ledger
+oracle's e8 LoE ChainDB session (T3, `loe-scenarios.jsonl`, 1,520 scenarios). Vibe agrees with
+Haskell on every step of both: 15a's `chainsync_jumping` and M7.6.10's ChainSel LoE. The
+`peer-sim` records (T2) wait for the vibe peer simulator (T7). The
 [Genesis mode](genesis-mode.md#5-conformance-evidence-plan) page has the per-component results.
 
 **Critical path:** C2 train → M7.7.13 → 14b → 15b → 19d → 19e (LocalRootsOnly) → M7.7.18 → 19e

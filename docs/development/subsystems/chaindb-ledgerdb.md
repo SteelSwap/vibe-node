@@ -603,7 +603,7 @@ of the Haskell ChainDB model's `trimToLoE` (`storage-test/.../ChainDB/Model.hs:5
 a specification, not as Haskell output. Mutations (`take_oldest(k+1)`, no trim, no initial cap,
 reversed successor order) each fail tests.
 
-**The Haskell side is built; its answers are not frozen yet.** `chainsel_diff` has the LoE
+**The Haskell answers are frozen, and vibe agrees on every one.** `chainsel_diff` has the LoE
 operations (`set_loe`, `add`, `restart`, `trigger_reprocess`), `build_loe_scenarios` (the 380
 frozen scenarios × four LoE values: `Empty AnchorGenesis`, which `sanitizeLoEFrag` turns into
 the immutable tip, the first half of the common prefix, the first leaf's prefix one block past
@@ -624,11 +624,12 @@ slot times come from the Shelley-based eras' one slot length, which chain select
 (see "LoE sessions" in `infra/ledger-oracle/README.md`).
 `vibe.tools.oracle.chaindb_loe_vectors --freeze` records the 1,520 scenarios into
 `tests/conformance/vectors/chaindb/loe-scenarios.jsonl` with Haskell-vs-Haskell controls in its
-meta. e8 is pinned for amd64 only (there is no arm64 e8 pin) and is not in `PINNED_IMAGES`
-yet, so the file is not committed: `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py`
-compares tip, invalid set and `ChainSelectionLoEDebug` events after every operation once it
-is, and until then those tests are `pending_evidence`. Its vibe-only tests (builder, codec, the
-sink on two linear forks) run now. Two behaviours the scenarios probably do not reach,
+meta. e8 is pinned for amd64 only (there is no arm64 e8 pin), and the file was frozen with it
+on 2026-12-30 (52,832 ops, 0 failed sessions, the controls holding).
+`tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` compares the tip,
+the invalid set and the `ChainSelectionLoEDebug` events after every operation, for all four
+LoE values, and vibe's sink gives Haskell's answer on every one; reading the file needs no
+image. Its vibe-only tests (builder, codec, the sink on two linear forks) run too. Two behaviours the scenarios probably do not reach,
 `sanitizeLoEFrag`'s fallback and an enabled LoE moving before a reprocess, are VNODE-812
 (M7.0.16d).
 

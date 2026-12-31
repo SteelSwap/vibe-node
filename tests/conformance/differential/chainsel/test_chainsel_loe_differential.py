@@ -12,22 +12,20 @@ ChainDB (:class:`~vibe.tools.conformance.blockdiff.ChainSelLoESink`, the
 node's ``openChainDB`` with ``cdbsLoE`` set) after every operation: the tip,
 the invalid set and the ``ChainSelectionLoEDebug`` events.
 
-**The Haskell answers are not frozen yet.** The ledger oracle's e8 source has
-the LoE ChainDB session (M7.0.16c, VNODE-807 T3: ``chaindb_open`` with
-``loe``, ``chaindb_set_loe``, ``chaindb_trigger_reprocess``,
-``chaindb_restart``; infra/ledger-oracle/README.md, "LoE sessions"), and
-``vibe.tools.oracle.chaindb_loe_vectors --freeze`` records these scenarios
-with it into ``tests/conformance/vectors/chaindb/loe-scenarios.jsonl``. e8 is
-pinned for amd64 only (there is no arm64 e8 pin) and no e8 build is in
-``PINNED_IMAGES`` yet, so the file is not committed and
-the comparison tests are ``pending_evidence`` (skipped; they fail once the
-file is committed while the mark is still there). Two behaviours these
-scenarios probably do not reach (``sanitizeLoEFrag``'s fallback, an enabled
-LoE moving before a reprocess) are VNODE-812 (M7.0.16d).
+The Haskell answers are frozen. The ledger oracle's e8 image has the LoE
+ChainDB session (M7.0.16c, VNODE-807 T3: ``chaindb_open`` with ``loe``,
+``chaindb_set_loe``, ``chaindb_trigger_reprocess``, ``chaindb_restart``;
+infra/ledger-oracle/README.md, "LoE sessions"), and
+``vibe.tools.oracle.chaindb_loe_vectors --freeze`` recorded these scenarios
+with it into ``tests/conformance/vectors/chaindb/loe-scenarios.jsonl``
+(1,520 scenarios, 52,832 ops). e8 is pinned for amd64 only (there is no arm64
+e8 pin), so the file was frozen on amd64; reading it needs no image. Two
+behaviours these scenarios probably do not reach (``sanitizeLoEFrag``'s
+fallback, an enabled LoE moving before a reprocess) are VNODE-812 (M7.0.16d).
 
-What runs now is vibe-only: the scenario builder and codec, and vibe's sink
-on a few scenarios checked against hand-traced consequences of the Haskell
-code (cited at each check), which are **not** Haskell answers.
+Besides the comparison, vibe's sink is checked on a few scenarios against
+hand-traced consequences of the Haskell code (cited at each check), which are
+**not** Haskell answers.
 """
 
 from __future__ import annotations
@@ -67,16 +65,6 @@ CONFIG = FORKS / "env/configuration.yaml"
 LOE_VECTORS = VECTORS / "loe-scenarios.jsonl"
 K = 5
 """``k`` of the frozen forks (``scenarios.meta.json``)."""
-
-PENDING_LOE_VECTORS = pytest.mark.pending_evidence(
-    path="tests/conformance/vectors/chaindb/loe-scenarios.jsonl",
-    reason=(
-        "VNODE-807 (M7.0.16c T3): Haskell's LoE answers come from the ledger oracle's e8 "
-        "LoE session (chaindb_set_loe, chaindb_trigger_reprocess, chaindb_restart); e8 is "
-        "pinned for amd64 only and no e8 build is pinned yet, so loe-scenarios.jsonl is not frozen "
-        "(python -m vibe.tools.oracle.chaindb_loe_vectors --freeze)"
-    ),
-)
 
 
 @pytest.fixture(scope="module")
@@ -314,7 +302,6 @@ def loe_outcomes(codec: Codec) -> list[LoEScenarioOutcome]:
     ]
 
 
-@PENDING_LOE_VECTORS
 def test_loe_vectors_are_the_built_scenarios(
     loe_outcomes: list[LoEScenarioOutcome],
     base: list[Scenario],
@@ -329,7 +316,6 @@ def test_loe_vectors_are_the_built_scenarios(
         assert o.blocks_sha256 == loe_steps_sha256(o.scenario, blocks), o.scenario.sid
 
 
-@PENDING_LOE_VECTORS
 @pytest.mark.parametrize("loe_kind", LOE_KINDS)
 def test_vibe_loe_sink_against_haskell(
     loe_outcomes: list[LoEScenarioOutcome],

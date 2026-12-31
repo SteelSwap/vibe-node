@@ -515,9 +515,18 @@ read are also checked against the Dockerfiles' pins.
 (`vibe.tools.oracle.ledger.LOE_SESSION_PIN_ARCHES`): an arm64 machine's
 newest pin is e7, which lacks the LoE ops, so the LoE recorder refuses to
 start there and the oracle test that needs the ops skips, naming the missing
-pin. The e8 pin (amd64, classic store, with its base) is added to the table
-above and to `PINNED_IMAGES` once the two builds agree; until then no e8 build
-is pinned and nothing is frozen from one.
+pin. The e8 pin (amd64, classic store, with its base) is in the table above
+and in `PINNED_IMAGES`. On 2026-12-30 every frozen ledger and ChainDB
+vector's `--check` reproduced on it (`block_vectors` 659 and the tx chain's
+379, both `replay_vectors`, `chaindb_vectors` 380 scenarios and the controls,
+both `scripts_needed` checks), and the oracle tests passed (33; the two skips are the preview-state case and
+the live LoE test, which needs the file this run froze; `chaindb_loe_vectors
+--check` is the same comparison and agrees). `utxo_order_cases --check` differs on the one row of
+the finding below and only there: the two answers differ only in the GHC unit
+IDs and are equal with those masked, as for e7's amd64 build. With e8,
+`LOE_FREEZE=1` froze `tests/conformance/vectors/chaindb/loe-scenarios.jsonl`
+(1,520 scenarios, 0 failed sessions, the controls holding), and its `--check`
+agrees.
 
 **Finding (cross-arch, m7.0.11c; owner M7.8.10's text row):**
 `utxo_order_cases --check` differs on one of its 23 cases, at both PVs:
@@ -2370,18 +2379,25 @@ Then, to freeze the vectors:
 3. In the consumer test, replace the `require_frozen` calls with direct
    reads.
 
-Done 2026-12-30 for the build above (the classic config digest only; this
-build has no containerd manifest digest): run 1 wrote every family, run 2
-(`--check`) found every file and meta identical, and the consumer reads the
-files directly. The vectors and the lane replays' results are in
+Done 2026-12-30 for the first build (the classic config digest only; it has
+no containerd manifest digest): run 1 wrote every family, run 2 (`--check`)
+found every file and meta identical, and the consumer reads the files
+directly. The vectors and the lane replays' results are in
 `tests/conformance/vectors/genesis/README.md`.
 
-The `csj-governor` subcommand (M7.0.16c) is not in that image. The rebuild
-that adds it re-freezes every family: the earlier families' data must come
-out byte for byte the same (`genesis_traces.FIRST_FREEZE_FILES`; the writer
-refuses to write a family whose data differs), so only their metas change.
-`python -m vibe.tools.oracle.genesis_traces --family csj-governor` writes the
-new family alone.
+The `csj-governor` subcommand (M7.0.16c) is not in that first build. The
+M7.0.16c build in the table above adds it. It was built twice on the devnet
+host on the same deps image with the same ID, and its own `tasty` run passed
+(All 43 tests passed); its downloads are listed under "Downloads of the
+M7.0.16c builds" above. That build re-froze every family
+(`oracle_checks_devnet.sh` with `GT_FREEZE=1`). The earlier families' data
+came out byte for byte the same (`genesis_traces.FIRST_FREEZE_FILES`; the
+writer refuses a family whose data differs, and it refused none), so only
+their metas changed (the new image, and the first one as
+`data_unchanged_since`). `csj-governor.jsonl` (17 scripts) is new, and
+`--check` found every family identical. `python -m
+vibe.tools.oracle.genesis_traces --family csj-governor` writes that family
+alone.
 
 As for the other exporters, the containerd store may end a build with the
 `rewrite-timestamp` / `unpack` error after the image is named. Compare the

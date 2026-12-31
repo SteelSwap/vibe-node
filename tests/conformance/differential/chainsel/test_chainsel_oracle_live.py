@@ -29,14 +29,6 @@ from vibe.tools.oracle import chaindb_loe_vectors, chaindb_vectors, ledger
 
 pytestmark = pytest.mark.oracle
 
-PENDING_LOE_VECTORS = pytest.mark.pending_evidence(
-    path="tests/conformance/vectors/chaindb/loe-scenarios.jsonl",
-    reason=(
-        "VNODE-807 (M7.0.16c T3): frozen from the e8 image (amd64 only) by "
-        "python -m vibe.tools.oracle.chaindb_loe_vectors --freeze"
-    ),
-)
-
 OPS = ("chaindb_open", "chaindb_add_block", "chaindb_tip", "chaindb_reopen", "chaindb_close")
 
 
@@ -79,7 +71,6 @@ def test_frozen_live_capture_outcomes_match_the_oracle() -> None:
     assert extra["control"] == json.loads(fx.meta.read_text())["control"]
 
 
-@PENDING_LOE_VECTORS
 def test_frozen_loe_outcomes_match_the_oracle() -> None:
     """The LoE scenarios (M7.0.16c) and their controls, again from the oracle image."""
     if not ledger.image_available(ledger.DEFAULT_IMAGE):

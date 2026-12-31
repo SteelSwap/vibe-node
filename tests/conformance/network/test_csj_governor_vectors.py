@@ -21,9 +21,8 @@ branches each one reaches are its ``COVERAGE``, which
 :func:`test_the_scripts_reach_every_listed_j_branch` checks. This test runs
 :mod:`vibe.cardano.network.chainsync_jumping` on the same scripts, through the
 same hooks (:func:`~vibe.cardano.network.chainsync_jumping.mk_jumping`), and
-compares every step. Until the rebuilt image's family is frozen the replay is
-pending (``pending_evidence``); :func:`test_scripts_never_reach_j_error_paths`
-runs now. The hand-traced unit tests are
+compares every step, against the family frozen from the
+``11.2.4-m7016c`` genesis-traces build. The hand-traced unit tests are
 ``packages/vibe-cardano/tests/network/test_chainsync_jumping.py``. What the
 frozen ``peer-sim`` family gives this library is checked at the end of this
 module: every CSJ event the upstream peer simulator traced is one of this
@@ -130,13 +129,6 @@ DATA = G.CSJ_GOVERNOR.path
 META = G.CSJ_GOVERNOR.meta_path
 
 pytestmark = pytest.mark.conformance
-
-PENDING = (
-    "M7.0.16c (VNODE-807): the csj-governor family (T1(e): the Jumping hooks over a "
-    "handle collection under IOSim) comes with the genesis-traces image rebuild; "
-    "the frozen file is not committed yet"
-)
-
 
 # ---------------------------------------------------------------------------
 # JSON in and out
@@ -852,7 +844,6 @@ def test_the_scripts_reach_every_listed_j_branch() -> None:
     assert set(COVERAGE) == set(J_BRANCHES)
 
 
-@pytest.mark.pending_evidence(path=str(META.relative_to(REPO)), reason=PENDING)
 def test_csj_governor_replays_haskell() -> None:
     """Every step of every frozen script equals Haskell's."""
     meta = json.loads(META.read_text())
