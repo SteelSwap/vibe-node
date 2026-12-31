@@ -54,7 +54,6 @@ Python shape, as in :mod:`~vibe.cardano.storage.chain_db.iterator_impl`:
 from __future__ import annotations
 
 import asyncio
-import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -92,6 +91,7 @@ from vibe.cardano.storage.immutable_db.api import (
 from vibe.cardano.storage.immutable_db.api import Iterator as ImmIterator
 from vibe.cardano.storage.immutable_db.api import IteratorResult as ImmIteratorResult
 from vibe.cardano.storage.volatile_db.api import VolatileDB
+from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
     "FOLLOWER_INIT",
@@ -316,7 +316,7 @@ def _no_trace(_ev: TraceFollowerEvent) -> None:
 
 @dataclass(eq=False, slots=True)
 class FollowerEnv[Blk, Hdr]:
-    """What followers read and write of the ChainDB environment.
+    r"""What followers read and write of the ChainDB environment.
 
     * ``chain``: ``icWithoutTime`` of ``cdbChain``, the current chain's
       headers not yet copied to the ImmutableDB (anchored at its tip);
@@ -326,7 +326,12 @@ class FollowerEnv[Blk, Hdr]:
     * ``unnest``: ``unnest`` followed by the codec config's
       ``encodeDiskDep`` (Follower.hs:342-348): a header's nested context and
       its serialisation as stored inside its block (the original bytes);
-    * ``lock`` makes the ``atomically`` sections atomic.
+    * ``lock`` makes the ``atomically`` sections atomic. It is a re-entrant
+      :class:`~vibe.core.resource_registry.MaskedLock` (M7.7.12f, survey row
+      6b): a ``throwTo`` into a section (a teardown cancel of
+      ``addBlockRunner``) can never leave it held for ``closeDB``'s
+      ``close_all_followers`` to wait on. Haskell has no lock here:
+      ``cdbChain`` and ``cdbFollowers`` are ``StrictTVar``\ s.
 
     Write ``chain`` and ``tentative_header`` with :meth:`write_chain` and
     :meth:`write_tentative_header`, so blocked ``follower_instruction_blocking``
@@ -349,7 +354,7 @@ class FollowerEnv[Blk, Hdr]:
     tracer: Callable[[TraceFollowerEvent], None] = _no_trace
     followers: dict[FollowerKey, FollowerHandle] = field(default_factory=dict)
     next_follower_key: int = 0
-    lock: threading.RLock = field(default_factory=threading.RLock)
+    lock: MaskedLock = field(default_factory=lambda: MaskedLock(reentrant=True))
     _waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = field(default_factory=list)
 
     def write_chain(self, chain: AnchoredFragment[Hdr]) -> None:

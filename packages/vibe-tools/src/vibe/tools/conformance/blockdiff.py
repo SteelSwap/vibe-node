@@ -1766,11 +1766,21 @@ class ChainSelLoESink(ChainSelSink):
         asyncio.run(one_round())
 
     def restart(self) -> None:
-        """``intCopyToImmutableDB``, ``closeDB``, then ``openDB`` again (the same file systems).
+        """``intCopyToImmutableDB``, ``closeDB``, an enabled LoE reset, then ``openDB`` again.
 
-        :meth:`ChainSelSink.reopen`; the reopened ChainDB reads the same LoE
-        action, since ``_customise`` sets it again.
+        The peer simulator's ``lifecycleStop`` (NodeLifecycle.hs:248-270): copy,
+        release, then reset an enabled LoE var to ``LoEEnabled (AF.Empty
+        AF.AnchorGenesis)`` (:266-268), the value a Genesis node's TVar starts at
+        (Node/Genesis.hs:226-233); a disabled LoE stays disabled. The reset comes
+        before :meth:`ChainSelSink.reopen`, whose copy and close do not read the
+        LoE; the reopened ChainDB reads the reset one through the same action,
+        since ``_customise`` sets it again.
         """
+        from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
+        from vibe.cardano.storage.chain_db.api import LoEEnabled
+
+        if isinstance(self._loe, LoEEnabled):
+            self._loe = LoEEnabled(AnchoredFragment.from_oldest_first(ANCHOR_GENESIS, []))
         self.reopen()
 
     def take_loe_debug(self) -> list[Any]:

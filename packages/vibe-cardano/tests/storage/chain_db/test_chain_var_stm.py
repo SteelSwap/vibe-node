@@ -205,7 +205,7 @@ def test_switch_to_and_copy_to_immutable_db_write_through_the_tvar(monkeypatch: 
     def spy(self: ChainVar[Any], ic: Any) -> None:
         env_obj = writes_env.get("env")
         ldb_tip = env_obj.cdb_ledger_db.get_volatile_tip() if env_obj is not None else None
-        writes.append((ic.ic_without_time.head_point(), ldb_tip, self.lock._is_owned()))
+        writes.append((ic.ic_without_time.head_point(), ldb_tip, self.lock.owned()))
         real_write(self, ic)
 
     writes_env: dict[str, Any] = {}

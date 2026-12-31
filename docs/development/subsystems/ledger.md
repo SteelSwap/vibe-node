@@ -1758,7 +1758,11 @@ its first "before" boundary took 57 s (22 s in the main run).
 * *mmap and the parallel readers* (approved by Elder Millenial, 2026-12-22, as
   store-internal and bounded; `snapshots._read_parallel`, `_mapped_reads`): all the
   figures above were taken with them on. The pages they map are page cache (`file`), so
-  they appear in `memory.current` and not in anon, which peaked at 311 MiB.
+  they appear in `memory.current` and not in anon, which peaked at 311 MiB. Since
+  M7.7.12f (lane S6) the readers' `ThreadPoolExecutor` runs masked from its first
+  `submit` to its shutdown, so a throw can no longer leave `concurrent.futures`'
+  process-wide `_global_shutdown_lock` held (the storage gap entry "throw-safe storage
+  locks").
 
 *The once-per-boundary page drop, both ways* (Elder's decision 3: no new drops; the
 existing `StateStore._release_bulk_pages` stays the default, and a store-internal

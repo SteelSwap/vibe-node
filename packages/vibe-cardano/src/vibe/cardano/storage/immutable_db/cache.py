@@ -90,6 +90,8 @@ from vibe.cardano.storage.immutable_db.util import (
     fs_path_primary_index_file,
     fs_path_secondary_index_file,
 )
+from vibe.core import stm
+from vibe.core.resource_registry import MaskedLock, general_bracket
 
 __all__ = [
     "CacheConfig",
@@ -253,8 +255,8 @@ def _map_file[H](has_fs: HasFS[H], path: FsPath, use_mmap: bool = True) -> Buffe
         size = has_fs.h_get_size(h)
         raw = h.handle_raw
         if use_mmap and isinstance(raw, HandleOS) and size > 0:
-            with raw.fd("mmap") as fd:
-                return mmap.mmap(fd, size, access=mmap.ACCESS_READ, trackfd=False)
+            with raw.lock:
+                return mmap.mmap(raw.open_fd("mmap"), size, access=mmap.ACCESS_READ, trackfd=False)
         return h_get_all(has_fs, h)
 
 
@@ -550,10 +552,11 @@ class CacheEnv[H]:
         self.chunk_info = chunk_info
         self.clock = clock
         self._spawn = spawn
-        self._lock = threading.Lock()
-        self._loads_done = threading.Condition(self._lock)
+        self._lock = MaskedLock()
         self._generation = 0
-        self._loading = 0
+        # The misses mapping files outside the lock: a ``TVar`` that
+        # :meth:`close` waits on with an STM ``retry`` (M7.7.12f row 11).
+        self._loading = stm.TVar(0)
         self._closed = False
         self._cached = empty_cached(chunk, load_current_chunk_info(has_fs, chunk_info, chunk))
         self._stop = threading.Event()
@@ -612,42 +615,68 @@ class CacheEnv[H]:
                     hit = False
                     generation = self._generation
                     closed = self._closed
-                    if not closed:
-                        self._loading += 1
             self._trace(event)
             if hit:
                 return result
             if closed:
                 info = load_past_chunk_info(self.has_fs, self.chunk_info, chunk, use_mmap=False)
                 return f(info)
-            # Miss: load the whole indices without holding the lock.
-            try:
-                info = load_past_chunk_info(self.has_fs, self.chunk_info, chunk)
-            except BaseException:
-                with self._lock:
-                    self._loading -= 1
-                    self._loads_done.notify_all()
-                raise
-            last_used = self.clock()
-            max_past = self.cache_config.past_chunks_to_cache
-            with self._lock:
-                self._loading -= 1
-                self._loads_done.notify_all()
-                current = generation == self._generation
-                if current:
-                    replaced = add_past_chunk_info(chunk, last_used, info, self._cached)
-                    evicted = evict_if_necessary(max_past, self._cached)
-                    try:
-                        result = f(info)
-                    finally:
-                        _close_dropped(replaced, evicted)
-                else:
-                    info.close()
-            if not current:
-                continue
-            if evicted is not None:
-                self._trace(TracePastChunkEvict(evicted[0], max_past))
-            return result
+            # Miss: load the whole indices without holding the lock, counted
+            # in ``_loading`` from a masked acquire to a masked release, so
+            # no throw can leave the count behind for :meth:`close` to wait
+            # on (M7.7.12f row 11: the trace that ran between the count and
+            # its ``try`` let one do that).
+            (done, result), _ = general_bracket(
+                lambda: self._count_load(generation),
+                self._uncount_load,
+                lambda counted: (
+                    self._load_and_add(chunk, generation, f) if counted else (False, None)
+                ),
+            )
+            if done:
+                return result
+
+    def _count_load(self, generation: int) -> bool:
+        """Count a miss about to map its files; ``False`` if the cache closed or restarted since."""
+        with self._lock:
+            if self._closed or generation != self._generation:
+                return False
+            loading = self._loading
+            stm.atomically(lambda tx: tx.write(loading, tx.read(loading) + 1))
+            return True
+
+    def _uncount_load(self, counted: bool, _exit_case: object) -> None:
+        """Uncount a miss's load (masked; one ``atomically`` without a ``retry``, never interrupted)."""
+        if counted:
+            loading = self._loading
+            stm.atomically(lambda tx: tx.write(loading, tx.read(loading) - 1))
+
+    def _load_and_add[R](
+        self,
+        chunk: ChunkNo,
+        generation: int,
+        f: Callable[[CurrentChunkInfo | PastChunkInfo], R],
+    ) -> tuple[bool, R | None]:
+        """Map the chunk's indices and cache them; ``(False, None)`` if the cache closed meanwhile."""
+        info = load_past_chunk_info(self.has_fs, self.chunk_info, chunk)
+        last_used = self.clock()
+        max_past = self.cache_config.past_chunks_to_cache
+        with self._lock:
+            current = generation == self._generation
+            if current:
+                replaced = add_past_chunk_info(chunk, last_used, info, self._cached)
+                evicted = evict_if_necessary(max_past, self._cached)
+                try:
+                    result = f(info)
+                finally:
+                    _close_dropped(replaced, evicted)
+            else:
+                info.close()
+        if not current:
+            return False, None
+        if evicted is not None:
+            self._trace(TracePastChunkEvict(evicted[0], max_past))
+        return True, result
 
     # -- background expiry (Cache.hs:442-506) ----------------------------------
 
@@ -701,8 +730,11 @@ class CacheEnv[H]:
         with self._lock:
             self._closed = True
             self._generation += 1
-            while self._loading:
-                self._loads_done.wait()
+        # No miss is counted from here on; wait for the counted ones (an STM
+        # ``retry``, interruptible: a second ``close`` finishes the job).
+        loading = self._loading
+        stm.atomically(lambda tx: stm.check(tx.read(loading) == 0), max_retries=stm.BLOCKING)
+        with self._lock:
             cached = self._cached
             for _, info in cached.past_chunks_info.values():
                 info.close()
