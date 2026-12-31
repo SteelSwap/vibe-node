@@ -1568,10 +1568,59 @@ def preflight(
 _CONN_ID = re.compile(r'"connectionId"\s*:\s*"([^"]*)"')
 _ADDR_PORT = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}:(\d{1,5})(?!\d)")
 _EXC = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(EXCEPTIONS) + r")(?![A-Za-z0-9_])")
-#: ``show`` of a ``ProtocolLimitFailure``: ``ExceededTimeLimit (<protocol>) <agency> (<state>)``
-#: (ouroboros-network f4bf3dd0 ouroboros-network/api/lib/Ouroboros/Network/Protocol/Limits.hs:58-78).
 _EMPTY_BUCKET = re.compile(r"(?<![A-Za-z0-9_])EmptyBucket(?![A-Za-z0-9_])")
-_ETL_PROTO = re.compile(r"Exceeded(?:Time|Size)Limit \((\w+)\)(?: (\w+))?(?: \(([^)]*))?")
+_LIMIT_HEAD = re.compile(r"Exceeded(?:Time|Size)Limit \(")
+_WORD = re.compile(r"\w+")
+
+
+def _balanced(text: str, i: int) -> tuple[str, int] | None:
+    """The text inside the parenthesis opening at ``text[i]``, and the index
+    just past its closing one; ``None`` if it does not close.
+    """
+    if i >= len(text) or text[i] != "(":
+        return None
+    depth = 0
+    for j in range(i, len(text)):
+        if text[j] == "(":
+            depth += 1
+        elif text[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[i + 1 : j], j + 1
+    return None
+
+
+def limit_failure(text: str) -> tuple[str, str | None, str | None] | None:
+    """Protocol, agency and state of the ``show`` of a ``ProtocolLimitFailure``
+    at the start of ``text``, or ``None`` if it is not one.
+
+    The ``show`` is ``ExceededTimeLimit (<showProxy ps>) <show activeAgency>
+    (<show stok>)`` (ouroboros-network f4bf3dd0
+    ouroboros-network/api/lib/Ouroboros/Network/Protocol/Limits.hs:58-78), and
+    ``showProxy`` of a protocol with type arguments carries them, nested:
+    11.2.4 traces ``ExceededTimeLimit (ChainSync (Header (HardForkBlock ...))
+    (Tip HardForkBlock ...)) ServerHasAgency (SingNext SingCanAwait)``
+    (measured on the devnet, M7.0.16b smoke). The protocol is the proxy's
+    first word.
+    """
+    m = _LIMIT_HEAD.match(text)
+    if m is None:
+        return None
+    got = _balanced(text, m.end() - 1)
+    if got is None:
+        return None
+    proxy, k = got
+    w = _WORD.match(proxy)
+    if w is None:
+        return None
+    agency = state = None
+    a = re.compile(r" (\w+)").match(text, k)
+    if a is not None:
+        agency = a.group(1)
+        st = _balanced(text, a.end() + 1) if text[a.end() : a.end() + 2] == " (" else None
+        if st is not None:
+            state = st[0]
+    return w.group(0), agency, state
 
 
 def _epoch(at: Any) -> float | None:
@@ -1706,15 +1755,13 @@ def parse_trace(text: str, ports: dict[str, int], t0_wall: float | None = None) 
                 pr["csj"][k] = pr["csj"].get(k, 0) + 1
             for m in _EXC.finditer(raw):
                 proto = (
-                    _ETL_PROTO.search(raw[m.start() :])
-                    if m.group(1).startswith("Exceeded")
-                    else None
+                    limit_failure(raw[m.start() :]) if m.group(1).startswith("Exceeded") else None
                 )
                 pr["exceptions"].append(
                     {"rt": rt, "ns": ns, "name": m.group(1),
-                     "protocol": proto.group(1) if proto else None,
-                     "agency": proto.group(2) if proto else None,
-                     "state": proto.group(3) if proto else None, "text": raw[:400]}
+                     "protocol": proto[0] if proto else None,
+                     "agency": proto[1] if proto else None,
+                     "state": proto[2] if proto else None, "text": raw[:400]}
                 )  # fmt: skip
                 break
     return facts
@@ -1997,7 +2044,11 @@ def judge_csj(sc: Scenario, facts: dict[str, Any], tip_slot: int | None) -> dict
     """
     peers = facts["peers"]
     honest = [p.name for p in sc.peers if p.role == "honest"]
-    csj = {k: sum(peers[n]["csj"].get(k, 0) for n in peers) for k in
+    # Counted once per trace line: a line names every peer it mentions (a
+    # NoLongerDynamo also names its newDynamo), so a sum over peers would
+    # count it twice.
+    ns_count = facts.get("namespaces") or {}
+    csj = {k: int(ns_count.get(f"Consensus.CSJ.{k}", 0)) for k in
            ("InitializedAsDynamo", "SentJumpInstruction", "BecomingObjector", "NoLongerDynamo")}  # fmt: skip
     accepted = sum(peers[n]["jump_results"].get("AcceptedJump", 0) for n in peers)
     js = sc.jump_size
