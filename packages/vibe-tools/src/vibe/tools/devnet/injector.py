@@ -138,6 +138,12 @@ vibe-node image, and on the devnet host's own python3 for the judge.
     python3 -m vibe.tools.devnet.injector judge --out DIR [--expect NAME ...] [--victims haskell vibe]
         [--after-c2] [--landed MODULE ...] [--cases FILE]
     python3 -m vibe.tools.devnet.injector live-cases --chain DIR --out FILE
+    python3 -m vibe.tools.devnet.injector run-scenario --chains DIR --scenario FILE --out DIR [--port P]
+    python3 -m vibe.tools.devnet.injector judge-scenario --run DIR --scenario FILE
+    python3 -m vibe.tools.devnet.injector check-scenario --scenario FILE [--chains DIR]
+
+The last three serve time-scheduled peers, several at once, to one Haskell
+victim in GenesisMode (M7.0.16b): :mod:`vibe.tools.devnet.scenario`.
 """
 
 from __future__ import annotations
@@ -154,6 +160,7 @@ import struct
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1301,34 +1308,146 @@ VICTIMS = ("haskell", "vibe")
 VIBE_TRACE_ENV = {"VIBE_TRACE_ADD_BLOCK": "1"}
 
 
-def victim_config(env_dir: Path) -> dict[str, Any]:
-    """The chain's ``configuration.yaml`` (JSON, config schema v2) with absolute genesis
-    paths and :data:`VICTIM_TRACES` (the genesis hashes are kept, so it is the same network).
+#: The ``LowLevelGenesisOptions`` keys 11.2.4 reads (``FromJSON GenesisConfigFlags``,
+#: cardano-node 20629111 cardano-node/src/Cardano/Node/Orphans.hs:49-59).
+GENESIS_FLAG_KEYS = (
+    "EnableCSJ",
+    "EnableLoEAndGDD",
+    "EnableLoP",
+    "BlockFetchGracePeriod",
+    "BucketCapacity",
+    "BucketRate",
+    "CSJJumpSize",
+    "GDDRateLimit",
+)
+#: The Genesis components' traces, on top of :data:`VICTIM_TRACES`, at the
+#: severities their events are traced at (ouroboros-consensus 88ae3dbc
+#: tracing/Ouroboros/Consensus/Tracing/Consensus.hs and .../Tracing/ChainDB.hs):
+#: ``Consensus.GDD`` (``TraceGDDEvent``, Debug, :1043-1050), ``Consensus.CSJ``
+#: (every event Debug, :2254-2289), ``Consensus.GSM`` (transitions Notice,
+#: ``LeaveCaughtUp`` Warning, :2149-2166), ``Consensus.DevotedBlockFetch``
+#: (``RotatedDynamo`` Info, :2312-2320), ``ChainSync.Client`` at Debug for the
+#: jump results and the LoP tokens (:379-430), and the LoE fragment
+#: (``ChainSelectionLoEDebug``, Debug, ChainDB.hs:898-899, :934).
+GENESIS_TRACES = {
+    "ChainSync.Client": {"severity": "Debug"},
+    "Consensus.GDD": {"severity": "Debug"},
+    "Consensus.CSJ": {"severity": "Debug"},
+    "Consensus.GSM": {"severity": "Info"},
+    "Consensus.DevotedBlockFetch": {"severity": "Info"},
+    "ChainDB.AddBlockEvent.ChainSelectionLoEDebug": {"severity": "Debug"},
+}
+
+
+def victim_config(env_dir: Path, genesis: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The chain's ``configuration.yaml`` (JSON) with absolute genesis paths and
+    :data:`VICTIM_TRACES` (the genesis hashes are kept, so it is the same network).
+
+    With ``genesis`` (a dict of ``LowLevelGenesisOptions`` overrides, maybe empty)
+    the victim runs ``ConsensusMode: GenesisMode`` with those options,
+    ``PeerSharing: false`` and :data:`GENESIS_TRACES` too. Peer sharing off is
+    what lets a node whose peers are all trustable local roots count as trusted
+    and leave PreSyncing (``LocalRootsOnly``; docs/development/genesis-mode.md
+    section 2.2); its default would be on for a node with no forging keys
+    (cardano-node 20629111 cardano-node/src/Cardano/Node/Configuration/POM.hs:949-955).
+
+    The keys go where the file's dialect has them: under ``Configuration``
+    (``Consensus.ConsensusMode``, ``Consensus.LowLevelGenesisOptions``,
+    ``Network.PeerSharing``, ``HermodTracing.TraceOptions``) in a file with a
+    top-level ``Configuration`` key, the cardano-config envelope
+    (``classifyConfigurationFile``,
+    cardano-node/src/Cardano/Node/Configuration/CardanoConfigResolve.hs:143-147),
+    else at the top level, the legacy flat file (POM.hs:398, :407, :410).
     """
     cfg = json.loads((env_dir / "configuration.yaml").read_text())
-    proto = cfg["Configuration"]["Protocol"]
+    if "Configuration" in cfg:
+        top = cfg["Configuration"]
+        proto = top["Protocol"]
+        opts = top.setdefault("HermodTracing", {}).setdefault("TraceOptions", {})
+    else:
+        top = proto = cfg
+        opts = cfg.setdefault("TraceOptions", {})
     for k in _GENESIS_KEYS:
-        proto[k] = str(env_dir / proto[k])
-    opts = cfg["Configuration"].setdefault("HermodTracing", {}).setdefault("TraceOptions", {})
+        if k in proto:
+            proto[k] = str(env_dir / proto[k])
     opts.update(json.loads(json.dumps(VICTIM_TRACES)))
+    if genesis is None:
+        return cfg
+    bad = sorted(set(genesis) - set(GENESIS_FLAG_KEYS))
+    if bad:
+        raise ValueError(f"unknown LowLevelGenesisOptions {bad}")
+    opts.update(json.loads(json.dumps(GENESIS_TRACES)))
+    if "Configuration" in cfg:
+        cons = top.setdefault("Consensus", {})
+        cons["ConsensusMode"] = "GenesisMode"
+        if genesis:
+            cons["LowLevelGenesisOptions"] = dict(genesis)
+        top.setdefault("Network", {})["PeerSharing"] = False
+    else:
+        cfg["ConsensusMode"] = "GenesisMode"
+        if genesis:
+            cfg["LowLevelGenesisOptions"] = dict(genesis)
+        cfg["PeerSharing"] = False
     return cfg
 
 
-def victim_topology(port: int) -> dict[str, Any]:
-    """One trusted local root, the injector; no public roots, no ledger peers, no bootstrap peers."""
+def victim_topology(port: int | Sequence[int]) -> dict[str, Any]:
+    """The injector's ports as the victim's only peers: trustable local roots;
+    no public roots, no ledger peers, no bootstrap peers.
+
+    One port: one root with ``valency`` 1 (as M7.3.8 always had). Several: one
+    group naming every port, ``hotValency`` = ``warmValency`` = the count, so
+    the victim keeps every peer hot (``valency`` is read first when present,
+    ouroboros-network f4bf3dd0
+    ouroboros-network/orphan-instances/Ouroboros/Network/OrphanInstances.hs:147-161;
+    ``trustable``, cardano-diffusion/orphan-instances/Cardano/Network/OrphanInstances.hs:105).
+    """
+    if isinstance(port, int):
+        group: dict[str, Any] = {
+            "accessPoints": [{"address": "127.0.0.1", "port": port}],
+            "advertise": False,
+            "trustable": True,
+            "valency": 1,
+        }
+    else:
+        ports = list(port)
+        if not ports or len(set(ports)) != len(ports):
+            raise ValueError(f"victim_topology: distinct ports, at least one: {ports}")
+        n = len(ports)
+        group = {
+            "accessPoints": [{"address": "127.0.0.1", "port": p} for p in ports],
+            "advertise": False,
+            "trustable": True,
+            "hotValency": n,
+            "warmValency": n,
+            "valency": n,
+        }
     return {
         "bootstrapPeers": None,
-        "localRoots": [
-            {
-                "accessPoints": [{"address": "127.0.0.1", "port": port}],
-                "advertise": False,
-                "trustable": True,
-                "valency": 1,
-            }
-        ],
+        "localRoots": [group],
         "publicRoots": [],
         "useLedgerAfterSlot": -1,
     }
+
+
+def victim_argv(node: str, vdir: Path, socket: Path, host: str, port: int) -> list[str]:
+    """``<node> run`` on ``vdir``'s config, topology and database."""
+    return [
+        *node.split(),
+        "run",
+        "--config",
+        str(vdir / "config.json"),
+        "--topology",
+        str(vdir / "topology.json"),
+        "--database-path",
+        str(vdir / "db"),
+        "--socket-path",
+        str(socket),
+        "--host-addr",
+        host,
+        "--port",
+        str(port),
+    ]
 
 
 def scan_log(text: str, needles: tuple[str, ...]) -> dict[str, int]:
@@ -1675,20 +1794,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
     env = {**os.environ, **VIBE_TRACE_ENV} if vibe else None
     with log_path.open("wb") as log:
         proc = await asyncio.create_subprocess_exec(
-            *rc.node.split(),
-            "run",
-            "--config",
-            str(vdir / "config.json"),
-            "--topology",
-            str(vdir / "topology.json"),
-            "--database-path",
-            str(vdir / "db"),
-            "--socket-path",
-            str(socket),
-            "--host-addr",
-            "127.0.0.1",
-            "--port",
-            str(rc.port + 1),
+            *victim_argv(rc.node, vdir, socket, "127.0.0.1", rc.port + 1),
             stdout=log,
             stderr=asyncio.subprocess.STDOUT,
             env=env,
@@ -2270,8 +2376,26 @@ def main(argv: list[str] | None = None) -> int:
     lc = sub.add_parser("live-cases", help="write the live case file of a forged chain")
     lc.add_argument("--chain", type=Path, required=True, help="block_chain.py's --out")
     lc.add_argument("--out", type=Path, required=True)
+    rs = sub.add_parser("run-scenario", help="serve a scheduled-peer scenario to a Haskell victim")
+    rs.add_argument("--chains", type=Path, required=True, help="block_chain.py's output")
+    rs.add_argument("--scenario", type=Path, required=True)
+    rs.add_argument("--out", type=Path, required=True)
+    rs.add_argument("--port", type=int, default=3101, help="the first peer's port")
+    rs.add_argument("--node", help="the victim's command up to `run` (default: cardano-node)")
+    rs.add_argument("--cli", help="cardano-cli (default: cardano-cli)")
+    js = sub.add_parser("judge-scenario", help="re-judge a saved scenario run; exit 0/1/2")
+    js.add_argument("--run", type=Path, required=True, help="the run's directory (run.json)")
+    js.add_argument("--scenario", type=Path, required=True)
+    cs = sub.add_parser("check-scenario", help="load a scenario and print its plan on chains")
+    cs.add_argument("--scenario", type=Path, required=True)
+    cs.add_argument("--chains", type=Path)
     a = ap.parse_args(argv)
 
+    if a.cmd in ("run-scenario", "judge-scenario", "check-scenario"):
+        from vibe.tools.devnet import scenario
+
+        run = {"run-scenario": scenario.main_run, "judge-scenario": scenario.main_judge}
+        return run.get(a.cmd, scenario.main_check)(a)
     if a.cmd == "live-cases":
         doc = live_case_file(a.chain)
         a.out.write_text(json.dumps(doc, indent=1) + "\n")

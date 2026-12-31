@@ -1,0 +1,53 @@
+# M7.0.16b (VNODE-802) scenario (d): ChainSync Jumping with three honest peers.
+#
+# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode):
+#   block_chain.py --out <out> --slots 2000 --end-margin 30
+# Run:
+#   python3 -m vibe.tools.devnet.injector run-scenario --chains <out> \
+#       --scenario infra/devnet/scenarios/m7.0.16b/csj.toml --out <runs>
+#
+# The model is upstream's CSJ test with one schedule for all peers
+# (ouroboros-consensus 88ae3dbc,
+# ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/Genesis/Tests/CSJ.hs:135-241;
+# CSJ, LoE and LoP on, :151-156): one peer is the dynamo, the others jump
+# to its points, and the headers downloaded from honest peers number at most
+# the distinct ones plus the jump size, not counting those newer than the
+# jump size from the tip (CSJ.hs:171-190, :226-232).
+#
+# The jump: 11.2.4's default is 2 * 2160 = 4320 slots (Node/Genesis.hs:182),
+# far past this chain's 300-slot forecast range (3k/f, k = 5, f = 0.05,
+# StabilityWindow.hs:18-21); 100 slots (about 5 blocks) keeps every jump
+# inside it, so the chain's 2000 slots make about 20 jumps
+# (CSJJumpSize, cardano-node 20629111 cardano-node/src/Cardano/Node/Orphans.hs:49-59).
+
+name = "csj"
+module = "M7.0.16b"
+findings = ["VNODE-802"]
+what = "three honest peers serving the same chain: a dynamo, jumpers, accepted jumps, each honest header downloaded about once"
+haskell = "Test/Consensus/Genesis/Tests/CSJ.hs:135-241; Node/Genesis.hs:182 CSJ jump size"
+min_end_s = 60
+
+[victim.genesis]
+CSJJumpSize = 100
+
+[expect]
+tip = "honest:tip"
+csj = { dynamo = true, jumps = true, headers_once = true }
+
+[[peer]]
+name = "honest1"
+chain = "honest"
+role = "honest"
+schedule = [{ t = 0, tip = "tip", header = "tip", block = "tip" }]
+
+[[peer]]
+name = "honest2"
+chain = "honest"
+role = "honest"
+schedule = [{ t = 0, tip = "tip", header = "tip", block = "tip" }]
+
+[[peer]]
+name = "honest3"
+chain = "honest"
+role = "honest"
+schedule = [{ t = 0, tip = "tip", header = "tip", block = "tip" }]

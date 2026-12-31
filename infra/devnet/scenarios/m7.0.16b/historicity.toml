@@ -1,0 +1,59 @@
+# M7.0.16b (VNODE-802) scenario (e): the ChainSync historicity check.
+#
+# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode), with a
+# systemStart far enough back that every block is past the cutoff:
+#   block_chain.py --out <out> --slots 2000 --system-start-ago 140000 --allow-historic
+# Run within about a day of forging (the preflight checks the age;
+# requires.tip_age_s):
+#   python3 -m vibe.tools.devnet.injector run-scenario --chains <out> \
+#       --scenario infra/devnet/scenarios/m7.0.16b/historicity.toml --out <runs>
+#
+# The cutoff, set whenever Genesis is on: 3 * 2160 * 20 + 3600 = 133 200 s
+# (ouroboros-consensus 88ae3dbc
+# ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/Genesis.hs:148-151).
+# A MsgAwaitReply whose candidate tip's slot began more than that before it
+# arrives is a HistoricityError (onMsgAwaitReply, ChainSync/Client.hs:1401-1408;
+# judgeRollback, ChainSync/Client/HistoricityCheck.hs:164-180), judged in
+# PreSyncing and Syncing, not CaughtUp (:153-160). The stale peer serves 21
+# headers and awaits; its tip (block 20, slot ~400) is about 139 800 s old.
+# The honest peer serves the same chain slowly and never awaits within the
+# run, so it is never judged; a depth-0 rollback (the follower's first
+# answer) is never historical (HistoricityCheck.hs:56-57).
+#
+# Victim: LoE and GDD on, LoP off (the honest peer's slow pace would drain a
+# default bucket in 200 s), CSJ off.
+
+name = "historicity"
+module = "M7.0.16b"
+findings = ["VNODE-802"]
+what = "a peer that catches the victim up on a chain whose tip is older than the 133 200 s historicity cutoff and idles: HistoricityError"
+haskell = "Node/Genesis.hs:148-151 historicity cutoff; ChainSync/Client.hs:1401-1408; HistoricityCheck.hs:153-180"
+judge_by_s = 15
+min_end_s = 45
+
+[victim.genesis]
+EnableLoP = false
+EnableCSJ = false
+
+[requires]
+# The cutoff plus margin for the time between forging and the drop.
+tip_age_s = { stale = 133800 }
+
+[[peer]]
+name = "honest"
+chain = "honest"
+role = "honest"
+schedule = [
+  { t = 0, tip = "tip" },
+  # One header every 4 s: never caught up within the run, never near the
+  # 10 s CanAwait limit (Limits.hs:111-112).
+  { ramp = { t0 = 0, every = 4, from = "origin", to = "tip", fields = ["header", "block"] } },
+]
+
+[[peer]]
+name = "stale"
+chain = "honest"
+role = "adversary"
+reconnect = false
+schedule = [{ t = 0, tip = 20, header = 20, block = 20 }]
+expect = { disconnect = true, reasons = ["HistoricityError"], by_s = 15 }
