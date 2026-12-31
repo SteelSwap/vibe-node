@@ -48,7 +48,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import random
-import threading
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import Any
@@ -87,7 +86,12 @@ from vibe.cardano.network.txsubmission.outbound import (
 )
 from vibe.cardano.node.kernel_fetch import BlockFetchKernel
 from vibe.core.protocols.limits import ProtocolTimeLimitsWithRnd
-from vibe.core.resource_registry import ResourceRegistry, asyncio_run, with_registry
+from vibe.core.resource_registry import (
+    MaskedLock,
+    ResourceRegistry,
+    asyncio_run,
+    with_registry,
+)
 from vibe.core.stm import TVar
 
 __all__ = [
@@ -160,8 +164,11 @@ class N2NCodecs:
 #: Serialises the codecs' decoder registration: each connection's chain-sync and
 #: block-fetch apps build their codecs on threads of their own, and
 #: ``register_block_decoders`` checks then registers with no lock of its own (a
-#: second registration of a tag is a ``ValueError``).
-_CODEC_REGISTRATION_LOCK = threading.Lock()
+#: second registration of a tag is a ``ValueError``). A :class:`MaskedLock`
+#: held masked (M7.7.12f row 3): a bare lock taken at an app's start, before
+#: its bracket, was left held by a cancel that landed right after the acquire
+#: (150 of 200 trials), and no later app on any connection got past here.
+_CODEC_REGISTRATION_LOCK = MaskedLock()
 
 
 def _cardano_codecs(_version: object) -> N2NCodecs:
@@ -175,12 +182,23 @@ def _cardano_codecs(_version: object) -> N2NCodecs:
     (``Shelley/Ledger/Block.hs:320-327``), with the eras' strict transaction
     decoders. Without the block decoders, the first block fetched over a
     fresh database would be read by the placeholder decoders.
-    """
-    from vibe.cardano.ledger.eras.block import register_block_decoders, register_header_decoders
 
-    with _CODEC_REGISTRATION_LOCK:
-        register_header_decoders()
-        register_block_decoders()
+    Once everything is registered (the node registers at start) this takes
+    no lock: Haskell's codecs are pure values, so an app's start can block on
+    nothing there. Otherwise the registration runs under
+    :data:`_CODEC_REGISTRATION_LOCK`, masked (``withMVarMasked``), so a
+    throw is delivered only once the lock is released (M7.7.12f row 3).
+    """
+    from vibe.cardano.ledger.eras.block import (
+        decoders_registered,
+        register_block_decoders,
+        register_header_decoders,
+    )
+
+    if not decoders_registered():
+        with _CODEC_REGISTRATION_LOCK.masked():
+            register_header_decoders()
+            register_block_decoders()
     return N2NCodecs()
 
 

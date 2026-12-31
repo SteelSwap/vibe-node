@@ -14,10 +14,10 @@
 --
 -- @gdd static@ draws its cases with the generator of the GDD test's
 -- @prop_densityDisconnectStatic@
--- (@Test/Consensus/Genesis/Tests/DensityDisconnect.hs:225-246@:
+-- (@Test/Consensus/Genesis/Tests/DensityDisconnect.hs:225-243@, its @gen@ at :241-243:
 -- @genChains (choose (1, 4)) >>= elements . staticCandidates@), and builds
--- the 'ChainSyncState's with that property's @mkState@ (:236-242). It
--- records the inputs that 'staticCandidates' (:178-215) gave
+-- the 'ChainSyncState's with that property's @mkState@ (:234-240). It
+-- records the inputs that 'staticCandidates' (:178-212) gave
 -- 'sharedCandidatePrefix' (the selection and the candidates), both
 -- functions' answers and the property's verdict.
 --
@@ -27,7 +27,7 @@
 -- generator does not reach (idling peers, peers that sent nothing).
 --
 -- Headers get their slot times as the test gives them
--- ('attachTimeUsingTestConfig', DensityDisconnect.hs:218-223:
+-- ('attachTimeUsingTestConfig', DensityDisconnect.hs:214-221:
 -- 'singleNodeTestConfig'); 'densityDisconnect' does not read them.
 module GenesisTraces.Gdd (runGddStatic, runGddRun) where
 
@@ -118,7 +118,7 @@ answer peerName sgen k curChain candidates stateOf =
 
 -- | @gdd static SEED0 COUNT MAXSIZE@. The draw is
 -- @prop_densityDisconnectStatic@'s: 'genChains', then 'QC.elements' over the
--- tree's branches. 'staticCandidates' (DensityDisconnect.hs:178-215) keeps
+-- tree's branches. 'staticCandidates' (DensityDisconnect.hs:178-212) keeps
 -- the selection and the candidates to itself, so the exporter rebuilds them
 -- with its definitions, one per branch, in its order, and 'QC.elements'
 -- picks from a list of the same length (the same draw).
@@ -136,7 +136,7 @@ runGddStatic seed0 count maxSize = mapM_ one [0 .. count - 1]
             (seed0 + i)
             (sizeAt maxSize count i)
         GenesisTest{gtSecurityParam, gtGenesisWindow} = gt
-        -- prop_densityDisconnectStatic's mkState (DensityDisconnect.hs:236-242)
+        -- prop_densityDisconnectStatic's mkState (DensityDisconnect.hs:234-240)
         mkState _ frag = Just (SJust (AF.headSlot frag), False)
         (disconnect, pairs) = answer showT gtGenesisWindow gtSecurityParam curChain candidates mkState
      in putJsonLine $

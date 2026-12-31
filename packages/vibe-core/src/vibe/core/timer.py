@@ -60,6 +60,7 @@ from collections.abc import Callable
 from fractions import Fraction
 from typing import Protocol
 
+from vibe.core.resource_registry import MaskedCondition
 from vibe.core.stm import BLOCKING, RetryTransaction, Transaction, TVar, atomically
 
 __all__ = [
@@ -115,7 +116,14 @@ class _DelayVar(TVar):
     __slots__ = ("__weakref__",)
 
 
-_lock = threading.Condition(threading.Lock())
+# A MaskedCondition, not a bare Condition (M7.7.12f row 4): this lock is
+# process-wide, and a throw that landed just after a bare acquire (a
+# Connection thread's register_delay, a cancelled fetch client) left it held,
+# so every later register_delay and timeout in the process blocked, masked
+# releases included. Callers hold it masked; the timer thread's waits are
+# masked too (D3 (a), Elder 2026-12-30). GHC's timer manager keeps its
+# queue in its own thread and hands work to it without such a lock.
+_lock = MaskedCondition()
 _heap: list[tuple[float, int, weakref.ref[_DelayVar]]] = []
 _seq = itertools.count()
 _thread: threading.Thread | None = None
@@ -131,13 +139,15 @@ def _fire(var: _DelayVar) -> None:
 def _run() -> None:
     """The timer thread: commit ``True`` into each live delay ``TVar`` once it is due."""
     while True:
-        with _lock:
+        # Masked: no throw targets this thread, so its waits need not poll
+        # for one (interruptible=False); nothing can cut them short either.
+        with _lock.masked():
             while not _heap:
-                _lock.wait()
+                _lock.wait(interruptible=False)
             deadline, _, ref = _heap[0]
             now = time.monotonic()
             if now < deadline:
-                _lock.wait(deadline - now)
+                _lock.wait(deadline - now, interruptible=False)
                 continue
             heapq.heappop(_heap)
         var = ref()
@@ -152,7 +162,9 @@ def _real_register_delay(seconds: Seconds) -> TVar:
     if seconds <= 0:
         return var
     deadline = time.monotonic() + float(seconds)
-    with _lock:
+    # withMVarMasked: the acquire is interruptible (a throw ends a wait with
+    # nothing taken), the push and the wake-up are masked (M7.7.12f row 4).
+    with _lock.masked():
         heapq.heappush(_heap, (deadline, next(_seq), weakref.ref(var)))
         if _thread is None:
             _thread = threading.Thread(target=_run, name="vibe-timer", daemon=True)

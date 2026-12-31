@@ -35,6 +35,27 @@
 # with that image, runs its --check, and prints golden/real_point.oracle.jsonl and
 # its meta.json as a base64 tar between "=== RP-TAR-BEGIN" and "=== RP-TAR-END".
 #
+# LOE_FREEZE=1 (M7.0.16c, VNODE-807) freezes vibe.tools.oracle.chaindb_loe_vectors
+# (the LoE chain-selection scenarios; the LoE session ops are first in the e8
+# image, which is pinned for amd64 only) with that image, runs its --check, and
+# prints loe-scenarios.jsonl and loe-scenarios.meta.json as a base64 tar between
+# "=== LOE-TAR-BEGIN" and "=== LOE-TAR-END". LOE_DRY="ID ..." (scenario ids, or
+# id prefixes ending in /, such as loe/) runs just those scenarios, prints their
+# rows and any failed session, and writes nothing (allowed unpinned). Both
+# refuse (exit 2) on an image without the LoE ops (chaindb_loe_vectors --probe;
+# the default e7 image lacks them). Once loe-scenarios.jsonl is committed the
+# checks include its --check on an image with the ops; on one without (the
+# default e7) that step and the oracle test that re-asks the LoE rows are
+# reported as skipped, not failed.
+#
+# GT_FREEZE=1 (M7.0.16c, VNODE-807) freezes vibe.tools.oracle.genesis_traces
+# (every Genesis family and csj-governor) with the pinned genesis-traces image
+# (genesis_traces.DEFAULT_IMAGE; it is not $VIBE_LEDGER_ORACLE_IMAGE), runs its
+# --check, and prints the frozen .jsonl and .meta.json files of
+# tests/conformance/vectors/genesis as a base64 tar between "=== GT-TAR-BEGIN"
+# and "=== GT-TAR-END". The writer refuses any family whose data differs from
+# its first freeze (genesis_traces.FIRST_FREEZE_FILES), and that step fails.
+#
 # ALLOW_UNPINNED=1 lets an image that is not pinned answer the --check modes and
 # the tests (VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1): a cross-architecture reading
 # of a build that cannot be pinned yet. Nothing can be frozen then (the client's
@@ -57,8 +78,8 @@ set -euo pipefail
 IMAGE="${VIBE_LEDGER_ORACLE_IMAGE:-vibe-node/ledger-oracle:11.2.4-e7}"
 UNPINNED="${ALLOW_UNPINNED:-0}"
 if [ "$UNPINNED" = 1 ] && { [ "${BBODY_FREEZE:-0}" = 1 ] || [ "${HFPV11_FREEZE:-0}" = 1 ] \
-    || [ "${RP_FREEZE:-0}" = 1 ]; }; then
-    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE and RP_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
+    || [ "${RP_FREEZE:-0}" = 1 ] || [ "${LOE_FREEZE:-0}" = 1 ] || [ "${GT_FREEZE:-0}" = 1 ]; }; then
+    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE, RP_FREEZE, LOE_FREEZE and GT_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
     exit 2
 fi
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
@@ -88,6 +109,27 @@ py() {  # py NAME ARG...: /app/.venv/bin/python ARG... in the test image, from t
         -e VIBE_LEDGER_ORACLE_ALLOW_UNPINNED="$UNPINNED" \
         --entrypoint /app/.venv/bin/python "$TESTS_IMAGE" "$@"
 }
+# loe_ops: 0 when $IMAGE has the LoE session ops (e8), 3 when it lacks them
+# (chaindb_loe_vectors --probe); anything else is the probe failing.
+loe_ops_rc=
+loe_ops() {
+    if [ -z "$loe_ops_rc" ]; then
+        loe_ops_rc=0
+        py loe-probe -m vibe.tools.oracle.chaindb_loe_vectors --probe || loe_ops_rc=$?
+    fi
+    return "$loe_ops_rc"
+}
+if [ "${LOE_FREEZE:-0}" = 1 ] || [ -n "${LOE_DRY:-}" ]; then
+    rc=0
+    loe_ops || rc=$?
+    if [ "$rc" != 0 ]; then
+        echo "oracle_checks: LOE_FREEZE and LOE_DRY need an image with the LoE session ops" \
+             "(e8, pinned for amd64 only); $IMAGE lacks them (probe exit $rc)." \
+             "Set VIBE_LEDGER_ORACLE_IMAGE=vibe-node/ledger-oracle:11.2.4-e8" >&2
+        exit 2
+    fi
+fi
+
 failed=()
 step() {  # step NAME ARG...: py, logged; a failure is recorded, not fatal
     local name=$1 start=$SECONDS rc=0
@@ -116,9 +158,33 @@ if [ "${SKIP_CHECKS:-0}" != 1 ]; then
     step scripts-needed-cases -m vibe.tools.conformance.scripts_needed_cases --check
     step utxo-order -m vibe.tools.conformance.utxo_order_cases --check
     step chaindb-vectors -m vibe.tools.oracle.chaindb_vectors --check
+    # The LoE vectors need the e8 ops: on an image without them (the default
+    # e7) their --check and the live test that re-asks them are skipped, not
+    # failed (the test itself fails on amd64 when the ops are missing).
+    loe_rc=0 loe_deselect=()
+    if [ -f tests/conformance/vectors/chaindb/loe-scenarios.jsonl ] \
+        && { [ -z "${ONLY:-}" ] || [[ " $ONLY " == *" chaindb-loe-vectors "* ]] \
+             || [[ " $ONLY " == *" oracle-tests "* ]]; }; then
+        loe_ops || loe_rc=$?
+        if [ "$loe_rc" = 3 ]; then
+            loe_deselect=(--deselect
+                tests/conformance/differential/chainsel/test_chainsel_oracle_live.py::test_frozen_loe_outcomes_match_the_oracle)
+        fi
+        if [ -z "${ONLY:-}" ] || [[ " $ONLY " == *" chaindb-loe-vectors "* ]]; then
+            case "$loe_rc" in
+                0) step chaindb-loe-vectors -m vibe.tools.oracle.chaindb_loe_vectors --check ;;
+                3) echo "=== step chaindb-loe-vectors: skipped: $IMAGE lacks the LoE ops (needs e8)" ;;
+                *) echo "=== step chaindb-loe-vectors: the LoE ops probe failed (exit $loe_rc)"
+                   failed+=(chaindb-loe-vectors) ;;
+            esac
+        fi
+    fi
     # (consensus/test_block_integrity_oracle.py reads vendor/ouroboros-consensus's
     # golden blocks, which devnet-run does not ship.)
+    [ "${#loe_deselect[@]}" = 0 ] \
+        || echo "oracle_checks: oracle-tests: test_frozen_loe_outcomes_match_the_oracle skipped: $IMAGE lacks the LoE ops (needs e8)"
     step oracle-tests -m pytest -p no:cacheprovider -o timeout=1800 -ra -m oracle \
+        "${loe_deselect[@]}" \
         tests/conformance/differential/block/test_e7_ops_oracle_live.py \
         tests/conformance/differential/block/test_block_oracle_live.py \
         tests/conformance/differential/chainsel/test_chainsel_oracle_live.py \
@@ -186,6 +252,30 @@ if [ "${RP_FREEZE:-0}" = 1 ]; then
     tar -C "$G" -czf - real_point.oracle.jsonl real_point.oracle.meta.json | base64 -w 0
     echo
     echo "=== RP-TAR-END"
+fi
+
+if [ -n "${LOE_DRY:-}" ]; then
+    # shellcheck disable=SC2086  # LOE_DRY is a list of scenario ids
+    step chaindb-loe-dry -m vibe.tools.oracle.chaindb_loe_vectors --only $LOE_DRY
+fi
+
+if [ "${LOE_FREEZE:-0}" = 1 ]; then
+    step chaindb-loe-freeze -m vibe.tools.oracle.chaindb_loe_vectors --freeze
+    step chaindb-loe-check -m vibe.tools.oracle.chaindb_loe_vectors --check
+    echo "=== LOE-TAR-BEGIN"
+    tar -C tests/conformance/vectors/chaindb -czf - loe-scenarios.jsonl loe-scenarios.meta.json | base64 -w 0
+    echo
+    echo "=== LOE-TAR-END"
+fi
+
+if [ "${GT_FREEZE:-0}" = 1 ]; then
+    GV=tests/conformance/vectors/genesis
+    step genesis-freeze -m vibe.tools.oracle.genesis_traces
+    step genesis-check -m vibe.tools.oracle.genesis_traces --check
+    echo "=== GT-TAR-BEGIN"
+    (cd "$GV" && tar -czf - ./*.jsonl ./*.meta.json) | base64 -w 0
+    echo
+    echo "=== GT-TAR-END"
 fi
 
 if [ ${#failed[@]} -gt 0 ]; then

@@ -603,19 +603,35 @@ of the Haskell ChainDB model's `trimToLoE` (`storage-test/.../ChainDB/Model.hs:5
 a specification, not as Haskell output. Mutations (`take_oldest(k+1)`, no trim, no initial cap,
 reversed successor order) each fail tests.
 
-**The Haskell differential is pending T3.** The pinned M7.0.16 genesis-traces image (VNODE-801)
-has no ChainDB session, and none of its frozen families carries LoE operation sequences. `chainsel_diff` has the LoE
+**The Haskell answers are frozen, and vibe agrees on every one.** `chainsel_diff` has the LoE
 operations (`set_loe`, `add`, `restart`, `trigger_reprocess`), `build_loe_scenarios` (the 380
 frozen scenarios × four LoE values: `Empty AnchorGenesis`, which `sanitizeLoEFrag` turns into
 the immutable tip, the first half of the common prefix, the first leaf's prefix one block past
 the fork point, and the common prefix), a
 codec, `run_vibe_loe` and `blockdiff.ChainSelLoESink` (the node's `openChainDB` with `cdbsLoE`
-set through `customiseArgs`). `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py`
-compares tip, invalid set and `ChainSelectionLoEDebug` events after every operation once the
-ledger-oracle ChainDB session gets an LoE TVar (T3, Genesis mode page) and freezes
-`tests/conformance/vectors/chaindb/loe-scenarios.jsonl`; until then those
-tests are `pending_evidence`. Its vibe-only tests (builder, codec, the sink on two linear forks)
-run now.
+set through `customiseArgs`). The ledger oracle's e8 source (M7.0.16c, VNODE-807 T3;
+`infra/ledger-oracle/src/LedgerOracle/ChainDB.hs`) answers the same operations on a real
+ChainDB: `chaindb_open` with `loe` opens with `openDBInternal args False`
+(`Storage/ChainDB/Impl.hs:141-381` at ouroboros-consensus `88ae3dbc`) and a forked
+`intAddBlockRunner`, its `cdbsLoE` (`Impl/Args.hs:91-93`) reading a TVar that
+`chaindb_set_loe` writes; `chaindb_trigger_reprocess` is `triggerChainSelection`
+(`API.hs:631-633`), waited for; `chaindb_restart` is `intCopyToImmutableDB`, close, an enabled
+LoE reset to `LoEEnabled (Empty AnchorGenesis)`, and reopen with the same TVar, as the peer
+simulator's `lifecycleStop`/`mkChainDb` (`PeerSimulator/NodeLifecycle.hs:135-185`, `:248-270`,
+the reset at `:266-268`); `ChainSelLoESink.restart` resets its LoE the same way. Every answer of such a session carries
+its `ChainSelectionLoEDebug` events (`Impl/Types.hs:943-944`). The fragment's `HeaderWithTime`
+slot times come from the Shelley-based eras' one slot length, which chain selection never reads
+(see "LoE sessions" in `infra/ledger-oracle/README.md`).
+`vibe.tools.oracle.chaindb_loe_vectors --freeze` records the 1,520 scenarios into
+`tests/conformance/vectors/chaindb/loe-scenarios.jsonl` with Haskell-vs-Haskell controls in its
+meta. e8 is pinned for amd64 only (there is no arm64 e8 pin), and the file was frozen with it
+on 2026-12-30 (52,832 ops, 0 failed sessions, the controls holding).
+`tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` compares the tip,
+the invalid set and the `ChainSelectionLoEDebug` events after every operation, for all four
+LoE values, and vibe's sink gives Haskell's answer on every one; reading the file needs no
+image. Its vibe-only tests (builder, codec, the sink on two linear forks) run too. Two behaviours the scenarios probably do not reach,
+`sanitizeLoEFrag`'s fallback and an enabled LoE moving before a reprocess, are VNODE-812
+(M7.0.16d).
 
 ### ChainSel's Cardano instances (6.6b)
 
