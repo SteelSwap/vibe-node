@@ -9,7 +9,9 @@
 # (Praos.hs:637), in its own step on a chain forged with short KES knobs:
 # 20 slots a KES period, 4 evolutions, 80 slots (KES periods 0-3, so
 # db-synthesizer never forges past the opcerts' end; the crafted header is at
-# slot 80, KES period 4). The step's chain gets the knobs through
+# slot 80, KES period 4), at f = 0.5 so that blocks reach the ImmutableDB
+# (the last k = 5 stay volatile and are not kept; at 0.05, 80 slots hold
+# about 4 blocks). The step's chain gets the knobs through
 # INJECTOR_LIVE_CHAIN_ARGS; the battery's env carries the same knobs
 # (init_args) and the step requires them, so a run of this step in another
 # env is void, not run on knobs it does not name. That env ends forging at
@@ -48,7 +50,7 @@ requires = { slots_per_kes_period = 20, max_kes_evolutions = 4 }
 [step.env]
 INJECTOR_LIVE = "1"
 INJECTOR_LIVE_SLOTS = "80"
-INJECTOR_LIVE_CHAIN_ARGS = "--slots-per-kes-period 20 --max-kes-evolutions 4"
+INJECTOR_LIVE_CHAIN_ARGS = "--slots-per-kes-period 20 --max-kes-evolutions 4 --active-slots-coeff 0.5"
 INJECTOR_CASES = "kes_period_past_max"
 INJECTOR_TIMEOUT = "300"
 INJECTOR_AFTER_C2 = "1"

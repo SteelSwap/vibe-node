@@ -182,7 +182,7 @@ def test_values_the_haskell_node_refuses_are_refused_before_create_env(
     assert not (tmp_path / "devnet.json").exists()
 
 
-# ---- block_chain.py passes the knobs through (M7.3.9d, VNODE-683) ----------
+# ---- block_chain.py passes the knobs and f through (M7.3.9d, VNODE-683) ----
 
 BLOCK_CHAIN = ROOT / "infra/devnet/scripts/block_chain.py"
 
@@ -200,14 +200,18 @@ class _Stop(Exception):
             ["--slots-per-kes-period", "20", "--max-kes-evolutions", "4"],
         ),
         (["--max-kes-evolutions", "4"], ["--max-kes-evolutions", "4"]),
+        (
+            ["--active-slots-coeff", "0.5", "--slots-per-kes-period", "20"],
+            ["--slots-per-kes-period", "20", "--active-slots-coeff", "0.5"],
+        ),
     ],
-    ids=["none", "both", "one"],
+    ids=["none", "both", "one", "f"],
 )
 def test_block_chain_passes_the_kes_knobs_to_init_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, extra: list[str], knobs: list[str]
 ) -> None:
-    """The live KES-end chain (``--slots 80`` and the knobs 20/4) gets its genesis
-    from init_env.py with the knobs; without them the call is the one before.
+    """The live KES-end chain (``--slots 80``, the knobs 20/4 and f 0.5) gets its
+    genesis from init_env.py with them; without them the call is the one before.
     """
     spec = importlib.util.spec_from_file_location("devnet_block_chain", BLOCK_CHAIN)
     assert spec and spec.loader

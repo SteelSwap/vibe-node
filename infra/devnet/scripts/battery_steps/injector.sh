@@ -40,8 +40,9 @@
 # its case file, and both victims run on that chain's genesis. All of it is
 # in $DEVNET_LOG_DIR/live (env/, immutable/, chain.json, cases.json).
 # INJECTOR_LIVE_CHAIN_ARGS (words) go to block_chain.py as well: M7.3.9d's
-# step gives the KES knobs, "--slots-per-kes-period 20 --max-kes-evolutions 4",
-# with INJECTOR_LIVE_SLOTS=80, and live-cases then adds kes_period_past_max.
+# step gives the KES knobs and f, "--slots-per-kes-period 20
+# --max-kes-evolutions 4 --active-slots-coeff 0.5", with INJECTOR_LIVE_SLOTS=80,
+# and live-cases then adds kes_period_past_max.
 set -euo pipefail
 : "${DEVNET_LOG_DIR:?run as a battery step (DEVNET_LOG_DIR)}" "${COMPOSE_FILE:?run as a battery step (COMPOSE_FILE)}"
 # The battery runner exports the pinned set as absolute paths (battery.py

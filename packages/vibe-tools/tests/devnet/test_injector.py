@@ -2102,13 +2102,15 @@ def test_the_live_step_passes_its_chain_args(tmp_path: Path) -> None:
     extra = {
         "INJECTOR_LIVE": "1",
         "INJECTOR_LIVE_SLOTS": "80",
-        "INJECTOR_LIVE_CHAIN_ARGS": "--slots-per-kes-period 20 --max-kes-evolutions 4",
+        "INJECTOR_LIVE_CHAIN_ARGS": "--slots-per-kes-period 20 --max-kes-evolutions 4 "
+        "--active-slots-coeff 0.5",
     }
     code, calls = _run_step(tmp_path, PINNED, extra)
     assert code == 0, calls
     forge = next(c for c in calls if "block_chain.py" in c)
     assert forge.endswith(
-        "--out /live --no-snapshots --slots 80 --slots-per-kes-period 20 --max-kes-evolutions 4"
+        "--out /live --no-snapshots --slots 80 --slots-per-kes-period 20 "
+        "--max-kes-evolutions 4 --active-slots-coeff 0.5"
     )
 
 
@@ -2128,7 +2130,7 @@ def test_the_live_battery_runs_the_kes_end_case_in_its_own_step() -> None:
     assert kes["env"]["INJECTOR_CASES"] == "kes_period_past_max"
     assert kes["env"]["INJECTOR_LIVE"] == "1" and kes["env"]["INJECTOR_LIVE_SLOTS"] == "80"
     knobs = "--slots-per-kes-period 20 --max-kes-evolutions 4"
-    assert kes["env"]["INJECTOR_LIVE_CHAIN_ARGS"] == knobs
+    assert kes["env"]["INJECTOR_LIVE_CHAIN_ARGS"] == knobs + " --active-slots-coeff 0.5"
     assert " ".join(plan["init_args"]) == knobs
     assert kes["env"]["INJECTOR_AFTER_C2"] == "1" and "INJECTOR_LANDED" not in kes["env"]
     assert not {"haskell-node-1", "haskell-node-2", "vibe-node"} & set(plan["up"])

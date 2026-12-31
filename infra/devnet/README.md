@@ -2679,9 +2679,14 @@ chain every slot is in KES period 0 (129,600 slots a period, 60 evolutions).
 So `batteries/injector-live.toml` has a second step,
 `injector-live-kes-after-end`, that forges its own short chain at the step's
 start: `INJECTOR_LIVE_SLOTS=80` and `INJECTOR_LIVE_CHAIN_ARGS='--slots-per-kes-period 20
---max-kes-evolutions 4'`, which `block_chain.py` passes to `init_env.py` (the
-KES knobs above). db-synthesizer forges slots 0-79, KES periods 0-3, the four
-an opcert starting at period 0 allows, so it never forges past their end.
+--max-kes-evolutions 4 --active-slots-coeff 0.5'`, which `block_chain.py`
+passes to `init_env.py` (the KES knobs above, and create-env's `f`).
+db-synthesizer forges slots 0-79, KES periods 0-3, the four an opcert
+starting at period 0 allows, so it never forges past their end. The chain is
+what db-synthesizer wrote to the ImmutableDB, and the last k = 5 blocks stay
+in the VolatileDB: at the profile's f = 0.05, 80 slots hold about 4 blocks,
+none of them immutable (the first live run voided on "db-analyser listed no
+blocks"), so the step forges at f = 0.5, about 40 blocks.
 `live-cases` then adds `kes_period_past_max` (`injector.kes_after_end_case`),
 because the chain's `chain_slots` reaches the first slot past the opcert:
 
