@@ -1,17 +1,20 @@
 """The ``finish`` wait of ``chain_db_sigkill_child.py``: copy and GC done before the close.
 
-:func:`wait_for_copy_and_gc` on fake tips and GC events with a fake clock: it returns
-at once when the copy and its GC are done, waits for events that arrive later, accepts
-a tip no GC was scheduled for only after the state held still, and on a timeout names
-the condition that was unmet with both values. :class:`GcLog` records the slots of the
-ChainDB's ``TraceGCEvent`` after the node's tracer ran.
+:func:`wait_for_copy_and_gc` on fake tips, GC events and copy-runner states with a fake
+clock: it returns at once when the copy and its GC are done, waits for events that arrive
+later, accepts a tip no GC was scheduled for only once the copy runner is parked and no GC
+is pending, and on a timeout names the condition that was unmet with its values.
+:func:`thread_waits_in` on real threads. :class:`GcLog` records the slots of the ChainDB's
+``TraceGCEvent`` after the node's tracer ran.
 """
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Callable
 
-from .chain_db_sigkill_child import GcLog, wait_for_copy_and_gc
+from .chain_db_sigkill_child import GcLog, thread_waits_in, wait_for_copy_and_gc
 
 ORIGIN = "origin"
 
@@ -38,12 +41,16 @@ class _Clock:
             self.steps.pop(at)()
 
 
-def _wait(tip: list, anchor: list, log: GcLog, clk: _Clock, **kw: float) -> str | None:
+def _wait(
+    tip: list, anchor: list, log: GcLog, clk: _Clock, parked: list | None = None, **kw: float
+) -> str | None:
+    state = [False] if parked is None else parked
     return wait_for_copy_and_gc(
         lambda: tip[0],
         lambda: anchor[0],
         _slot,
         log,
+        lambda: state[0],
         clock=clk.clock,
         sleep=clk.sleep,
         **kw,
@@ -78,23 +85,64 @@ def test_waits_for_the_copy_then_the_gc() -> None:
         log.scheduled.append(90)
 
     clk = _Clock({0.05: copied, 0.1: lambda: log.performed.append(90)})
-    assert _wait(tip, anchor, log, clk, stable=0.2) is None
-    assert 0.1 <= clk.now < 0.2  # done at the PerformedGC, not after the stable period
+    assert _wait(tip, anchor, log, clk) is None
+    assert 0.1 <= clk.now < 0.11  # done at the PerformedGC
 
 
-def test_a_tip_no_gc_was_scheduled_for_is_done_once_stable() -> None:
+def test_a_tip_no_gc_was_scheduled_for_is_done_once_the_copy_runner_is_parked() -> None:
     """The snapshot runner copied the last blocks: no GC for the tip slot will come."""
+    parked = [False]
+    clk = _Clock({0.05: lambda: parked.__setitem__(0, True)})
+    assert _wait([(95, "h")], [(95, "h")], _log([80, 90], [80, 90]), clk, parked) is None
+    assert 0.05 <= clk.now < 0.06
+
+
+def test_a_copy_runner_still_in_its_round_is_waited_for() -> None:
+    """Woken during the snapshot runner's copy, the copy runner copies nothing and
+    schedules the GC for the tip: the wait takes that GC, however late it comes.
+    """
+    log = _log([80, 90], [80, 90])
+    clk = _Clock({5.0: lambda: log.scheduled.append(95), 5.5: lambda: log.performed.append(95)})
+    assert _wait([(95, "h")], [(95, "h")], log, clk, [False]) is None
+    assert 5.5 <= clk.now < 5.51
+
+
+def test_not_parked_times_out_and_says_so() -> None:
     clk = _Clock()
-    assert _wait([(95, "h")], [(95, "h")], _log([80, 90], [80, 90]), clk, stable=0.2) is None
-    assert 0.2 <= clk.now < 0.25
+    unmet = _wait([(95, "h")], [(95, "h")], _log([80, 90], [80, 90]), clk, [False], timeout=1.0)
+    assert unmet is not None
+    assert "PerformedGC slot 90 is below the ImmutableDB tip slot 95" in unmet
+    assert "copy runner parked: False" in unmet
+
+
+def test_the_copy_runner_is_asked_only_once_the_copy_is_done() -> None:
+    asked: list[float] = []
+    clk = _Clock()
+
+    def parked() -> bool:
+        asked.append(clk.now)
+        return True
+
+    unmet = wait_for_copy_and_gc(
+        lambda: (80, "a"),
+        lambda: (95, "h"),
+        _slot,
+        _log([80], [80]),
+        parked,
+        timeout=0.1,
+        clock=clk.clock,
+        sleep=clk.sleep,
+    )
+    assert unmet is not None and asked == []
 
 
 def test_a_pending_gc_is_never_taken_for_done() -> None:
     clk = _Clock()
-    unmet = _wait([(95, "h")], [(95, "h")], _log([80, 90], [80]), clk, timeout=1.0)
+    unmet = _wait([(95, "h")], [(95, "h")], _log([80, 90], [80]), clk, [True], timeout=1.0)
     assert unmet is not None
     assert "PerformedGC slot 80 is below the ImmutableDB tip slot 95" in unmet
     assert "last ScheduledGC slot 90" in unmet
+    assert "copy runner parked: True" in unmet
     assert "anchor" not in unmet
     assert clk.now >= 1.0
 
@@ -114,6 +162,38 @@ def test_timeout_names_both_conditions() -> None:
     assert unmet.startswith("copy and GC not done within 1.0 s: ")
     assert "is not the current chain's anchor" in unmet
     assert "PerformedGC slot 60 is below the ImmutableDB tip slot 80" in unmet
+
+
+def _waits(cond: threading.Condition, stop: threading.Event) -> None:
+    with cond:
+        while not stop.is_set():
+            cond.wait(timeout=0.05)
+
+
+def _spins(stop: threading.Event) -> None:
+    while not stop.is_set():
+        time.sleep(0.001)
+
+
+def test_thread_waits_in_sees_only_a_condition_wait_of_the_caller() -> None:
+    cond, stop = threading.Condition(), threading.Event()
+    waiter = threading.Thread(target=_waits, args=(cond, stop), name="settle-test-waiter")
+    spinner = threading.Thread(target=_spins, args=(stop,), name="settle-test-spinner")
+    waiter.start()
+    spinner.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not thread_waits_in("settle-test-waiter", _waits.__code__):
+            assert time.monotonic() < deadline, "the waiter never seen in Condition.wait"
+            time.sleep(0.01)
+        assert not thread_waits_in("settle-test-waiter", _spins.__code__)
+        assert not thread_waits_in("settle-test-spinner", _spins.__code__)
+        assert not thread_waits_in("no-such-thread", _waits.__code__)
+    finally:
+        stop.set()
+        waiter.join()
+        spinner.join()
+    assert not thread_waits_in("settle-test-waiter", _waits.__code__)
 
 
 def test_gc_log_records_after_the_inner_tracer() -> None:

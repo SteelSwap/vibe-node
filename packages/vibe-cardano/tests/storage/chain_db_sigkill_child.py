@@ -27,10 +27,11 @@ immutable blocks and garbage-collected the VolatileDB for them
 (:func:`wait_for_copy_and_gc`). ``test_killcheck.py`` gives it to the child
 it lets finish, never to one it SIGKILLs (that one runs ``run``, unchanged).
 This follows the discipline of Haskell's ChainDB tests, not a fix of the
-node: the q-s-m test opens the ChainDB without background threads
-(``openDBInternal args False``, Test/Ouroboros/Storage/ChainDB/StateMachine.hs:448)
+node: the q-s-m test opens the ChainDB without its background tasks
+(``openDBInternal args False``, Test/Ouroboros/Storage/ChainDB/StateMachine.hs:448,
+which then starts only the add-block runner, ``intAddBlockRunner``, :449-450)
 and copies and collects as explicit commands (``persistBlks``, :553-559), so
-no ``closeDB`` there ever cancels a thread in the middle of a write. Here the
+no ``closeDB`` there ever cancels a copy or a GC in the middle of a write. Here the
 threads run, and a ``closeDB`` that cancels the GC runner inside
 ``garbageCollect`` poisons the VolatileDB's lock with ``AsyncCancelled``
 (``modifyOpenState``'s ``putSt`` poisons on any exception but ``ApiMisuse``,
@@ -42,6 +43,9 @@ such a close (the SIGKILL test accepts the first as an unclean stop); the
 wait only keeps them out of the run the fixture needs to end clean. When the wait
 times out the child names the unmet condition on stderr and exits 3 at once,
 without the close (the database is left as after a kill).
+
+``finish`` needs the last argument: with Haskell's default ``cdbsGcDelay`` of
+60 s no GC would run within the wait.
 
 The chain file is a sequence of ``[4-byte big-endian length][disk block]``.
 The optional last argument sets ``volMaxBlocksPerFile`` (default Haskell's
@@ -69,17 +73,19 @@ import logging
 import os
 import random
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import CodeType
 from typing import Any
 
 #: The bound of ``finish``'s wait for the copy and the GC: they take a few
 #: milliseconds once the last block is added, seconds on a loaded host.
 SETTLE_TIMEOUT_S = 60.0
-#: How long ``finish`` sees the copy done and no GC pending before it accepts
-#: a tip that no GC was scheduled for (:func:`wait_for_copy_and_gc`).
-SETTLE_STABLE_S = 0.2
+#: The name of ``copyToImmutableDBRunner``'s thread (its label in ``launch_bg_tasks``).
+COPY_RUNNER_THREAD = "ChainDB.copyToImmutableDBRunner"
+_CONDITION_WAIT = threading.Condition.wait.__code__
 
 
 def read_chain(path: Path) -> list[bytes]:
@@ -134,14 +140,56 @@ class GcLog:
         return trace
 
 
+def thread_waits_in(name: str, caller: CodeType) -> bool:
+    """Whether a live thread called ``name`` is blocked in ``threading.Condition.wait`` called from ``caller``.
+
+    Read from the thread's current stack (``sys._current_frames``): the
+    ``Condition.wait`` frame must be directly below a frame of ``caller``. A
+    thread about to wait, or just woken and past the wait, is not waiting.
+    """
+    frames = sys._current_frames()
+    for thread in threading.enumerate():
+        if thread.name != name or thread.ident is None:
+            continue
+        frame = frames.get(thread.ident)
+        while frame is not None:
+            back = frame.f_back
+            if frame.f_code is _CONDITION_WAIT and back is not None and back.f_code is caller:
+                return True
+            frame = back
+    return False
+
+
+def copy_runner_parked(cdb: Any) -> bool:
+    """Whether ``copyToImmutableDBRunner`` waits for blocks to copy and none are there.
+
+    Under ``cdbChain``'s lock: ``cdbChain`` is no longer than its volatile
+    suffix (the runner's ``check $ AF.length curChain > AF.length
+    curChainVolSuffix`` is false, Background.hs:273-276), and the runner's
+    thread is in the ``Condition.wait`` of that wait (``ChainVar.wait``). The
+    runner checks under the same lock, so holding it, the runner is either in
+    that wait (it released the lock there and will check again) or somewhere
+    else in its round; only the first counts. Once the last block is added
+    nothing but a copy changes ``cdbChain``, so its next check fails too and
+    it schedules no further GC.
+    """
+    from vibe.cardano.storage.chain_db.chain_sel_types import ChainVar
+    from vibe.cardano.storage.chain_db.query import get_current_chain
+
+    with cdb.cdb_chain.lock:
+        if cdb.cdb_chain.read().ic_without_time.length() > get_current_chain(cdb).length():
+            return False
+        return thread_waits_in(COPY_RUNNER_THREAD, ChainVar.wait.__code__)
+
+
 def wait_for_copy_and_gc(
     imm_tip: Callable[[], Any],
     anchor: Callable[[], Any],
     slot_of: Callable[[Any], int | None],
     log: GcLog,
+    parked: Callable[[], bool],
     *,
     timeout: float = SETTLE_TIMEOUT_S,
-    stable: float = SETTLE_STABLE_S,
     poll: float = 0.01,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
@@ -152,25 +200,26 @@ def wait_for_copy_and_gc(
     current chain (``anchor``, ``getCurrentChain``'s anchor: every block
     older than the ``k`` newest is copied, so ``copyToImmutableDBRunner``
     has nothing left, Background.hs:271-285), and (b) the tip is Origin
-    (``scheduleGC' Origin = return ()``) or a ``PerformedGC`` slot is at
-    least the tip's slot (``slot_of``; the GC for the copy's tip,
-    ``scheduleGC' gcSlotNo``, Background.hs:285, has run).
+    (``scheduleGC' Origin = return ()``, :288) or a ``PerformedGC`` slot is
+    at least the tip's slot (``slot_of``; the GC for the copy's tip,
+    ``scheduleGC' gcSlotNo``, :285, has run). The copy runner's rounds
+    schedule strictly increasing slots, each the ImmutableDB tip slot after
+    its copy, so no GC can be pending after the one for the tip.
 
-    Also done when (a) holds and the last ``ScheduledGC`` slot is the last
-    ``PerformedGC`` slot (or neither was traced), unchanged for ``stable``
-    seconds: no GC is pending, and none will be scheduled for the tip. That
-    happens when the snapshot runner copied the last blocks:
-    ``snapshotRunner`` runs ``void $ copyToImmutableDB cdb``
-    (Background.hs:380) and schedules no GC, and the copy runner, finding
-    nothing left to copy, does not wake (Background.hs:273-276). The
-    VolatileDB then keeps blocks below the tip slot until the next GC.
+    Also done when (a) holds, the copy runner is parked (``parked``, see
+    :func:`copy_runner_parked`) and then the last ``ScheduledGC`` slot is the
+    last ``PerformedGC`` slot (or neither was traced): no GC is pending and
+    none will be scheduled. That happens when the snapshot runner copied the
+    last blocks: ``snapshotRunner`` runs ``void $ copyToImmutableDB cdb``
+    (:380) and schedules no GC, and the copy runner may never see them to
+    copy. (When it does see them, its round copies nothing and schedules the
+    GC for the tip, and (b) waits for it.) The VolatileDB then keeps blocks
+    below the tip slot until the next GC.
 
     Polls every ``poll`` seconds; after ``timeout`` it returns a message that
     names the unmet condition with both values.
     """
     deadline = clock() + timeout
-    stable_key: tuple[Any, ...] | None = None
-    stable_since = 0.0
     while True:
         now = clock()
         tip, anc = imm_tip(), anchor()
@@ -180,16 +229,12 @@ def wait_for_copy_and_gc(
         collected = tip_slot is None or (performed is not None and performed >= tip_slot)
         if copied and collected:
             return None
+        is_parked = copied and parked()
+        # Read after ``parked``: a parked runner's last ScheduledGC is already traced.
         last_scheduled = log.scheduled[-1] if log.scheduled else None
         last_performed = log.performed[-1] if log.performed else None
-        if copied and last_scheduled == last_performed:
-            key = (tip, len(log.scheduled), len(log.performed))
-            if key != stable_key:
-                stable_key, stable_since = key, now
-            elif now - stable_since >= stable:
-                return None
-        else:
-            stable_key = None
+        if is_parked and last_scheduled == last_performed:
+            return None
         if now >= deadline:
             unmet = []
             if not copied:
@@ -197,7 +242,8 @@ def wait_for_copy_and_gc(
             if not collected:
                 unmet.append(
                     f"PerformedGC slot {performed} is below the ImmutableDB tip slot {tip_slot}"
-                    f" (last ScheduledGC slot {last_scheduled})"
+                    f" (last ScheduledGC slot {last_scheduled}, last PerformedGC slot"
+                    f" {last_performed}, copy runner parked: {is_parked})"
                 )
             return f"copy and GC not done within {timeout} s: " + "; ".join(unmet)
         sleep(poll)
@@ -211,6 +257,8 @@ def main() -> None:
         sys.argv[4],
     )
     blocks_per_file = int(sys.argv[5]) if len(sys.argv) > 5 else None
+    if mode == "finish" and blocks_per_file is None:
+        sys.exit("finish needs <VolatileDB blocks per file>: it sets cdbsGcDelay 0")
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
     # The node logs at INFO (node/__main__.py); the trace is an INFO line.
     logging.getLogger("vibe.cardano.node.chain_db_trace").setLevel(logging.INFO)
@@ -246,6 +294,10 @@ def main() -> None:
         )
 
     gc_log = GcLog()
+    # Only ``finish`` records the GC events: ``run`` keeps the node's tracer alone.
+    tracer = node_chain_db_tracer()
+    if mode == "finish":
+        tracer = gc_log.tracer(tracer)
     with with_registry() as reg:
         chain_db, _args = cdo.open_chain_db(
             reg,
@@ -255,9 +307,7 @@ def main() -> None:
             mk_has_fs,
             storage,
             snapshot_delay_rng=random.Random(0),
-            def_args=cdo.update_chain_db_defaults(
-                defaults, tracer=gc_log.tracer(node_chain_db_tracer())
-            ),
+            def_args=cdo.update_chain_db_defaults(defaults, tracer=tracer),
             customise=cdo.maybe_validate_all(False),
         )
         tip = chain_db.get_tip_point()
@@ -276,12 +326,13 @@ def main() -> None:
 
         asyncio.run(add_all())
         if mode == "finish":
-            imm_db = get_env(chain_db.handle, lambda env: env.cdb_immutable_db)
+            cdb = get_env(chain_db.handle, lambda env: env)
             unmet = wait_for_copy_and_gc(
-                lambda: imm_get_tip_point(imm_db),
+                lambda: imm_get_tip_point(cdb.cdb_immutable_db),
                 lambda: chain_db.get_current_chain().anchor_point(),
                 lambda pt: None if isinstance(pt, Origin) else pt.slot,
                 gc_log,
+                lambda: copy_runner_parked(cdb),
             )
             if unmet is not None:
                 os.write(2, (unmet + "\n").encode())
