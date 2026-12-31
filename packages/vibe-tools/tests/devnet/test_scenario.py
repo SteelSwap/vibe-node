@@ -742,12 +742,36 @@ def _conn(port: int) -> dict[str, Any]:
     return {"connectionId": f"127.0.0.1:3103 127.0.0.1:{port}"}
 
 
-def _etl(port: int, rt: float) -> str:
+#: The ``show`` 11.2.4 traces for the staller's drop, measured on the devnet
+#: (M7.0.16b smoke), with the era list cut to two of its eight entries: the
+#: protocol proxy carries its type arguments (Limits.hs:58-78).
+ETL_CHAINSYNC = (
+    "ExceededTimeLimit (ChainSync (Header (HardForkBlock (': * ByronBlock (': * (ShelleyBlock"
+    " (Praos StandardCrypto) ConwayEra) ('[] *))))) (Tip HardForkBlock (': * ByronBlock (': *"
+    " (ShelleyBlock (Praos StandardCrypto) ConwayEra) ('[] *))))) ServerHasAgency"
+    " (SingNext SingCanAwait)"
+)
+
+
+def _etl(port: int, rt: float, exception: str = ETL_CHAINSYNC) -> str:
     return _line(rt, "Net.Mux.Remote.ExceptionExit", {
         "kind": "MuxTrace", "bearer": _conn(port),
         "event": {"kind": "Mux.TraceExceptionExit", "miniProtocolNum": "MiniProtocolNum 2",
-                  "exception": "ExceededTimeLimit (ChainSync) ServerAgency (SingNext SingCanAwait)"},
+                  "exception": exception},
     }, "Notice")  # fmt: skip
+
+
+def test_limit_failure_reads_the_traced_show() -> None:
+    """The protocol proxy nests its type arguments; agency and state follow it."""
+    assert S.limit_failure(ETL_CHAINSYNC) == (
+        "ChainSync", "ServerHasAgency", "SingNext SingCanAwait")  # fmt: skip
+    assert S.limit_failure("ExceededTimeLimit (BlockFetch) ServerHasAgency (SingBusy)") == (
+        "BlockFetch", "ServerHasAgency", "SingBusy")  # fmt: skip
+    assert S.limit_failure("ExceededSizeLimit (KeepAlive) ClientHasAgency (SingClient)") == (
+        "KeepAlive", "ClientHasAgency", "SingClient")  # fmt: skip
+    # An unclosed proxy (a cut line) is not read as a protocol.
+    assert S.limit_failure("ExceededTimeLimit (ChainSync (Header") is None
+    assert S.limit_failure("DensityTooLow") is None
 
 
 def _loe(rt: float, enabled: bool = True) -> str:
@@ -827,7 +851,7 @@ def test_parse_trace_attributes_lines_to_peers() -> None:
     assert e["ns"] == "Net.Mux.Remote.ExceptionExit" and e["rt"] == 12.5
     assert (e["protocol"], e["agency"], e["state"]) == (
         "ChainSync",
-        "ServerAgency",
+        "ServerHasAgency",
         "SingNext SingCanAwait",
     )
     hon = f["peers"]["honest"]
@@ -1003,10 +1027,7 @@ def test_a_limit_in_another_protocol_does_not_satisfy_the_staller(tmp_path: Path
     """J6: the staller's limit is StNext CanAwait (TimeLimits.hs:63-64)."""
     doc = _doc()
     doc["peer"][1]["expect"].update(protocol="ChainSync", state="SingNext SingCanAwait")
-    bf = _etl(3102, 12.0).replace(
-        "ExceededTimeLimit (ChainSync) ServerAgency (SingNext SingCanAwait)",
-        "ExceededTimeLimit (BlockFetch) ServerAgency (SingBusy)",
-    )
+    bf = _etl(3102, 12.0, "ExceededTimeLimit (BlockFetch) ServerHasAgency (SingBusy)")
     res = _judge(tmp_path, [bf], {"staller": 12.1}, doc=doc)
     assert res["verdict"] == "fail" and "BlockFetch" in res["reason"], res["reason"]
     res = _judge(tmp_path / "b", [_etl(3102, 12.0)], {"staller": 12.1}, doc=doc)
@@ -1084,14 +1105,34 @@ def test_judge_csj_bounds_honest_downloads() -> None:
     peers["honest2"]["jump_results"] = {"AcceptedJump": 2}
     peers["honest"]["downloaded"] = [[s, f"h{s}"] for s in range(0, 100, 5)]
     peers["honest2"]["downloaded"] = [[s, f"h{s}"] for s in range(0, 30, 5)]  # 6 twice
-    r = S.judge_csj(sc, {"peers": peers}, tip_slot=200)
+    ns = {"Consensus.CSJ.InitializedAsDynamo": 1}
+    r = S.judge_csj(sc, {"peers": peers, "namespaces": ns}, tip_slot=200)
     assert r["verdict"] == "pass" and r["downloads"] == 26 and r["distinct"] == 20
     # The stricter per-peer diagnostic is recorded, not judged.
     assert r["per_peer"]["honest2"] == {"downloads": 6, "distinct": 6, "also_from_another": 6}
     assert r["per_peer"]["honest"]["also_from_another"] == 6
     peers["honest3"]["downloaded"] = [[s, f"h{s}"] for s in range(0, 100, 5)]
-    r = S.judge_csj(sc, {"peers": peers}, tip_slot=200)
+    r = S.judge_csj(sc, {"peers": peers, "namespaces": ns}, tip_slot=200)
     assert r["verdict"] == "fail" and r["checks"]["headers_once"] is False
+
+
+def test_judge_csj_counts_a_line_naming_two_peers_once() -> None:
+    """A NoLongerDynamo names the old dynamo and its newDynamo (11.2.4's trace,
+    measured in the M7.0.16b smoke): the event happened once.
+    """
+    doc = _doc(expect={"csj": {"dynamo": True}}, victim={"genesis": {"EnableCSJ": True}},
+               judge_by_s=0)  # fmt: skip
+    doc["peer"].append(dict(doc["peer"][0], name="honest2"))
+    doc["peer"][1] = dict(doc["peer"][0], name="honest3")
+    sc = S.Scenario.of_doc(doc)
+    lines = [
+        _line(1.0, "Consensus.CSJ.InitializedAsDynamo", {"peer": _conn(3101)}, "Debug"),
+        _line(2.0, "Consensus.CSJ.NoLongerDynamo", {"kind": "NoLongerDynamo",
+              "newDynamo": _conn(3102), "peer": _conn(3101)}, "Debug"),
+    ]  # fmt: skip
+    f = S.parse_trace("\n".join(lines), {"honest": 3101, "honest2": 3102, "honest3": 3103}, T0)
+    r = S.judge_csj(sc, f, tip_slot=None)
+    assert r["events"]["NoLongerDynamo"] == 1 and r["events"]["InitializedAsDynamo"] == 1
 
 
 # ---------------------------------------------------------------------------
