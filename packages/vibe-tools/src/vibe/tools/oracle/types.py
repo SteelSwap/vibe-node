@@ -71,8 +71,8 @@ __all__ = [
 Era = Literal["byron", "shelley", "allegra", "mary", "alonzo", "babbage", "conway", "dijkstra"]
 """Cardano eras by their ledger names (``Ouroboros.Consensus.Cardano.Block``)."""
 
-DevnetProfile = Literal["conway", "conway-experimental", "testnet-default"]
-"""Devnet profiles of m7.0.6 (rework plan §2.4, decision D1)."""
+DevnetProfile = Literal["conway", "conway-experimental", "testnet-default", "conway-k10"]
+"""Devnet profiles of m7.0.6 (rework plan §2.4, decision D1) and M7.0.6d's ``conway-k10``."""
 
 
 # ---------------------------------------------------------------------------

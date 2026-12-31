@@ -66,19 +66,28 @@ node loads keys only from the `--shelley-*` flags.
 
 ## Profiles
 
-All three profiles start from `cardano-testnet create-env --num-pool-nodes 3
---testnet-magic 42`, using the 11.2.4 defaults: epoch length 500 slots, slot length
+Every profile starts from `cardano-testnet create-env --num-pool-nodes 3
+--testnet-magic 42`. The first three use the 11.2.4 defaults: epoch length 500 slots, slot length
 0.1 s, active slot coefficient 0.05, and security parameter k = 5 in both the
 Shelley and the Byron genesis (measured on the 11.2.4 binary; `init_env.py`
 records it as `security_param` in `devnet.json`). Left as it is, that output is a Dijkstra
-(protocol version 12) chain from epoch 0. Two of the profiles patch it back to
+(protocol version 12) chain from epoch 0. Three of the profiles patch it back to
 Conway, the era the node is being repaired to (`scripts/init_env.py`).
+Select one with `devnet-run --profile P` (the `PROFILE` the scripts and
+compose read; `devnet.json` records it).
 
 | Profile | Patches | Header protocol version | Use |
 |---|---|---|---|
 | `conway` (default) | drop `TestDijkstraHardForkAtEpoch` and the Dijkstra genesis; `ExperimentalHardForksEnabled: false`; Shelley genesis `protocolVersion` 10.0 (hash recomputed) | 11.6, like preview and mainnet nodes | repair verification; the claim run |
 | `conway-experimental` | drop `TestDijkstraHardForkAtEpoch` only (11.2.4 requires the Dijkstra genesis whenever experimental hard forks are on); `ExperimentalHardForksEnabled: true`; Shelley genesis `protocolVersion` 10.0 | 12.0 on a Conway ledger | vibe's handling of the experimental flag |
 | `testnet-default` | none | 12.0 (Dijkstra) | informational: what the next upgrade needs |
+| `conway-k10` (P2, M7.0.6d) | the `conway` patches, on create-env `--epoch-length 500 --slot-length 0.1 --active-slots-coeff 0.1` with k = 10 in both genesis files (both hashes recomputed, as `--security-param`) | 11.6 | long devnet runs that must not halt (see "Stall-rate soak") |
+
+`conway` stays the default and byte for byte what it was: the frozen vectors
+(`tests/conformance/vectors/ledger/devnet-conway/`) and every fixture built on
+it depend on it. `conway-k10` fixes its four values: `DEVNET_INIT_ARGS` may
+repeat them but `init_env.py` refuses a different k, f, epoch or slot length
+with it (use `conway` and the knobs for another candidate).
 
 With k = 5 the Praos windows fit inside the 500-slot epoch at every useful
 active slot coefficient: the randomness stabilisation window is 4k/f slots in
@@ -92,7 +101,18 @@ the chain halts for good. With two of the three pools forging (one third of
 the stake each, pool 3 offline) the model rate is p·q^L per slot, with p = 1 -
 (1-f)^(2/3) and L = 3k/f: 0.042 halts an hour on `conway` (one per 24 h on
 average), 0.071 at f = 0.2 and 0.013 at f = 0.5. A single pool alone halts
-about 3.6 times an hour. "Stall-rate soak" below measures it.
+about 3.6 times an hour. "Stall-rate soak" below measures it: `conway`
+halts about 0.03 times an hour, `conway-k10` about 1.4e-6 times, with the
+same 300-slot horizon.
+
+What is built for k = 5 and f = 0.05 refuses `conway-k10` instead of running
+on it: the `smoke`, `n1` and `m789-submit` batteries `require` `profile =
+"conway"` and `security_param = 5` (every step is void, `env mismatch: ...`),
+`chaindb_capture.sh` needs `--profile conway` and checks k and f, and the
+fixture generators that call `init_env.py --profile conway`
+(`tx_block_chain.py`, `fork_chains.py`, `genesis_staking_chain.py`) check the
+environment they made with `init_env.require_env`. A frozen fixture of
+another profile needs its own generator run.
 
 The header protocol version comes from the node, not the genesis.
 `cardanoProtocolVersion` is 12.0 when `ExperimentalHardForksEnabled` is on and
@@ -139,14 +159,15 @@ Blake2b-256 of the canonical JSON rendering (`readGenesisData`,
 (its test checks it against create-env's own hash). `devnet.json` records
 `security_param` and `byron_security_param`.
 
-It is a measurement knob for candidate profiles. The committed profiles keep
-k = 5, and so do the batteries and fixtures that `require` it. Byron k also
-sets the ImmutableDB chunk size (10k slots), so another k moves the chunk
-boundaries too.
+It is a measurement knob for candidate profiles. `conway-k10` sets k = 10;
+the other committed profiles keep k = 5, and so do the batteries and fixtures
+that `require` it. Byron k also sets the ImmutableDB chunk size (10k slots:
+100 on `conway-k10`, 50 at k = 5), so another k moves the chunk boundaries
+too.
 
 ```bash
-# The stall-rate candidate P2: k = 10, f = 0.1 (3k/f and 4k/f stay 300 and 400).
-DEVNET_INIT_ARGS='--security-param 10 --active-slots-coeff 0.1'
+# A candidate beside conway-k10, as scratch parameters (3k/f = 300 again):
+DEVNET_INIT_ARGS='--security-param 20 --active-slots-coeff 0.2'
 ```
 
 ### Era triggers (`--era-trigger ERA=EPOCH`)
@@ -2853,9 +2874,12 @@ measurements:
 ```bash
 infra/devnet/devnet-run --purpose "stall soak" --duration 3h \
     -- env SOAK_SECONDS=10500 infra/devnet/scripts/stall_soak.sh
-# A candidate profile, as scratch parameters only:
-infra/devnet/devnet-run --purpose "stall soak P2" --duration 3h \
-    -- env SOAK_SECONDS=10500 DEVNET_INIT_ARGS='--security-param 10 --active-slots-coeff 0.1' \
+# The named profile P2:
+infra/devnet/devnet-run --purpose "stall soak P2" --duration 3h --profile conway-k10 \
+    -- env SOAK_SECONDS=10500 infra/devnet/scripts/stall_soak.sh
+# Another candidate, as scratch parameters only:
+infra/devnet/devnet-run --purpose "stall soak" --duration 3h \
+    -- env SOAK_SECONDS=10500 DEVNET_INIT_ARGS='--security-param 20 --active-slots-coeff 0.2' \
     infra/devnet/scripts/stall_soak.sh
 # The deterministic check: pause both producers right after a shared block at
 # t, unpause at t+D (one fresh devnet per D):
@@ -2886,6 +2910,32 @@ halts per hour with an exact Poisson interval, the halt rate fitted from p̂
 the fitted p. Output is under `$DEVNET_LOG_DIR/$PROJECT.stall/` (see the
 script header). `python3 -m vibe.tools.devnet.stall analyze LOG...` runs the
 same analysis over a kept compose log.
+
+**Measured (2026-12-30, commit `d48239d3`; `results/m7.0.6d/`).** Two 2.83 h
+holds per profile, the two Haskell producers only. The horizon comes from
+`ledgerViewForecastAt` (ouroboros-consensus-cardano
+`Shelley/Ledger/SupportsProtocol.hs:100-127`: the view is forecast to
+`stabilityWindow` slots past the tip, an exclusive bound), and a slot past it
+is skipped with `TraceNoLedgerView` (`getLedgerView`,
+ouroboros-consensus-diffusion `NodeKernel/Forge.hs:327-356`).
+
+| | `conway` (k = 5, f = 0.05) | `conway-k10` (k = 10, f = 0.1) |
+|---|---|---|
+| 3k/f, 4k/f, epoch | 300, 400, 500 slots (50 s) | 300, 400, 500 slots (50 s) |
+| devnet hours, blocks | 5.66 h, 7,034 | 5.66 h, 13,958 |
+| p (a slot has a leader), model | 0.0336 | 0.0678 |
+| p measured (95 %) | 0.0345 (0.0337 to 0.0353) | 0.0685 (0.0674 to 0.0696) |
+| halt rate, model | 4.2e-2 / h | 1.7e-6 / h |
+| halt rate at the measured p (95 %) | 3.29e-2 / h (2.62e-2 to 4.10e-2) | 1.40e-6 / h (1.00e-6 to 1.95e-6) |
+| halts seen | 0 (0 to 0.65 / h) | 0 (0 to 0.65 / h) |
+| leader gaps of 200+ slots, seen vs model | 7 vs 6.2 | 0 vs 0.01 |
+
+Coverage was 1.0 on every producer (no unchecked slot), and the gap counts
+follow the model at every length. The pause check on `conway` (D = 150 three
+times, D = 320 three times) recovered at D ≤ L and halted at D > L each time,
+and the two kept-log halts of earlier runs traced exactly the predicted
+`NoLedgerView` count. The halt-rate re-measure of the VNODE-806 baseline on
+`conway-k10` is a separate follow-up.
 
 ## Files
 

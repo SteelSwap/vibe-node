@@ -92,6 +92,26 @@ CHECKPOINTS = (750, 1250)
 LOCAL_CHAIN_SYNC = 5
 EXUNITS = "(10000000, 100000)"
 
+#: The ``conway`` values this script's constants assume (k = 5, f = 0.05,
+#: 500-slot epochs). Checked on the environment it generates
+#: (``init_env.require_env``), so a changed profile stops the run before it
+#: forges anything, never a silent run with another k or f.
+CONWAY_ENV = {
+    "profile": "conway",
+    "security_param": K,
+    "active_slots_coeff": 0.05,
+    "epoch_length": 500,
+}
+
+
+def require_conway_env(env: Path) -> None:
+    """Refuse an environment that is not the ``conway`` profile's k = 5, f = 0.05."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import init_env  # noqa: PLC0415  (the tree's copy, beside this script)
+
+    init_env.require_env(env, CONWAY_ENV, "tx_block_chain")
+
+
 #: Plutus scripts as text-envelope ``cborHex``: the CBOR byte string around the
 #: ``PlutusBinary`` (itself the CBOR byte string around the flat program, as
 #: ``uplc.tools.flatten`` writes it and vibe.tools.oracle.utxos_phase2_vectors
@@ -660,6 +680,7 @@ def main() -> int:
     env = out / "env"
     env.mkdir(parents=True, exist_ok=True)
     corpus.run("python3", "/opt/devnet/init_env.py", "--profile", "conway", "--out", str(env))
+    require_conway_env(env)
     config = env / "configuration.yaml"
     chain_db = out / "chain-db"
     try:

@@ -6,9 +6,10 @@
 #   infra/devnet/devnet-run --purpose "stall soak" --duration 3h \
 #       -- env SOAK_SECONDS=10500 infra/devnet/scripts/stall_soak.sh
 #
-# A candidate profile is a measurement parameter, never a committed profile:
+# The named profile P2 (k = 10, f = 0.1) is devnet-run's --profile conway-k10;
+# any other candidate is a measurement parameter, never a committed profile:
 #
-#   ... -- env SOAK_SECONDS=10500 DEVNET_INIT_ARGS='--security-param 10 --active-slots-coeff 0.1' \
+#   ... -- env SOAK_SECONDS=10500 DEVNET_INIT_ARGS='--security-param 20 --active-slots-coeff 0.2' \
 #       infra/devnet/scripts/stall_soak.sh
 #
 # The deterministic check of the halt rule (both producers docker-paused right

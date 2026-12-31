@@ -35,6 +35,7 @@ import argparse
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 PREFIX_SLOTS = 300
@@ -49,6 +50,25 @@ FORKS: dict[str, tuple[int, ...]] = {
     "p23": (2, 3),
 }
 """Fork name -> the pools whose credentials forge it after the prefix."""
+
+#: The ``conway`` values this script's constants assume (k = 5, f = 0.05,
+#: 500-slot epochs). Checked on the environment it generates
+#: (``init_env.require_env``), so a changed profile stops the run before it
+#: forges anything, never a silent run with another k or f.
+CONWAY_ENV = {
+    "profile": "conway",
+    "security_param": 5,
+    "active_slots_coeff": 0.05,
+    "epoch_length": 500,
+}
+
+
+def require_conway_env(env: Path) -> None:
+    """Refuse an environment that is not the ``conway`` profile's k = 5, f = 0.05."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import init_env  # noqa: PLC0415  (the tree's copy, beside this script)
+
+    init_env.require_env(env, CONWAY_ENV, "fork_chains")
 
 
 def run(*argv: str) -> str:
@@ -87,6 +107,7 @@ def main() -> int:
     env = out / "env"
     env.mkdir(parents=True, exist_ok=True)
     run("python3", "/opt/devnet/init_env.py", "--profile", "conway", "--out", str(env))
+    require_conway_env(env)
     config = env / "configuration.yaml"
     work = out / "work"
     shutil.rmtree(work, ignore_errors=True)

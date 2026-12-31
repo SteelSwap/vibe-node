@@ -54,7 +54,13 @@ set -euo pipefail
 
 : "${PROJECT:?run through infra/devnet/devnet-run}" "${PROFILE:?}" "${DEVNET_LOG_DIR:?}"
 : "${HASKELL_IMAGE:?run through infra/devnet/devnet-run}"
-[ "$PROFILE" = conway ] || { echo "chaindb_capture: needs --profile conway" >&2; exit 2; }
+# The partitions and the heal wait are sized for k = 5 and f = 0.05: any other
+# profile (conway-k10 included) is refused here, and another k or f through
+# DEVNET_INIT_ARGS after bring-up.
+[ "$PROFILE" = conway ] || {
+    echo "chaindb_capture: needs --profile conway (k = 5, f = 0.05), not $PROFILE" >&2
+    exit 2
+}
 ROUNDS="${ROUNDS:-3}"
 WARMUP_BLOCKS="${WARMUP_BLOCKS:-3}"
 PARTITION_SECONDS="${PARTITION_SECONDS:-15}"
@@ -114,6 +120,7 @@ META="$("${C[@]}" --profile probe run --rm --no-deps --entrypoint cat probe /env
 printf '%s\n' "$META" >"$OUT/devnet.json"
 MAGIC="$(py 'a[0]["testnet_magic"]' "$META")"
 [ "$(py 'a[0]["security_param"]' "$META")" = 5 ] || fail "expected k = 5 ($META)"
+[ "$(py 'a[0]["active_slots_coeff"]' "$META")" = 0.05 ] || fail "expected f = 0.05 ($META)"
 "${C[@]}" up -d haskell-node-1 haskell-node-2
 event up
 deadline=$((SECONDS + 600))

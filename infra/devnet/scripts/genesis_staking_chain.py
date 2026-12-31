@@ -57,6 +57,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 CHAIN_SLOTS = 450
@@ -64,6 +65,25 @@ CHAIN_SLOTS = 450
 which holds the blocks more than k = 5 behind the tip: at f = 0.05 a 120-slot run
 (about six blocks) can leave it empty, as the first devnet run did."""
 POOL_FUNDS = 2_000_000_000_000
+
+#: The ``conway`` values this script's constants assume (k = 5, f = 0.05,
+#: 500-slot epochs). Checked on the environment it generates
+#: (``init_env.require_env``), so a changed profile stops the run before it
+#: forges anything, never a silent run with another k or f.
+CONWAY_ENV = {
+    "profile": "conway",
+    "security_param": 5,
+    "active_slots_coeff": 0.05,
+    "epoch_length": 500,
+}
+
+
+def require_conway_env(env: Path) -> None:
+    """Refuse an environment that is not the ``conway`` profile's k = 5, f = 0.05."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import init_env  # noqa: PLC0415  (the tree's copy, beside this script)
+
+    init_env.require_env(env, CONWAY_ENV, "genesis_staking_chain")
 
 
 def run(*argv: str) -> str:
@@ -202,6 +222,7 @@ def main() -> int:
     env = out / "env"
     env.mkdir(parents=True, exist_ok=True)
     run("python3", "/opt/devnet/init_env.py", "--profile", "conway", "--out", str(env))
+    require_conway_env(env)
     config = env / "configuration.yaml"
     content = legacy_genesis(env)
     creds = []

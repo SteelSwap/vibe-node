@@ -207,6 +207,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.6d"
+slug = "devnet-stall-rate"
+session = "S0b"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.7"
 slug = "tip-monitor"
 session = "S0b"

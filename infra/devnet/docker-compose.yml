@@ -6,7 +6,8 @@
 # side, so set no container_name, fixed subnet or published port here.
 #
 # PROFILE selects the environment profile: conway (default),
-# conway-experimental or testnet-default (infra/devnet/scripts/init_env.py).
+# conway-experimental, testnet-default or conway-k10 (k = 10, f = 0.1;
+# infra/devnet/scripts/init_env.py).
 # No host ports are published: everything talks on the compose network.
 # The tip monitor reaches each node it follows over a network of its own as
 # well (tipmon-*, alias tipmon-<service>), so a partition that takes a node off

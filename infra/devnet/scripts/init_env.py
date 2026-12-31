@@ -31,8 +31,19 @@ patch that output (rework plan §2.4, decision D1):
   test hard-fork epoch, Dijkstra starts only on a protocol-version-12 update.
 * ``testnet-default``: cardano-testnet's output unpatched (informational only;
   expected to fail until the upgrade track).
+* ``conway-k10`` (the M7.0.6d profile P2, VNODE-809): the ``conway`` patches
+  on an environment made with k = 10 and f = 0.1. create-env gets
+  ``--epoch-length 500 --slot-length 0.1 --active-slots-coeff 0.1`` (500 and
+  0.1 are its own defaults, given so the profile does not move with them,
+  Testnet/Start/Types.hs:303-309), and the security parameter below sets k =
+  10 in both genesis files and recomputes both hashes. 3k/f and 4k/f stay 300
+  and 400 slots and an epoch stays 50 s, as on ``conway``, while the measured
+  halt rate of the two-producer devnet falls from about 0.03 an hour to about
+  1.4e-6 (infra/devnet/README.md, "Profiles"). The ``conway`` profile and its
+  frozen vectors are unchanged. The profile's values are fixed:
+  ``DEVNET_INIT_ARGS`` may repeat them but not change them.
 
-All three profiles rewrite the topologies from cardano-testnet's 127.0.0.1
+Every profile rewrites the topologies from cardano-testnet's 127.0.0.1
 ports to the compose service names, and restrict key file permissions.
 
 Two KES knobs (M7.3.10, for the CPH-14/FORGE-5 devnet run) set the Shelley
@@ -82,9 +93,15 @@ Genesis/Data.hs:165-181; ``canonical_json`` below). Byron k is a ``BlockCount``
 read as an Int54 (Data.hs:100), Shelley k a ``NonZero Word64`` (Genesis.hs:312),
 so 0 is refused. Byron k also sets the ImmutableDB chunk size (10k slots, the
 Byron ``kEpochSlots`` the HFC's first era gives the chunk info), so a run with
-another k has other chunk boundaries. It is a measurement knob for candidate
-profiles (the stall-rate soak, ``scripts/stall_soak.sh``); the committed
-profiles keep k = 5.
+another k has other chunk boundaries (100 slots on ``conway-k10``, 50 at k =
+5). It is a measurement knob for candidate profiles (the stall-rate soak,
+``scripts/stall_soak.sh``); ``conway-k10`` sets it to 10 and the other
+committed profiles keep k = 5.
+
+Scripts and batteries built for k = 5 and f = 0.05 refuse another
+environment: the batteries through ``requires`` (``security_param``, ``f``,
+``profile``), the fixture scripts that call this one with ``--profile conway``
+through :func:`require_env`.
 
 Era triggers (``--era-trigger ERA=EPOCH``, repeatable; M7.3.12, M7.3.15,
 M7.8.13). cardano-testnet forks every era at epoch 0
@@ -140,7 +157,20 @@ import subprocess
 import sys
 from pathlib import Path
 
-PROFILES = ("conway", "conway-experimental", "testnet-default")
+PROFILES = ("conway", "conway-experimental", "testnet-default", "conway-k10")
+#: The patch set of a profile that reuses another's (``apply_profile``).
+PROFILE_PATCHES = {"conway-k10": "conway"}
+#: The parameters a named profile fixes, by ``init_env.py`` option (argparse
+#: dest). ``conway-k10`` is the M7.0.6d profile P2 (Elder's decision of
+#: 2026-12-30): k = 10, f = 0.1, 500-slot epochs of 0.1 s.
+PROFILE_PARAMS: dict[str, dict[str, float | int]] = {
+    "conway-k10": {
+        "epoch_length": 500,
+        "slot_length": 0.1,
+        "active_slots_coeff": 0.1,
+        "security_param": 10,
+    },
+}
 NODE_PORT = 3001
 # Pool i of cardano-testnet runs as this compose service. Pool 3 is vibe-node.
 SERVICES = {1: "haskell-node-1", 2: "haskell-node-2", 3: "vibe-node"}
@@ -149,6 +179,7 @@ EXPECTED_HEADER_PV = {
     "conway": [11, 6],
     "conway-experimental": [12, 0],
     "testnet-default": [12, 0],
+    "conway-k10": [11, 6],
 }
 
 
@@ -270,6 +301,7 @@ def create_env(out: Path, args: argparse.Namespace) -> None:
 
 def apply_profile(out: Path, profile: str) -> None:
     """Patch cardano-testnet's output into ``profile``."""
+    profile = PROFILE_PATCHES.get(profile, profile)
     cfg_path = out / "configuration.yaml"  # JSON content, v2 schema
     cfg = json.loads(cfg_path.read_text())
     if profile != "testnet-default":
@@ -401,6 +433,42 @@ def apply_security_param(out: Path, k: int | None) -> None:
     cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
 
 
+def apply_profile_params(args: argparse.Namespace) -> str | None:
+    """Fill in the parameters ``args.profile`` fixes; the refusal text if an option changes one."""
+    for dest, value in PROFILE_PARAMS.get(args.profile, {}).items():
+        given = getattr(args, dest)
+        if given is not None and float(given) != float(value):
+            flag = "--" + dest.replace("_", "-")
+            return (
+                f"--profile {args.profile} fixes {flag} {value}, not {given} "
+                "(use --profile conway with the knob for another value)"
+            )
+        setattr(args, dest, value)
+    return None
+
+
+def require_env(out: Path, want: dict[str, object], who: str) -> None:
+    """Refuse (SystemExit) an environment whose ``devnet.json`` differs from ``want``.
+
+    For the scripts whose constants assume one profile's values (k = 5 and
+    f = 0.05 of ``conway``): they call it after generating their environment,
+    so a changed profile stops them before they run, never silently.
+    """
+    meta = json.loads((out / "devnet.json").read_text())
+    bad = [
+        f"{key} wants {value}, the environment has {meta.get(key, 'none')}"
+        for key, value in want.items()
+        if meta.get(key) is None
+        or (
+            float(meta[key]) != float(value)  # type: ignore[arg-type]
+            if isinstance(value, int | float)
+            else meta[key] != value
+        )
+    ]
+    if bad:
+        raise SystemExit(f"{who}: refused, built for {want}: " + "; ".join(bad))
+
+
 def rewrite_topologies(out: Path) -> None:
     """Point each node's local roots at the other pools' compose services."""
     for i, _service in SERVICES.items():
@@ -449,8 +517,11 @@ def main(argv: list[str] | None = None) -> int:
         help="fork into ERA at EPOCH (repeatable; eras not named fork at epoch 0)",
     )
     args = p.parse_args(argv)
+    refusal = apply_profile_params(args)
+    if refusal:
+        p.error(refusal)
     if args.era_trigger and args.profile == "testnet-default":
-        p.error("--era-trigger needs the conway or conway-experimental profile")
+        p.error("--era-trigger needs the conway, conway-experimental or conway-k10 profile")
     try:
         schedule = era_schedule(args.era_trigger)
     except ValueError as exc:
