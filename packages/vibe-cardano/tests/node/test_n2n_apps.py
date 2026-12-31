@@ -875,16 +875,18 @@ def test_tx_submission_client_relays_the_mempool_and_ends_on_terminate(registry:
 # ---------------------------------------------------------------------------
 
 
-# The peer's own thread, its overview thread, the node's mux thread and the four app threads.
-PEER_THREADS = 7
+# The peer's own thread, its overview thread, the node's mux thread, the four app threads
+# and the chain-sync client's rejectInvalidBlocks watcher (withWatcher, Client.hs:381-384).
+PEER_THREADS = 8
 
 
 def test_measure_threads_and_rss_per_peer(registry: Any) -> None:
     """Threads and RSS of 1 and of 10 connected peers, each with its four app threads.
 
     Per peer the harness also runs the peer's own thread, its overview thread and the
-    node's mux thread, so a peer adds seven threads here; on the node a connection adds
-    the four app threads and the connection's runner thread.
+    node's mux thread, and the chain-sync client runs its rejectInvalidBlocks watcher in a
+    thread of its own, so a peer adds eight threads here; on the node a connection adds
+    the four app threads, the watcher and the connection's runner thread.
     """
     node = H.Node(registry)
     trunk = H.chain(3)
@@ -902,7 +904,7 @@ def test_measure_threads_and_rss_per_peer(registry: Any) -> None:
     H.wait_until(lambda: node.handles() == {1}, 5, "peer 1 registered")
     # A peer's chain-sync handle registers before all of its app threads have started,
     # so a count taken right then can miss one under load (6.9/peer on the runner): wait
-    # until each peer's seven threads are up before measuring.
+    # until each peer's eight threads are up before measuring.
     H.wait_until(lambda: ours() == PEER_THREADS, 5, f"peer 1's {PEER_THREADS} threads")
     one_threads, one_rss = ours(), H.rss_bytes()
     for pid in range(2, 11):
