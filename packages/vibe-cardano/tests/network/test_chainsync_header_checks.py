@@ -485,10 +485,12 @@ def _forecast_range(n: int) -> Any:
 
 
 async def test_beyond_the_horizon_the_client_waits_and_resumes_when_our_chain_moves() -> None:
-    """Their header at slot 5, our ledger at Origin forecasts 3 slots: the client traces
-    ``TraceWaitingBeyondForecastHorizon 5`` and waits; we select their blocks 0-2, the
-    intersection moves to block 2 whose ledger forecasts slot 5, and the client goes on
-    (``TraceAccessingForecastHorizon 5``). Fails without M7.7.13: no ledger view was asked.
+    """Their header at slot 3 is the first past Origin's forecast range (3 slots, ``maxFor``
+    exclusive, Shelley SupportsProtocol.hs:125-127): the client traces
+    ``TraceWaitingBeyondForecastHorizon 3`` and waits; we select their blocks 0-2, the
+    intersection moves to block 2 whose ledger forecasts up to slot 5, and the client goes
+    on (``TraceAccessingForecastHorizon 3``). Fails without M7.7.13: no ledger view was
+    asked.
     """
     c = blocks(6)
     node = OurNode()
