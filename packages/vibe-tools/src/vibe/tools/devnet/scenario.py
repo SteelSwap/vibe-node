@@ -42,7 +42,19 @@ mux, CBOR and handshake code (:class:`vibe.tools.devnet.injector._Conn`):
   server does (and the injector's ``_Conn``), the next ``MsgRequestNext`` is
   answered ``MsgRollBackward`` to the intersection
   (``chainSyncServerForFollower``, MiniProtocol/ChainSync/Server.hs:98-157);
-  a rollback of depth zero is never historical (HistoricityCheck.hs:56-57);
+  a rollback of depth zero is never historical (HistoricityCheck.hs:56-57).
+  Upstream's PeerSimulator does not send that rollback (its
+  ``handlerFindIntersection`` only records the intersection, Handlers.hs:73-89,
+  and the next ``MsgRequestNext`` rolls forward), so here the victim sees
+  what it sees from a real node, with two effects upstream's tests do not
+  have: the client sets the peer's ``csLatestSlot`` to the intersection's
+  slot (ChainSync/Client.hs:1620), which the GDD reads, and calls
+  ``jgOnRollBackward`` (Client.hs:1622), which disengages an objector
+  rolled back below its bad point and a dynamo rolled back below its last
+  jump (``onRollBackward``, ChainSync/Client/Jumping.hs:527-539). After a CSJ
+  jump (a ``MsgFindIntersect`` on the dynamo's tip, Client.hs:1324-1345) the
+  rollback is to the jump point itself, so a jumper is untouched; no
+  scenario here has an objector yet;
 * block-fetch (``handlerBlockFetch`` and ``handlerSendBlocks``,
   Handlers.hs:186-215, :296-345): ``MsgStartBatch`` for a range of the
   chains, then each block once it is at or behind the block point (or the
@@ -62,7 +74,11 @@ local-root group naming every port, waits ``min_end_s`` after ``t0``, and
 judges each peer from what the servers saw and the victim's trace log
 (:func:`judge_run`, ``injector judge-scenario`` on a saved run): its
 disconnects and the exceptions the victim traced for it, the GDD, CSJ, GSM
-and LoE events, and the final tip. Nothing is forged here: the chains come
+and LoE events, and the final tip. A verdict is ``pass`` only when the
+victim did what upstream asserts, for the expected reason, under the
+scenario's settings; whenever the log shows the run did not test that
+(Genesis not judging, an option not honoured, a crash, stale chains, a tool
+error) it is ``void``, never ``pass`` or ``fail``. Nothing is forged here: the chains come
 from ``infra/devnet/scripts/block_chain.py`` (``--chains <out>``,
 ``<out>/chains.json`` and ``<out>/<name>/{env,immutable}``).
 
@@ -133,8 +149,49 @@ EXCEPTIONS = (
     "InFutureHeaderExceedsClockSkew",
 )
 ROLES = ("honest", "adversary")
+#: A scenario's ``requires`` keys (:func:`preflight`).
+REQUIREMENTS = ("tip_age_s", "gdd", "forecast_from_origin")
 CLOCKS = ("handshake", "start")
 FIELDS = ("tip", "header", "block")
+#: Our tolerance, not Haskell's: a victim traces an exception before it closes
+#: the connection, and its log's clock and the run clock are both the host's
+#: wall clock, so an exception that ends a connection is at most this far after
+#: the close the server saw.
+DROP_SLACK_S = 1.0
+#: The GSM state each event leaves the GSM in (``GsmEvent``, ouroboros-consensus
+#: 88ae3dbc ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/GSM.hs:439-456;
+#: their namespaces, tracing/Ouroboros/Consensus/Tracing/Consensus.hs:2150-2157).
+GSM_STATES = {
+    "InitializedInPreSyncing": "PreSyncing",
+    "InitializedInCaughtUp": "CaughtUp",
+    "EnterCaughtUp": "CaughtUp",
+    "LeaveCaughtUp": "PreSyncing",
+    "PreSyncingToSyncing": "Syncing",
+    "SyncingToPreSyncing": "PreSyncing",
+}
+#: The GSM states in which a reason's mechanism runs: the historicity check in
+#: PreSyncing and Syncing (``mkCheck``, ChainSync/Client/HistoricityCheck.hs:153-160);
+#: the LoP bucket (Client.hs:482-497), the GDD (Genesis/Governor.hs:129-134,
+#: :167-171) and CSJ only in Syncing. A reason not listed needs Syncing.
+ACTIVE_STATES = {"HistoricityError": ("PreSyncing", "Syncing")}
+#: The rendering of a disabled LoE in ``ChainSelectionLoEDebug``
+#: (tracing/Ouroboros/Consensus/Tracing/ChainDB.hs:795-808); an enabled one is
+#: an object (the fragment's head and anchor).
+LOE_DISABLED = "LoE is disabled"
+#: Trace namespaces only a victim with CSJ on emits: the CSJ context's events
+#: (``Consensus.CSJ``, a ``Jumping.tracer`` that exists only under
+#: ``CSJEnabled``, ChainSync/Client.hs:436-472), a jump's offer and result
+#: (``offerJump``, Client.hs:1324-1345, reached only from a ``JumpInstruction``,
+#: which ``noJumping`` never gives, Jumping.hs:275-284) and dynamo rotation
+#: (``rotateDynamo`` acts only on a dynamo, Jumping.hs:908-946).
+#: ``JumpingWaitingForNextInstruction`` and ``JumpingInstructionIs`` are traced
+#: with CSJ off too (Client.hs:1268-1271), so they are not evidence.
+CSJ_ONLY_NS = (
+    "Consensus.CSJ.",
+    "ChainSync.Client.OfferJump",
+    "ChainSync.Client.JumpResult",
+    "Consensus.DevotedBlockFetch.",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -512,11 +569,19 @@ class Entry:
 class PeerExpect:
     """What the victim must do with a peer: drop it (over one of ``reasons``,
     by ``by_s`` seconds of the run clock) or keep it for the whole run.
+
+    ``protocol`` and ``state`` pin an ``ExceededTimeLimit`` or
+    ``ExceededSizeLimit`` to the mini-protocol and state token that ``show``
+    renders (``ExceededTimeLimit (ChainSync) ServerAgency (SingNext SingCanAwait)``,
+    ouroboros-network f4bf3dd0 ouroboros-network/api/lib/Ouroboros/Network/Protocol/Limits.hs:58-78):
+    a limit hit in another protocol or state is another reason.
     """
 
     disconnect: bool = False
     reasons: tuple[str, ...] = ()
     by_s: float | None = None
+    protocol: str | None = None
+    state: str | None = None
 
 
 @dataclass(frozen=True)
@@ -537,7 +602,8 @@ class PeerSpec:
     #: ``False``: once the victim has dropped it, the peer closes every new
     #: connection at once. Upstream's simulated peers stay gone once killed
     #: (``startNode``, consensus-diffusion test PeerSimulator/Run.hs:416-417);
-    #: a real victim re-dials its local roots.
+    #: a real victim re-dials its local roots. A scenario file's adversaries
+    #: default to ``False``, its honest peers to ``True`` (:func:`_peer`).
     reconnect: bool = True
 
 
@@ -664,8 +730,10 @@ class Scenario:
                         f"{n}: peer {p.name}: reason {r!r} (one of {', '.join(EXCEPTIONS)})"
                     )
         for k in self.requires:
-            if k not in ("tip_age_s", "gdd"):
-                raise ValueError(f"{n}: unknown requirement {k!r} (tip_age_s, gdd)")
+            if k not in REQUIREMENTS:
+                raise ValueError(f"{n}: unknown requirement {k!r} ({', '.join(REQUIREMENTS)})")
+        for name in self.requires.get("forecast_from_origin") or ():
+            self.peer(name)
 
     # -- resolving against the chains ------------------------------------------
 
@@ -695,11 +763,17 @@ class Scenario:
             out[p.name] = tl
         if self.expect_tip:
             self.tip_block(chains)
-        if self.csj_on and "CSJJumpSize" in self.genesis:
+        if self.csj_on:
+            # Also the default, 2 * 2160: a jump past the forecast range blocks
+            # syncing (Node/Genesis.hs:177-182), which a devnet's small k
+            # reaches at once.
             sw = chains.stability_window
             if self.jump_size > sw:
                 raise ValueError(
-                    f"{self.name}: CSJJumpSize {self.jump_size} is past the chain's 3k/f = {sw} slots"
+                    f"{self.name}: CSJJumpSize {self.jump_size}"
+                    + ("" if "CSJJumpSize" in self.genesis else " (the default)")
+                    + f" is past the chain's 3k/f = {sw} slots (Genesis.hs:177-182): set "
+                    "CSJJumpSize or EnableCSJ = false"
                 )
         return out
 
@@ -749,6 +823,13 @@ class Scenario:
             raise ValueError(f"{self.name}: expect.tip {self.expect_tip!r} needs <chain>:<ref>")
         chain, ref = self.expect_tip.split(":", 1)
         return chains.ref(chain, ref)
+
+
+def _at_tip(chains: Chains, st: NodeState) -> bool:
+    """The header point is at or past the tip point: a ``MsgRequestNext``
+    served up to it is answered ``MsgAwaitReply`` (Handlers.hs:134-136).
+    """
+    return st.header is not None and chains.is_ancestor(st.tip, st.header)
 
 
 def _nm(b: I.Block | None) -> str:
@@ -809,9 +890,17 @@ def _peer(sc: str, d: dict[str, Any]) -> PeerSpec:
         bool(x.get("disconnect", False)),
         tuple(x.get("reasons") or ()),
         None if x.get("by_s") is None else float(x["by_s"]),
+        None if x.get("protocol") is None else str(x["protocol"]),
+        None if x.get("state") is None else str(x["state"]),
     )
     if expect.reasons and not expect.disconnect:
         raise ValueError(f"{sc}: peer {name}: reasons are for an expected disconnect")
+    if (expect.protocol or expect.state) and not any(
+        r.startswith("Exceeded") for r in expect.reasons
+    ):
+        raise ValueError(
+            f"{sc}: peer {name}: protocol and state pin an ExceededTimeLimit or ExceededSizeLimit"
+        )
     return PeerSpec(
         name,
         str(d.get("chain") or ""),
@@ -819,7 +908,8 @@ def _peer(sc: str, d: dict[str, Any]) -> PeerSpec:
         tuple(entries),
         float(d.get("start_s", 0.0)),
         expect,
-        bool(d.get("reconnect", True)),
+        # An adversary dropped once stays gone, as upstream's do (Run.hs:416-417).
+        bool(d.get("reconnect", role != "adversary")),
     )
 
 
@@ -1040,9 +1130,17 @@ class ScheduledPeer:
         self._conn_ids = 0
         #: Connections the victim closed, before the run started stopping it.
         self.disconnects: list[dict[str, Any]] = []
+        #: Every connection served (not refused): its id and run time.
+        self.connects: list[dict[str, Any]] = []
         self.sent_headers: set[bytes] = set()
         self.fetched: set[bytes] = set()
-        self.counts = {k: 0 for k in ("forward", "backward", "await", "silent", "no_blocks")}
+        #: What the servers answered, and ``find_intersect`` / ``request_next``:
+        #: the chain-sync requests the victim sent (none: it never synced from it).
+        self.counts = {
+            k: 0
+            for k in ("forward", "backward", "await", "silent", "no_blocks", "find_intersect",
+                      "request_next")
+        }  # fmt: skip
         #: Set when the run stops the victim: its closes are not the victim's verdict.
         self.stopping = False
 
@@ -1104,6 +1202,7 @@ class ScheduledPeer:
             return
         conn = _ScheduledConn(self, self._conn_ids, reader, writer)
         self.connections += 1
+        self.connects.append({"conn": conn.cid, "rt": self.rt()})
         self.events.add(
             "connect", conn=conn.cid, rt=self.rt(), peer=str(writer.get_extra_info("peername"))
         )
@@ -1134,6 +1233,7 @@ class ScheduledPeer:
             "connections": self.connections,
             "handshakes": self.handshakes,
             "refused": self.refused,
+            "connects": self.connects,
             "disconnects": self.disconnects,
             "headers_sent": len(self.sent_headers),
             "blocks_fetched": len(self.fetched),
@@ -1171,6 +1271,7 @@ class _ScheduledConn(I._Conn):
             msg = await q.get()
             tag = msg[0] if isinstance(msg, list) and msg else None
             if tag == 4:  # MsgFindIntersect points (handlerFindIntersection)
+                peer.counts["find_intersect"] += 1
                 st = await self._online()
                 found = None
                 for p in msg[1]:
@@ -1190,6 +1291,7 @@ class _ScheduledConn(I._Conn):
                     found=None if found is None else _block_no(found[1]),
                 )
             elif tag == 0:  # MsgRequestNext
+                peer.counts["request_next"] += 1
                 if rollback is not None:
                     st = await self._online()
                     await self.send(I.CHAIN_SYNC, [3, rollback, _tip(st.tip)])
@@ -1359,12 +1461,60 @@ def preflight(
       intersection, the dense chain has more blocks in the Genesis window
       (3k/f slots, Ledger.hs:174) than the sparse one, and more than ``k``;
       the sparse one has a block after the window, so its density is known
-      exactly (``densityDisconnect``, Genesis/Governor.hs:399-433, :465-486).
+      exactly (``densityDisconnect``, Genesis/Governor.hs:399-433, :465-486);
+    * ``forecast_from_origin = ["<peer>", ...]``: every header the peer's
+      schedule serves has a slot below 3k/f, so the victim validates it with
+      the genesis ledger's forecast whatever its selection (the forecast from
+      a ledger at Origin ends at slot 3k/f, exclusive: ``maxFor``,
+      ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/SupportsProtocol.hs:126-127,
+      and across the Byron-to-Shelley boundary at slot 0,
+      Ouroboros/Consensus/Cardano/CanHardFork.hs:476-477); past it the client
+      waits for the selection to move (ChainSync/Client.hs:1865-1884).
+
+    Every scenario without ``tip_age_s`` is also checked for the opposite:
+    no tip it may idle at (a ``MsgAwaitReply``'s candidate tip) may be older
+    than the historicity cutoff before the run ends, or an honest peer could
+    be dropped over ``HistoricityError`` because the chains are stale
+    (Node/Genesis.hs:148-151, HistoricityCheck.hs:164-180).
 
     The notes say which scheduled blocks are still ahead of the wall clock
     (they are served at their slots' onsets).
     """
     notes: list[str] = []
+    if not sc.requires.get("tip_age_s"):
+        idle: list[tuple[float, str, I.Block]] = []
+        for p in sc.peers:
+            tl = tls[p.name]
+            tips = [st.tip for _t, st in tl if _at_tip(chains, st)]
+            if p.role == "honest":
+                tips.append(tl[-1][1].tip)
+            idle += [(chains.onset(b), p.name, b) for b in tips if b is not None]
+        if idle:
+            onset, who, b = min(idle, key=lambda x: x[0])
+            age = wall - onset + sc.min_end_s
+            if age >= HISTORICITY_CUTOFF_S:
+                return (
+                    f"{who}: its tip #{b.block_no} (slot {b.slot}) would be {age:.0f} s old by "
+                    f"the run's end, past the {HISTORICITY_CUTOFF_S} s historicity cutoff "
+                    "(Genesis.hs:148-151): the chains are stale, forge fresh ones"
+                ), notes
+            notes.append(
+                f"oldest idle tip: {who} #{b.block_no}, {age:.0f} s old at the run's end "
+                f"(cutoff {HISTORICITY_CUTOFF_S} s)"
+            )
+    for name in sc.requires.get("forecast_from_origin") or ():
+        sw = chains.stability_window
+        late = [
+            st.header for _t, st in tls[name] if st.header is not None and st.header.slot >= sw
+        ]
+        if late:
+            b = late[0]
+            return (
+                f"{name}: it serves header #{b.block_no} at slot {b.slot}, not below 3k/f = {sw}: "
+                "the victim would wait for its selection to move before validating it "
+                "(SupportsProtocol.hs:126-127, Client.hs:1865-1884)"
+            ), notes
+        notes.append(f"{name}: every header it serves is below slot 3k/f = {sw}")
     for name, need in (sc.requires.get("tip_age_s") or {}).items():
         tip = tls[sc.peer(name).name][-1][1].tip
         if tip is None:
@@ -1420,6 +1570,7 @@ _ADDR_PORT = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}:(\d{1,5})(?!\d)")
 _EXC = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(EXCEPTIONS) + r")(?![A-Za-z0-9_])")
 #: ``show`` of a ``ProtocolLimitFailure``: ``ExceededTimeLimit (<protocol>) <agency> (<state>)``
 #: (ouroboros-network f4bf3dd0 ouroboros-network/api/lib/Ouroboros/Network/Protocol/Limits.hs:58-78).
+_EMPTY_BUCKET = re.compile(r"(?<![A-Za-z0-9_])EmptyBucket(?![A-Za-z0-9_])")
 _ETL_PROTO = re.compile(r"Exceeded(?:Time|Size)Limit \((\w+)\)(?: (\w+))?(?: \(([^)]*))?")
 
 
@@ -1457,7 +1608,15 @@ def parse_trace(text: str, ports: dict[str, int], t0_wall: float | None = None) 
     tracing/Network/Mux/Tracing.hs:383-389, :495-496, :520), its downloaded
     headers (``ChainSync.Client.DownloadedHeader``), its CSJ events
     (``Consensus.CSJ.*``) and jump results. Overall: the GSM's transitions, the
-    GDD's disconnections, the LoE debug lines and the last adoption's tip.
+    GDD's disconnections, the LoE debug lines (``loe_enabled``/``loe_disabled``:
+    how many render the LoE fragment, how many :data:`LOE_DISABLED`), the
+    last adoption's tip, and ``option_lines``: how many lines only a victim
+    with an option on emits (``csj``: :data:`CSJ_ONLY_NS`; ``gdd``:
+    ``Consensus.GDD``, whose watcher runs only under ``LoEAndGDDEnabled``,
+    ouroboros-consensus-diffusion NodeKernel.hs:347-362; ``lop``: an
+    ``EmptyBucket``, the only LoP-specific trace: ``GaveLoPToken`` is traced
+    for every new best header whether the bucket is on or a dummy,
+    ChainSync/Client.hs:1986-1994, :482-497).
     """
     by_port = {p: n for n, p in ports.items()}
     pset = set(by_port)
@@ -1476,7 +1635,10 @@ def parse_trace(text: str, ports: dict[str, int], t0_wall: float | None = None) 
         "gsm": [],
         "gdd_disconnected": [],
         "loe_debug": 0,
+        "loe_enabled": 0,
+        "loe_disabled": 0,
         "loe_last": None,
+        "option_lines": {"csj": 0, "gdd": 0, "lop": 0},
         "dbf_rotations": 0,
         "tip": None,
         "namespaces": {},
@@ -1508,7 +1670,12 @@ def parse_trace(text: str, ports: dict[str, int], t0_wall: float | None = None) 
             facts["gsm"].append({"rt": rt, "event": ns.rsplit(".", 1)[1]})
         elif ns == "ChainDB.AddBlockEvent.ChainSelectionLoEDebug":
             facts["loe_debug"] += 1
-            facts["loe_last"] = data.get("loeFrag")
+            frag = data.get("loeFrag")
+            facts["loe_last"] = frag
+            if frag == LOE_DISABLED:
+                facts["loe_disabled"] += 1
+            elif isinstance(frag, dict):
+                facts["loe_enabled"] += 1
         elif ns.startswith("Consensus.DevotedBlockFetch."):
             facts["dbf_rotations"] += 1
         elif ns.startswith("ChainDB.AddBlockEvent.") and ns.rsplit(".", 1)[1] in (
@@ -1517,6 +1684,12 @@ def parse_trace(text: str, ports: dict[str, int], t0_wall: float | None = None) 
         ):
             if data.get("newtip") is not None:
                 facts["tip"] = str(data.get("newtip"))
+        if ns.startswith(CSJ_ONLY_NS):
+            facts["option_lines"]["csj"] += 1
+        if ns.startswith("Consensus.GDD."):
+            facts["option_lines"]["gdd"] += 1
+        if _EMPTY_BUCKET.search(raw):
+            facts["option_lines"]["lop"] += 1
         if ns.startswith("Consensus.GDD.") and data.get("kind") == "TraceGDDDisconnected":
             facts["gdd_disconnected"].append({"rt": rt, "peers": who})
             for n in who:
@@ -1558,24 +1731,82 @@ def _worst(vs: Sequence[str]) -> str:
     return max(vs, key=lambda v: _RANK[v]) if vs else "pass"
 
 
+def _label(e: dict[str, Any]) -> str:
+    """An exception as a reason: its name, and for a protocol limit where it hit."""
+    if e.get("protocol"):
+        return f"{e['name']} ({e['protocol']}) {e.get('agency') or ''} ({e.get('state') or ''})"
+    return str(e["name"])
+
+
+def _matches(x: PeerExpect, e: dict[str, Any]) -> bool:
+    """``e`` is one of the expected reasons, in the pinned protocol and state if any."""
+    if e["name"] not in x.reasons:
+        return False
+    if e["name"].startswith("Exceeded"):
+        if x.protocol is not None and e.get("protocol") != x.protocol:
+            return False
+        if x.state is not None and e.get("state") != x.state:
+            return False
+    return True
+
+
+def first_drop_exceptions(
+    seen: dict[str, Any], excs: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The exceptions the victim traced for a peer that end its first dropped
+    connection: no later than :data:`DROP_SLACK_S` after the close the server
+    saw, and before the peer's next connection opened (a reconnection's own
+    drop is not the first one's reason).
+    """
+    drops = seen.get("disconnects") or []
+    if not drops or drops[0].get("rt") is None:
+        return []
+    first = drops[0]
+    hi = float(first["rt"]) + DROP_SLACK_S
+    later = [
+        c["rt"]
+        for c in seen.get("connects") or []
+        if c.get("rt") is not None and c.get("conn", 0) > first.get("conn", 0)
+    ]
+    if later:
+        hi = min(hi, min(later))
+    return [e for e in excs if e.get("rt") is not None and e["rt"] <= hi]
+
+
 def judge_peer(spec: PeerSpec, seen: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
-    """A peer's verdict: ``pass``/``fail``/``void`` and why."""
+    """A peer's verdict: ``pass``/``fail``/``void`` and why.
+
+    An expected reason counts only if it ends the peer's first drop
+    (:func:`first_drop_exceptions`), and a protocol limit only in the
+    protocol and state the scenario pins (:class:`PeerExpect`). An adversary
+    the victim shook hands with but never asked for headers was not tested:
+    ``void``.
+    """
     drops = seen.get("disconnects") or []
     excs = facts.get("exceptions") or []
     names = sorted({e["name"] for e in excs})
     where = sorted({e["ns"] for e in excs})
+    firsts = first_drop_exceptions(seen, excs)
+    first_labels = sorted({_label(e) for e in firsts})
+    counts = seen.get("counts") or {}
+    synced = int(counts.get("find_intersect", 0)) + int(counts.get("request_next", 0))
     out: dict[str, Any] = {
         "role": spec.role,
         "expect": {
             "disconnect": spec.expect.disconnect,
             "reasons": list(spec.expect.reasons),
             "by_s": spec.expect.by_s,
+            "protocol": spec.expect.protocol,
+            "state": spec.expect.state,
         },
         "observed": {
             "connections": seen.get("connections", 0),
             "handshakes": seen.get("handshakes", 0),
+            "chain_sync_requests": synced,
             "disconnects": len(drops),
             "first_disconnect_rt": drops[0].get("rt") if drops else None,
+            "first_drop_reasons": first_labels,
+            "first_drop_exception_rt": min((e["rt"] for e in firsts), default=None),
             "reasons": names,
             "reason_namespaces": where,
             "gdd_disconnected": facts.get("gdd_disconnected", 0),
@@ -1587,13 +1818,19 @@ def judge_peer(spec: PeerSpec, seen: dict[str, Any], facts: dict[str, Any]) -> d
     if not seen.get("handshakes"):
         out.update(verdict="void", reason="the victim never completed a handshake with this peer")
         return out
+    if spec.role == "adversary" and not synced:
+        out.update(
+            verdict="void",
+            reason="the victim shook hands but never sent it a chain-sync request: not tested",
+        )
+        return out
     x = spec.expect
     if not x.disconnect:
         if drops:
             out.update(
                 verdict="fail",
                 reason=f"the victim dropped it at {drops[0].get('rt')} s"
-                + (f" ({', '.join(names)})" if names else ""),
+                + (f" ({', '.join(first_labels)})" if first_labels else ""),
             )
         else:
             out.update(verdict="pass", reason="kept for the whole run")
@@ -1605,31 +1842,158 @@ def judge_peer(spec: PeerSpec, seen: dict[str, Any], facts: dict[str, Any]) -> d
     if x.by_s is not None and first is not None and first > x.by_s:
         out.update(verdict="fail", reason=f"dropped at {first} s, after by_s {x.by_s:g} s")
         return out
-    hit = [r for r in x.reasons if r in names]
+    hit = [e for e in firsts if _matches(x, e)]
+    want = " / ".join(x.reasons)
+    if x.protocol or x.state:
+        want += f" in {x.protocol or '*'} {x.state or '*'}"
     if x.reasons and hit:
         out.update(
-            verdict="pass", reason=f"dropped at {first} s over {hit[0]} ({', '.join(where)})"
+            verdict="pass",
+            reason=f"dropped at {first} s over {_label(hit[0])} ({hit[0]['ns']})",
         )
-    elif x.reasons and names:
+    elif x.reasons and firsts:
         out.update(
             verdict="fail",
-            reason=f"dropped at {first} s over {', '.join(names)}, not {' / '.join(x.reasons)}",
+            reason=f"dropped at {first} s over {', '.join(first_labels)}, not {want}",
         )
     elif x.reasons:
+        later = sorted({_label(e) for e in excs} - set(first_labels))
         out.update(
             verdict="void",
-            reason=f"dropped at {first} s, but no {' / '.join(x.reasons)} in its trace lines "
-            "(where 11.2.4 traces it is to be measured)",
+            reason=f"dropped at {first} s, but no {want} in its trace lines for that drop"
+            + (f" (later drops: {', '.join(later)})" if later else "")
+            + " (where 11.2.4 traces it is to be measured)",
         )
     else:
         out.update(verdict="pass", reason=f"dropped at {first} s")
     return out
 
 
+def gsm_state_at(gsm: list[dict[str, Any]], t: float) -> str | None:
+    """The GSM's state at run time ``t``: the last transition at or before it."""
+    state = None
+    for e in gsm:
+        if e.get("rt") is not None and e["rt"] > t:
+            break
+        state = GSM_STATES.get(e["event"], state)
+    return state
+
+
+def judge_genesis(
+    sc: Scenario, facts: dict[str, Any], peers: dict[str, dict[str, Any]]
+) -> tuple[list[str], dict[str, Any]]:
+    """Whether the run tested Genesis at all: ``(void reasons, record)``.
+
+    * The GSM must be where each adversary's mechanism runs
+      (:data:`ACTIVE_STATES`; Syncing, or PreSyncing too for the historicity
+      check) at that adversary's drop (its first-drop exception, else the
+      close; never dropped: ``by_s``, else ``judge_by_s``, else
+      ``min_end_s``); with no adversary, it must reach Syncing.
+    * The GSM must not be CaughtUp before ``judge_by_s``: CaughtUp switches
+      the LoE, GDD, LoP and CSJ off (Node/GSM.hs:377-405).
+    * With ``EnableLoEAndGDD`` on, a ``ChainSelectionLoEDebug`` line must
+      render an LoE fragment: a victim in PraosMode (or with the option
+      ignored) renders :data:`LOE_DISABLED` (ChainDB.hs:795-808,
+      ChainSel.hs:733).
+    """
+    gsm = facts.get("gsm") or []
+    voids: list[str] = []
+    syncing = [e["rt"] for e in gsm if e["event"] == "PreSyncingToSyncing"]
+    rec: dict[str, Any] = {
+        "first_syncing_rt": syncing[0] if syncing else None,
+        "caught_up_rts": [e["rt"] for e in gsm if GSM_STATES.get(e["event"]) == "CaughtUp"],
+        "loe_enabled_lines": facts.get("loe_enabled", 0),
+        "loe_disabled_lines": facts.get("loe_disabled", 0),
+        "at_drop": {},
+    }
+    advs = [p for p in sc.peers if p.role == "adversary" and p.expect.disconnect]
+    for p in advs:
+        obs = peers[p.name]["observed"]
+        t = obs.get("first_drop_exception_rt")
+        if t is None:
+            t = obs.get("first_disconnect_rt")
+        if t is None:
+            t = p.expect.by_s or sc.judge_by_s or sc.min_end_s
+        reasons = p.expect.reasons or ("",)
+        active = set.intersection(*(set(ACTIVE_STATES.get(r, ("Syncing",))) for r in reasons))
+        state = gsm_state_at(gsm, float(t))
+        rec["at_drop"][p.name] = {"rt": t, "gsm": state, "needs": sorted(active)}
+        if state not in active:
+            voids.append(
+                f"{p.name}: the GSM was {state or 'not traced'} at {t} s, not "
+                f"{' or '.join(sorted(active))}: Genesis was not judging it"
+            )
+    if not advs:
+        by = sc.judge_by_s or sc.min_end_s
+        if not syncing or (syncing[0] is not None and syncing[0] > by):
+            voids.append(f"the GSM did not reach Syncing by {by:g} s")
+    early = [t for t in rec["caught_up_rts"] if t is None or t < sc.judge_by_s]
+    if early:
+        voids.append(
+            f"the GSM went CaughtUp at {early[0]} s, before judge_by_s {sc.judge_by_s:g} s "
+            "(GSM.hs:377-405: LoE, GDD, LoP and CSJ off)"
+        )
+    if sc.genesis.get("EnableLoEAndGDD", True) and not facts.get("loe_enabled"):
+        voids.append(
+            "no ChainSelectionLoEDebug line renders an LoE fragment "
+            f"({facts.get('loe_disabled', 0)} say {LOE_DISABLED!r}): the victim was not in "
+            "GenesisMode with the LoE on"
+        )
+    return voids, rec
+
+
+def judge_options(sc: Scenario, facts: dict[str, Any]) -> tuple[list[str], dict[str, Any]]:
+    """Whether the log contradicts the scenario's ``LowLevelGenesisOptions``:
+    ``(void reasons, record)``. The record says, per option, what was set and
+    what evidence the log holds (open question Q7: whether the envelope's
+    ``Configuration.Consensus.LowLevelGenesisOptions`` is honoured).
+    """
+    lines = facts.get("option_lines") or {}
+    g = sc.genesis
+    csj_on = bool(g.get("EnableCSJ", True))
+    loe_on = bool(g.get("EnableLoEAndGDD", True))
+    lop_on = bool(g.get("EnableLoP", True))
+    rec: dict[str, Any] = {
+        "configured": dict(g),
+        "EnableCSJ": {"on": csj_on, "csj_only_lines": lines.get("csj", 0)},
+        "EnableLoEAndGDD": {
+            "on": loe_on,
+            "gdd_lines": lines.get("gdd", 0),
+            "loe_enabled_lines": facts.get("loe_enabled", 0),
+            "loe_disabled_lines": facts.get("loe_disabled", 0),
+        },
+        "EnableLoP": {
+            "on": lop_on,
+            "empty_bucket_lines": lines.get("lop", 0),
+            "note": "no LoP-only trace but EmptyBucket: GaveLoPToken is traced either way "
+            "(ChainSync/Client.hs:1986-1994)",
+        },
+    }
+    voids: list[str] = []
+    if not csj_on and lines.get("csj"):
+        voids.append(f"EnableCSJ = false, but {lines['csj']} CSJ-only trace lines: not honoured")
+    if not loe_on and (lines.get("gdd") or facts.get("loe_enabled")):
+        voids.append(
+            f"EnableLoEAndGDD = false, but {lines.get('gdd', 0)} Consensus.GDD lines and "
+            f"{facts.get('loe_enabled', 0)} LoE fragments: not honoured"
+        )
+    if not lop_on and lines.get("lop"):
+        voids.append(f"EnableLoP = false, but {lines['lop']} EmptyBucket lines: not honoured")
+    for k, v in rec.items():
+        if isinstance(v, dict) and "on" in v:
+            v["contradicted"] = any(r.startswith(k) for r in voids)
+    return voids, rec
+
+
 def judge_csj(sc: Scenario, facts: dict[str, Any], tip_slot: int | None) -> dict[str, Any]:
     """The CSJ checks (CSJ.hs:166-208): a dynamo, accepted jumps, and honest
     headers downloaded at most once each outside the last ``jumpSize`` slots
-    (the bound of CSJ.hs:187-190).
+    of the honest chain (the bound of CSJ.hs:187-190; ``tip_slot`` is the
+    honest trunk's tip, ``btTrunk``, CSJ.hs:226-232, not any fork's).
+
+    ``per_peer`` is a stricter diagnostic, recorded and not judged: each
+    honest peer's downloads of those headers and how many of them another
+    honest peer also sent.
     """
     peers = facts["peers"]
     honest = [p.name for p in sc.peers if p.role == "honest"]
@@ -1638,12 +2002,23 @@ def judge_csj(sc: Scenario, facts: dict[str, Any], tip_slot: int | None) -> dict
     accepted = sum(peers[n]["jump_results"].get("AcceptedJump", 0) for n in peers)
     js = sc.jump_size
     events: list[Any] = []
+    mine: dict[str, list[Any]] = {}
     for n in honest:
+        mine[n] = []
         for slot, h in peers[n]["downloaded"]:
             newer = tip_slot is not None and isinstance(slot, int) and slot + js >= tip_slot + 1
             if not newer:  # isNewerThanJumpSizeFromTip, CSJ.hs:226-232
                 events.append(h)
+                mine[n].append(h)
     distinct = len(set(events))
+    per_peer = {
+        n: {
+            "downloads": len(hs),
+            "distinct": len(set(hs)),
+            "also_from_another": len(set(hs) & {h for m in honest if m != n for h in mine[m]}),
+        }
+        for n, hs in mine.items()
+    }
     checks: dict[str, bool] = {}
     if sc.csj.get("dynamo"):
         checks["dynamo"] = csj["InitializedAsDynamo"] >= 1
@@ -1665,13 +2040,21 @@ def judge_csj(sc: Scenario, facts: dict[str, Any], tip_slot: int | None) -> dict
         "downloads": len(events),
         "distinct": distinct,
         "jump_size": js,
+        "tip_slot": tip_slot,
         "checks": checks,
+        "per_peer": per_peer,
     }
 
 
 def judge_run(sc: Scenario, d: Path) -> dict[str, Any]:
     """Judge a run directory (``run.json``, ``victim.log``, ``peers/*.events.jsonl``);
     writes and returns ``result.json``.
+
+    ``void`` (exit 2) whenever the run did not test its claim, whatever the
+    peers' verdicts: a failed preflight, the victim exiting before the run
+    stopped it, no trace, Genesis not judging (:func:`judge_genesis`), or a
+    contradicted option (:func:`judge_options`). Otherwise the worst of the
+    peers' and checks' verdicts.
     """
     run = json.loads((d / "run.json").read_text())
     if run.get("void"):
@@ -1704,16 +2087,23 @@ def judge_run(sc: Scenario, d: Path) -> dict[str, Any]:
         verdicts.append(checks["csj"]["verdict"])
         if checks["csj"]["verdict"] != "pass":
             reasons.append(f"csj: {checks['csj']['reason']}")
-    if not facts["lines"]:
-        verdicts.append("void")
-        reasons.append("no machine-format trace line in victim.log")
+    voids: list[str] = []
     if run.get("victim_exit") is not None:
-        verdicts.append("void")
-        reasons.append(f"the victim exited ({run['victim_exit']}) before the run ended")
-    verdict = _worst(verdicts)
+        voids.append(f"the victim exited ({run['victim_exit']}) before the run stopped it")
+    if not facts["lines"]:
+        voids.append("no machine-format trace line in victim.log")
+    gvoid, genesis = judge_genesis(sc, facts, peers)
+    ovoid, options = judge_options(sc, facts)
+    if facts["lines"]:
+        voids += gvoid + ovoid
+    verdict = "void" if voids else _worst(verdicts)
+    if voids:
+        reasons = [f"not tested: {v}" for v in voids] + reasons
     observed = {
         "peers": peers,
         "checks": checks,
+        "genesis": genesis,
+        "options": options,
         "gsm": facts["gsm"],
         "gdd_disconnected": facts["gdd_disconnected"],
         "loe_debug_lines": facts["loe_debug"],
@@ -1750,6 +2140,8 @@ def _result(
                     "disconnect": p.expect.disconnect,
                     "reasons": list(p.expect.reasons),
                     "by_s": p.expect.by_s,
+                    "protocol": p.expect.protocol,
+                    "state": p.expect.state,
                 }
                 for p in sc.peers
             },
@@ -1800,7 +2192,7 @@ async def run_scenario(sc: Scenario, out: Path, rc: ScenarioRunConfig) -> dict[s
     if want is not None:
         run["expect_tip"] = {"hash": want.hash.hex(), "slot": want.slot, "block_no": want.block_no}
     if sc.csj:
-        run["tip_slot"] = max(c.blocks[-1].slot for c in chains.chains.values())
+        run["tip_slot"] = csj_tip_slot(sc, chains)
     void, notes = preflight(sc, chains, tls, time.time())
     run["notes"] = notes
     if void is not None:
@@ -1875,6 +2267,20 @@ async def run_scenario(sc: Scenario, out: Path, rc: ScenarioRunConfig) -> dict[s
     return judge_run(sc, d)
 
 
+def csj_tip_slot(sc: Scenario, chains: Chains) -> int:
+    """The slot CSJ's bound counts back from: the honest trunk's tip
+    (``AF.headSlot $ btTrunk``, CSJ.hs:226-232). The expected tip's slot when
+    the scenario names one, else the tip of the first honest peer's chain;
+    never a fork's, which may end later.
+    """
+    if sc.expect_tip:
+        want = sc.tip_block(chains)
+        if want is not None:
+            return want.slot
+    honest = next(p for p in sc.peers if p.role == "honest")
+    return chains.chain(honest.chain).blocks[-1].slot
+
+
 def plan(sc: Scenario, chains: Chains) -> dict[str, Any]:
     """A scenario resolved on chains, for ``check-scenario``: every peer's steps."""
     tls = sc.resolve(chains)
@@ -1890,21 +2296,64 @@ def plan(sc: Scenario, chains: Chains) -> dict[str, Any]:
     }
 
 
+def _tool_error(exc: BaseException) -> str:
+    return f"tool error: {type(exc).__name__}: {exc}"
+
+
+def _write_void(d: Path, name: str, error: str, tb: str, *, run_json: bool) -> dict[str, Any]:
+    """A tool error's records: ``result.json`` (verdict ``void``) and, for a
+    run, ``run.json`` (kept and annotated if the run wrote one).
+    """
+    d.mkdir(parents=True, exist_ok=True)
+    if run_json:
+        rp = d / "run.json"
+        run: dict[str, Any] = {}
+        with contextlib.suppress(Exception):
+            run = json.loads(rp.read_text())
+        run.update(tool_error=error, traceback=tb)
+        run.setdefault("void", error)
+        rp.write_text(json.dumps(run, indent=1, sort_keys=True) + "\n")
+    result = {"scenario": name, "verdict": "void", "reason": error, "traceback": tb}
+    (d / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True) + "\n")
+    return result
+
+
 def main_run(a: Any) -> int:
-    """``injector run-scenario``."""
-    sc = Scenario.load(a.scenario)
-    rc = ScenarioRunConfig(chains_dir=a.chains.resolve(), node=a.node or "cardano-node",
-                           cli=a.cli or "cardano-cli", base_port=a.port)  # fmt: skip
-    res = asyncio.run(run_scenario(sc, a.out, rc))
-    print(f"{sc.name}: {res['verdict']}: {res['reason']}", flush=True)
+    """``injector run-scenario``: exit 0 pass, 1 fail, 2 void. A tool error
+    (a scenario or chain that does not load, a crash of this program) is
+    ``void`` with the error in ``run.json`` and ``result.json``: it says
+    nothing about the victim.
+    """
+    name = Path(a.scenario).stem
+    try:
+        sc = Scenario.load(a.scenario)
+        name = sc.name
+        rc = ScenarioRunConfig(chains_dir=a.chains.resolve(), node=a.node or "cardano-node",
+                               cli=a.cli or "cardano-cli", base_port=a.port)  # fmt: skip
+        res = asyncio.run(run_scenario(sc, a.out, rc))
+    except Exception as exc:
+        import traceback
+
+        res = _write_void(a.out / name, name, _tool_error(exc), traceback.format_exc(),
+                          run_json=True)  # fmt: skip
+    print(f"{name}: {res['verdict']}: {res['reason']}", flush=True)
     return {"pass": 0, "fail": 1, "void": 2}[res["verdict"]]
 
 
 def main_judge(a: Any) -> int:
-    """``injector judge-scenario``: re-judge a saved run directory."""
-    sc = Scenario.load(a.scenario)
-    res = judge_run(sc, a.run)
-    print(f"{sc.name}: {res['verdict']}: {res['reason']}", flush=True)
+    """``injector judge-scenario``: re-judge a saved run directory (a tool
+    error is ``void``, written to its ``result.json``; ``run.json`` is left alone).
+    """
+    name = Path(a.scenario).stem
+    try:
+        sc = Scenario.load(a.scenario)
+        name = sc.name
+        res = judge_run(sc, a.run)
+    except Exception as exc:
+        import traceback
+
+        res = _write_void(a.run, name, _tool_error(exc), traceback.format_exc(), run_json=False)
+    print(f"{name}: {res['verdict']}: {res['reason']}", flush=True)
     return {"pass": 0, "fail": 1, "void": 2}[res["verdict"]]
 
 

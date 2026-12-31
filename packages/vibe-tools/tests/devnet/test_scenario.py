@@ -8,6 +8,7 @@ hand (:class:`vibe.tools.devnet.scenario.ManualClock`).
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import hashlib
 import json
@@ -46,7 +47,11 @@ def _block(block_no: int, slot: int, prev: bytes | None, label: bytes) -> tuple[
 
 
 def _chain(
-    d: Path, spec: list[tuple[int, int, bytes]], parent_raw: list[bytes], volatile: int
+    d: Path,
+    spec: list[tuple[int, int, bytes]],
+    parent_raw: list[bytes],
+    volatile: int,
+    system_start: str = SYSTEM_START,
 ) -> list[bytes]:
     """Write ``d/{immutable,volatile,env}``: the blocks of ``parent_raw`` then ``spec``
     (``(block_no, slot, label)``), the last ``volatile`` of them in ``volatile/``.
@@ -70,21 +75,24 @@ def _chain(
     (d / "env").mkdir()
     (d / "env" / "shelley-genesis.json").write_text(
         json.dumps(
-            {"systemStart": SYSTEM_START, "slotLength": 0.1, "securityParam": 5,
+            {"systemStart": system_start, "slotLength": 0.1, "securityParam": 5,
              "activeSlotsCoeff": 0.05, "networkMagic": 42}
         )
     )  # fmt: skip
     return raws
 
 
-def make_chains(root: Path, fork_point: Any = "auto") -> Path:
+def make_chains(root: Path, fork_point: Any = "auto", system_start: str = SYSTEM_START) -> Path:
     """``honest``: 30 blocks at slots 1, 11, ..., 291. ``branch``: honest's first
     10, then 10 of its own at slots 105, 115, ..., 195. ``sparse``: honest's
     first 10, then 3 blocks at slots 120, 300, 500.
     """
-    honest = _chain(root / "honest", [(i, 10 * i + 1, b"h") for i in range(30)], [], 3)
-    _chain(root / "branch", [(i, 10 * i + 5, b"b") for i in range(10, 20)], honest[:10], 4)
-    _chain(root / "sparse", [(10, 120, b"s"), (11, 300, b"s"), (12, 500, b"s")], honest[:10], 2)
+    ss = system_start
+    honest = _chain(root / "honest", [(i, 10 * i + 1, b"h") for i in range(30)], [], 3, ss)
+    _chain(root / "branch", [(i, 10 * i + 5, b"b") for i in range(10, 20)], honest[:10], 4, ss)
+    _chain(
+        root / "sparse", [(10, 120, b"s"), (11, 300, b"s"), (12, 500, b"s")], honest[:10], 2, ss
+    )
     fp = I.chunk_blocks(honest[9])[0]
     point = {"slot": fp.slot, "block_no": fp.block_no, "hash": fp.hash.hex()}
     if fork_point != "auto":
@@ -190,6 +198,9 @@ def _doc(**kw: Any) -> dict[str, Any]:
         "module": "M7.0.16b",
         "min_end_s": 30,
         "judge_by_s": 20,
+        # The staller's settings: CSJ's default jump (4320 slots) is past
+        # these chains' 300-slot forecast range.
+        "victim": {"genesis": {"EnableLoP": False, "EnableCSJ": False}},
         "peer": [
             {"name": "honest", "chain": "honest", "role": "honest",
              "schedule": [{"t": 0, "tip": "tip", "header": 5, "block": 5},
@@ -252,7 +263,7 @@ def test_ramp_every_and_the_order_check(chains: S.Chains) -> None:
         (lambda d: d.update(victim={"genesis": {"EnableLoe": False}}), "LowLevelGenesisOptions"),
         (lambda d: d["peer"][1]["expect"].update(reasons=["Timeout"]), "reason 'Timeout'"),
         (lambda d: d["peer"][0].update(expect={"disconnect": True}), "cannot be expected"),
-        (lambda d: d.update(expect={"csj": {"dynamo": True}}), "at least 3 peers"),
+        (lambda d: d.update(expect={"csj": {"dynamo": True}}, victim={}), "at least 3 peers"),
         (lambda d: d.update(victim={"genesis": {"EnableCSJ": False}}, expect={"csj": {"jumps": True}}),
          "EnableCSJ = false"),
         (lambda d: d.update(judge_by_s=40), "judge_by_s <= min_end_s"),
@@ -304,6 +315,10 @@ def test_csj_jump_size_is_inside_the_forecast_window(chains: S.Chains) -> None:
     with pytest.raises(ValueError, match="3k/f = 300"):
         S.Scenario.of_doc(doc).resolve(chains)
     S.Scenario.of_doc(_doc(victim={"genesis": {"CSJJumpSize": 300}})).resolve(chains)
+    # S3: CSJ on at its default jump, 4320 slots (Genesis.hs:177-182), is checked too.
+    with pytest.raises(ValueError, match=r"CSJJumpSize 4320 \(the default\) is past"):
+        S.Scenario.of_doc(_doc(victim={"genesis": {}})).resolve(chains)
+    S.Scenario.of_doc(_doc(victim={"genesis": {"EnableCSJ": False}})).resolve(chains)
 
 
 def test_scenarios_load_from_toml_and_json(tmp_path: Path) -> None:
@@ -327,13 +342,45 @@ def test_preflight_checks_tip_age_and_the_gdd_premise(chains: S.Chains) -> None:
     doc = _doc(requires={"gdd": {"dense": "honest", "sparse": "staller"}})
     doc["peer"][1]["chain"] = "sparse"
     sc = S.Scenario.of_doc(doc)
-    void, notes = S.preflight(sc, chains, sc.resolve(chains), LATE)
+    fresh = chains.system_start + 60  # every synthetic slot has begun
+    void, notes = S.preflight(sc, chains, sc.resolve(chains), fresh)
     # Past slot 91: honest has 20 blocks before slot 392, sparse 2 and one after.
     assert void is None, notes
-    assert "honest 20 blocks, sparse 2" in notes[0]
+    assert any("honest 20 blocks, sparse 2" in n for n in notes), notes
     doc["requires"]["gdd"] = {"dense": "staller", "sparse": "honest"}
     sc = S.Scenario.of_doc(doc)
-    assert S.preflight(sc, chains, sc.resolve(chains), LATE)[0] is not None
+    assert S.preflight(sc, chains, sc.resolve(chains), fresh)[0] is not None
+
+
+def test_preflight_voids_stale_chains(chains: S.Chains) -> None:
+    """J5: a tip a peer may idle at, older than the historicity cutoff by the
+    run's end, could drop an honest peer over HistoricityError (Genesis.hs:148-151).
+    """
+    sc = S.Scenario.of_doc(_doc())
+    tls = sc.resolve(chains)
+    tip = chains.chain("honest").blocks[-1]  # the honest peer's final tip
+    edge = chains.onset(tip) + S.HISTORICITY_CUTOFF_S - sc.min_end_s
+    void, notes = S.preflight(sc, chains, tls, edge - 1)
+    assert void is None and any("oldest idle tip: honest #29" in n for n in notes), notes
+    void, _ = S.preflight(sc, chains, tls, edge)
+    assert void is not None and "historicity cutoff" in void and "honest" in void
+    # A scenario that needs an old tip is not checked for it.
+    sc = S.Scenario.of_doc(_doc(requires={"tip_age_s": {"staller": 10}}))
+    assert S.preflight(sc, chains, sc.resolve(chains), LATE)[0] is None
+
+
+def test_preflight_forecast_from_origin(chains: S.Chains) -> None:
+    """S1: a header at or past slot 3k/f waits for the selection (SupportsProtocol.hs:126-127)."""
+    doc = _doc(requires={"forecast_from_origin": ["staller"]})
+    sc = S.Scenario.of_doc(doc)  # the staller serves to fork:0, slot 91
+    void, notes = S.preflight(sc, chains, sc.resolve(chains), chains.system_start + 60)
+    assert void is None and any("below slot 3k/f = 300" in n for n in notes)
+    doc["peer"][1].update(chain="sparse", schedule=[{"t": 0, "tip": "tip", "header": "tip"}])
+    sc = S.Scenario.of_doc(doc)
+    void, _ = S.preflight(sc, chains, sc.resolve(chains), chains.system_start + 60)
+    assert void is not None and "slot 500" in void
+    with pytest.raises(ValueError, match="no peer 'nobody'"):
+        S.Scenario.of_doc(_doc(requires={"forecast_from_origin": ["nobody"]}))
 
 
 # ---------------------------------------------------------------------------
@@ -703,19 +750,41 @@ def _etl(port: int, rt: float) -> str:
     }, "Notice")  # fmt: skip
 
 
-def _run_dir(tmp: Path, lines: list[str], drops: dict[str, float], tip: str) -> Path:
+def _loe(rt: float, enabled: bool = True) -> str:
+    """A ``ChainSelectionLoEDebug`` line (Tracing/ChainDB.hs:795-808)."""
+    frag: Any = {"anchor": "origin", "head": "origin"} if enabled else S.LOE_DISABLED
+    return _line(rt, "ChainDB.AddBlockEvent.ChainSelectionLoEDebug",
+                 {"kind": "ChainSelectionLoEDebug", "curChain": {}, "loeFrag": frag}, "Debug")  # fmt: skip
+
+
+def _gsm(rt: float, event: str) -> str:
+    return _line(rt, f"Consensus.GSM.{event}", {"kind": f"GsmEvent{event}"}, "Notice")
+
+
+#: A victim in GenesisMode with the LoE on, Syncing from 0.5 s.
+GENESIS = [_gsm(-2.0, "InitializedInPreSyncing"), _gsm(0.5, "PreSyncingToSyncing"), _loe(1.0)]
+
+
+def _run_dir(
+    tmp: Path, lines: list[str], drops: dict[str, float], tip: str, genesis: bool = True,
+    **run_kw: Any,
+) -> Path:  # fmt: skip
     d = tmp / "run"
-    d.mkdir()
+    d.mkdir(parents=True)
     peers = {
         n: {"connections": 1, "handshakes": 1, "headers_sent": 3, "blocks_fetched": 3,
-            "disconnects": [{"rt": drops[n], "reason": "IncompleteReadError"}] if n in drops else []}
+            "connects": [{"conn": 1, "rt": 0.1}],
+            "counts": {"find_intersect": 1, "request_next": 4},
+            "disconnects": [{"conn": 1, "rt": drops[n], "reason": "IncompleteReadError"}]
+            if n in drops else []}
         for n in ("honest", "staller")
     }  # fmt: skip
     run = {"ports": {"honest": 3101, "staller": 3102}, "victim_port": 3103, "t0_wall": T0,
            "peers": peers, "tip": {"hash": tip, "slot": 291, "block": 29},
            "expect_tip": {"hash": "ab" * 32, "slot": 291, "block_no": 29}, "notes": []}  # fmt: skip
+    run.update(run_kw)
     (d / "run.json").write_text(json.dumps(run))
-    (d / "victim.log").write_text("\n".join(lines) + "\n")
+    (d / "victim.log").write_text("\n".join((GENESIS if genesis else []) + lines) + "\n")
     return d
 
 
@@ -794,7 +863,6 @@ def test_judge_run_passes_the_expected_drop(tmp_path: Path) -> None:
 def test_judge_run_verdicts(
     tmp_path: Path, lines: list[str], drops: dict[str, float], tip: str, verdict: str, why: str
 ) -> None:
-    lines = lines or [_line(1.0, "Consensus.GSM.EnterCaughtUp", {}, "Notice")]
     res = S.judge_run(S.Scenario.of_doc(_doc()), _run_dir(tmp_path, lines, drops, tip))
     assert res["verdict"] == verdict and why in res["reason"], res["reason"]
 
@@ -805,6 +873,203 @@ def test_a_void_preflight_is_a_void_result(tmp_path: Path) -> None:
     (d / "run.json").write_text(json.dumps({"ports": {}, "void": "too young"}))
     res = S.judge_run(S.Scenario.of_doc(_doc()), d)
     assert res["verdict"] == "void" and res["reason"] == "too young"
+
+
+def _judge(tmp: Path, lines: list[str], drops: dict[str, float], doc: dict[str, Any] | None = None,
+           **kw: Any) -> dict[str, Any]:  # fmt: skip
+    return S.judge_run(
+        S.Scenario.of_doc(doc or _doc()), _run_dir(tmp, lines, drops, "ab" * 32, **kw)
+    )
+
+
+def test_a_praos_only_log_is_void(tmp_path: Path) -> None:
+    """J1: a victim not in GenesisMode renders the LoE as disabled (ChainDB.hs:795-808)."""
+    lines = [_gsm(-2.0, "InitializedInPreSyncing"), _gsm(0.5, "PreSyncingToSyncing"),
+             _loe(1.0, enabled=False), _etl(3102, 12.0)]  # fmt: skip
+    res = _judge(tmp_path, lines, {"staller": 12.1}, genesis=False)
+    assert res["verdict"] == "void" and "LoE fragment" in res["reason"], res["reason"]
+    assert res["observed"]["peers"]["staller"]["verdict"] == "pass"
+    assert res["observed"]["genesis"]["loe_disabled_lines"] == 1
+
+
+def test_the_gsm_must_be_syncing_at_the_drop(tmp_path: Path) -> None:
+    """J1: in PreSyncing the LoE does not move and the GDD and LoP do not run."""
+    lines = [_gsm(-2.0, "InitializedInPreSyncing"), _loe(1.0), _etl(3102, 12.0),
+             _gsm(13.0, "PreSyncingToSyncing")]  # fmt: skip
+    res = _judge(tmp_path, lines, {"staller": 12.1}, genesis=False)
+    assert res["verdict"] == "void" and "GSM was PreSyncing at 12.0 s" in res["reason"]
+    assert res["observed"]["genesis"]["at_drop"]["staller"]["gsm"] == "PreSyncing"
+    # The historicity check runs in PreSyncing too (HistoricityCheck.hs:153-160).
+    doc = _doc()
+    doc["peer"][1]["expect"]["reasons"] = ["HistoricityError"]
+    hist = [_gsm(-2.0, "InitializedInPreSyncing"), _loe(1.0),
+            _line(12.0, "ChainSync.Client.Exception",
+                  {"kind": "Exception", "exception": "HistoricityError (HistoricityException ..)",
+                   "peer": _conn(3102)}, "Warning")]  # fmt: skip
+    res = S.judge_run(S.Scenario.of_doc(doc), _run_dir(tmp_path / "h", hist, {"staller": 12.1},
+                                                        "ab" * 32, genesis=False))  # fmt: skip
+    assert res["verdict"] == "pass", res["reason"]
+
+
+def test_caught_up_before_judge_by_is_void(tmp_path: Path) -> None:
+    """J1: CaughtUp switches LoE, GDD, LoP and CSJ off (GSM.hs:377-405)."""
+    res = _judge(tmp_path, [_etl(3102, 12.0), _gsm(15.0, "EnterCaughtUp")], {"staller": 12.1})
+    assert res["verdict"] == "void" and "CaughtUp at 15.0 s" in res["reason"], res["reason"]
+    res = _judge(
+        tmp_path / "b", [_etl(3102, 12.0), _gsm(21.0, "EnterCaughtUp")], {"staller": 12.1}
+    )
+    assert res["verdict"] == "pass", res["reason"]
+
+
+def test_no_adversary_needs_syncing(tmp_path: Path) -> None:
+    doc = _doc(judge_by_s=0)
+    doc["peer"].pop(1)
+    res = _judge(tmp_path, [_gsm(-2.0, "InitializedInPreSyncing"), _loe(1.0)], {}, doc=doc,
+                 genesis=False)  # fmt: skip
+    assert res["verdict"] == "void" and "did not reach Syncing" in res["reason"]
+    assert _judge(tmp_path / "b", [], {}, doc=doc)["verdict"] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("genesis", "line", "why"),
+    [
+        ({"EnableCSJ": False}, _line(3.0, "Consensus.CSJ.InitializedAsDynamo", {"peer": _conn(3101)}),
+         "CSJ-only"),
+        ({"EnableCSJ": False}, _line(3.0, "ChainSync.Client.JumpResult",
+                                     {"result": "AcceptedJump", "peer": _conn(3101)}), "CSJ-only"),
+        ({"EnableCSJ": False, "EnableLoEAndGDD": False},
+         _line(3.0, "Consensus.GDD.TraceGDDEvent", {"kind": "TraceGDDEvent"}), "Consensus.GDD"),
+        ({"EnableCSJ": False, "EnableLoP": False},
+         _line(3.0, "ChainSync.Client.Exception", {"exception": "EmptyBucket", "peer": _conn(3101)}),
+         "EmptyBucket"),
+    ],
+)  # fmt: skip
+def test_a_switch_the_log_contradicts_is_void(
+    tmp_path: Path, genesis: dict[str, Any], line: str, why: str
+) -> None:
+    """J2: the log shows an option off in the scenario was on: not honoured."""
+    doc = _doc(victim={"genesis": genesis})
+    res = _judge(tmp_path, [_etl(3102, 12.0), line], {"staller": 12.1}, doc=doc)
+    assert res["verdict"] == "void" and why in res["reason"], res["reason"]
+    opts = res["observed"]["options"]
+    assert opts["configured"] == genesis
+    assert any(v.get("contradicted") for v in opts.values() if isinstance(v, dict))
+
+
+def test_option_evidence_is_recorded(tmp_path: Path) -> None:
+    """J2: the record that measures whether LowLevelGenesisOptions is honoured (Q7)."""
+    gaveLoP = _line(2.0, "ChainSync.Client.GaveLoPToken", {"peer": _conn(3101)}, "Debug")
+    res = _judge(tmp_path, [_etl(3102, 12.0), gaveLoP], {"staller": 12.1})
+    assert res["verdict"] == "pass", res["reason"]  # GaveLoPToken is traced with LoP off too
+    opts = res["observed"]["options"]
+    assert opts["EnableCSJ"] == {"on": False, "csj_only_lines": 0, "contradicted": False}
+    assert opts["EnableLoP"]["on"] is False and opts["EnableLoP"]["empty_bucket_lines"] == 0
+    assert opts["EnableLoEAndGDD"]["loe_enabled_lines"] == 1
+
+
+def test_a_victim_crash_is_void_even_over_a_fail(tmp_path: Path) -> None:
+    """J3: an early exit means the run did not finish testing anything."""
+    res = _judge(tmp_path, [_etl(3102, 12.0)], {"staller": 12.1, "honest": 3.0}, victim_exit=1)
+    assert res["verdict"] == "void" and "exited (1)" in res["reason"]
+    assert res["observed"]["peers"]["honest"]["verdict"] == "fail"
+
+
+def test_a_tool_error_is_void_with_run_json(tmp_path: Path) -> None:
+    """J4: a tool error says nothing about the victim: void, exit 2, recorded."""
+    f = tmp_path / "t.json"
+    f.write_text(json.dumps(_doc()))
+    out = tmp_path / "runs"
+    a = argparse.Namespace(scenario=f, chains=tmp_path / "no-chains", node=None, cli=None,
+                           port=3101, out=out)  # fmt: skip
+    assert S.main_run(a) == 2
+    run = json.loads((out / "t" / "run.json").read_text())
+    res = json.loads((out / "t" / "result.json").read_text())
+    assert run["tool_error"].startswith("tool error:") and run["void"] == run["tool_error"]
+    assert res["verdict"] == "void" and "Traceback" in res["traceback"]
+    # judge-scenario on a directory with no run.json: void, run.json not made.
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert S.main_judge(argparse.Namespace(scenario=f, run=empty)) == 2
+    assert not (empty / "run.json").exists()
+    assert json.loads((empty / "result.json").read_text())["verdict"] == "void"
+    # A scenario file that does not load is a tool error too.
+    bad = tmp_path / "bad.json"
+    bad.write_text("{")
+    a.scenario = bad
+    assert S.main_run(a) == 2 and (out / "bad" / "result.json").is_file()
+
+
+def test_a_limit_in_another_protocol_does_not_satisfy_the_staller(tmp_path: Path) -> None:
+    """J6: the staller's limit is StNext CanAwait (TimeLimits.hs:63-64)."""
+    doc = _doc()
+    doc["peer"][1]["expect"].update(protocol="ChainSync", state="SingNext SingCanAwait")
+    bf = _etl(3102, 12.0).replace(
+        "ExceededTimeLimit (ChainSync) ServerAgency (SingNext SingCanAwait)",
+        "ExceededTimeLimit (BlockFetch) ServerAgency (SingBusy)",
+    )
+    res = _judge(tmp_path, [bf], {"staller": 12.1}, doc=doc)
+    assert res["verdict"] == "fail" and "BlockFetch" in res["reason"], res["reason"]
+    res = _judge(tmp_path / "b", [_etl(3102, 12.0)], {"staller": 12.1}, doc=doc)
+    assert res["verdict"] == "pass", res["reason"]
+    assert res["expect"]["peers"]["staller"]["state"] == "SingNext SingCanAwait"
+    with pytest.raises(ValueError, match="pin an ExceededTimeLimit"):
+        d2 = _doc()
+        d2["peer"][1]["expect"].update(reasons=["DensityTooLow"], protocol="ChainSync")
+        S.Scenario.of_doc(d2)
+
+
+def test_only_the_first_drop_has_reasons(tmp_path: Path) -> None:
+    """J7: a reconnection's own drop is not the first drop's reason."""
+    d = _run_dir(tmp_path, [_etl(3102, 30.0)], {"staller": 12.1}, "ab" * 32)
+    run = json.loads((d / "run.json").read_text())
+    st = run["peers"]["staller"]
+    st["connects"].append({"conn": 2, "rt": 20.0})
+    st["disconnects"].append({"conn": 2, "rt": 30.1, "reason": "IncompleteReadError"})
+    (d / "run.json").write_text(json.dumps(run))
+    res = S.judge_run(S.Scenario.of_doc(_doc()), d)
+    p = res["observed"]["peers"]["staller"]
+    assert p["verdict"] == "void" and "later drops: ExceededTimeLimit" in p["reason"], p
+    assert p["observed"]["first_drop_reasons"] == []
+    # An exception within DROP_SLACK_S of the close is the first drop's.
+    res = _judge(tmp_path / "b", [_etl(3102, 12.1 + S.DROP_SLACK_S)], {"staller": 12.1})
+    assert res["verdict"] == "pass", res["reason"]
+
+
+def test_adversaries_do_not_reconnect_by_default() -> None:
+    sc = S.Scenario.of_doc(_doc())
+    assert sc.peer("staller").reconnect is False and sc.peer("honest").reconnect is True
+    doc = _doc()
+    doc["peer"][1]["reconnect"] = True
+    assert S.Scenario.of_doc(doc).peer("staller").reconnect is True
+
+
+def test_an_adversary_never_asked_for_headers_is_void(tmp_path: Path) -> None:
+    """J9: a handshake alone did not test it; "never dropped" would be a false fail."""
+    d = _run_dir(tmp_path, [], {}, "ab" * 32)
+    run = json.loads((d / "run.json").read_text())
+    run["peers"]["staller"]["counts"] = {"find_intersect": 0, "request_next": 0}
+    (d / "run.json").write_text(json.dumps(run))
+    res = S.judge_run(S.Scenario.of_doc(_doc()), d)
+    p = res["observed"]["peers"]["staller"]
+    assert p["verdict"] == "void" and "never sent it a chain-sync request" in p["reason"]
+    assert res["verdict"] == "void"
+
+
+def test_csj_bound_counts_from_the_honest_tip_not_a_fork(chains: S.Chains) -> None:
+    """J8: CSJ.hs:226-232 counts back from the trunk's tip; sparse ends later (slot 500)."""
+    doc = _doc(victim={"genesis": {"CSJJumpSize": 10}}, judge_by_s=0,
+               expect={"tip": "honest:tip", "csj": {"headers_once": True}})  # fmt: skip
+    doc["peer"] = [
+        {"name": f"h{i}", "chain": "honest", "role": "honest",
+         "schedule": [{"t": 0, "tip": "tip", "header": "tip", "block": "tip"}]}
+        for i in range(3)
+    ]  # fmt: skip
+    sc = S.Scenario.of_doc(doc)
+    assert max(c.blocks[-1].slot for c in chains.chains.values()) == 500
+    assert S.csj_tip_slot(sc, chains) == 291
+    doc.pop("expect")
+    doc["expect"] = {"csj": {"headers_once": True}}
+    assert S.csj_tip_slot(S.Scenario.of_doc(doc), chains) == 291
 
 
 def test_judge_csj_bounds_honest_downloads() -> None:
@@ -821,6 +1086,9 @@ def test_judge_csj_bounds_honest_downloads() -> None:
     peers["honest2"]["downloaded"] = [[s, f"h{s}"] for s in range(0, 30, 5)]  # 6 twice
     r = S.judge_csj(sc, {"peers": peers}, tip_slot=200)
     assert r["verdict"] == "pass" and r["downloads"] == 26 and r["distinct"] == 20
+    # The stricter per-peer diagnostic is recorded, not judged.
+    assert r["per_peer"]["honest2"] == {"downloads": 6, "distinct": 6, "also_from_another": 6}
+    assert r["per_peer"]["honest"]["also_from_another"] == 6
     peers["honest3"]["downloaded"] = [[s, f"h{s}"] for s in range(0, 100, 5)]
     r = S.judge_csj(sc, {"peers": peers}, tip_slot=200)
     assert r["verdict"] == "fail" and r["checks"]["headers_once"] is False
@@ -845,12 +1113,49 @@ def test_every_scenario_file_loads() -> None:
         assert "block_chain.py" in text and "--end-margin" in text or "--system-start-ago" in text
 
 
+def _iso(t: float) -> str:
+    from datetime import UTC, datetime
+
+    return datetime.fromtimestamp(int(t), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_the_historicity_and_csj_files_pass_their_own_preflight(tmp_path: Path) -> None:
+    """S1 and S2 on chains in block_chain.py's shape: they resolve, and the
+    preflight holds (the stale tip old and inside 3k/f; a fresh chain for csj).
+    """
+    chains = S.Chains.load(make_chains(tmp_path / "chains"))
+    hist = S.Scenario.load(SCENARIOS / "historicity.toml")
+    tls = hist.resolve(chains)
+    stale = tls["stale"][-1][1]
+    assert stale.tip is stale.header and stale.header.slot < chains.stability_window
+    assert hist.requires["forecast_from_origin"] == ["stale"]
+    void, notes = S.preflight(hist, chains, tls, chains.system_start + 140_000)
+    assert void is None, void
+    assert any("below slot 3k/f" in n for n in notes)
+    void, _ = S.preflight(hist, chains, tls, chains.system_start + 1000)  # not old yet
+    assert void is not None and "stale" in void
+    csj = S.Scenario.load(SCENARIOS / "csj.toml")
+    assert csj.jump_size == 100 and csj.min_end_s <= 300
+    tls = csj.resolve(chains)
+    tip = chains.chain("honest").blocks[-1]
+    assert S.preflight(csj, chains, tls, chains.onset(tip) + 60)[0] is None
+    assert S.csj_tip_slot(csj, chains) == tip.slot
+    # The staller's limit is pinned to StNext CanAwait.
+    st = S.Scenario.load(SCENARIOS / "staller.toml").peer("staller").expect
+    assert (st.protocol, st.state) == ("ChainSync", "SingNext SingCanAwait")
+
+
 def test_check_scenario_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import time
+
     f = tmp_path / "t.json"
     f.write_text(json.dumps(_doc()))
-    root = make_chains(tmp_path / "chains")
+    root = make_chains(tmp_path / "chains", system_start=_iso(time.time() - 60))
     assert I.main(["check-scenario", "--scenario", str(f)]) == 0
     assert I.main(["check-scenario", "--scenario", str(f), "--chains", str(root)]) == 0
     out = capsys.readouterr().out
     plan = json.loads(out[out.index("{") :])
     assert plan["stability_window"] == 300 and plan["peers"]["staller"][0]["header"] == 9
+    # Chains from 2020 are past the historicity cutoff: the preflight voids, exit 2.
+    old = make_chains(tmp_path / "old")
+    assert I.main(["check-scenario", "--scenario", str(f), "--chains", str(old)]) == 2

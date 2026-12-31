@@ -66,4 +66,7 @@ schedule = [
   # LoE.hs:153-160: the branch's tip advertised, headers and blocks to the intersection.
   { t = 0, tip = "tip", header = "fork:0", block = "fork:0" },
 ]
-expect = { disconnect = true, reasons = ["ExceededTimeLimit"], by_s = 25 }
+# Only the CanAwait limit is the staller's: a time limit hit in another
+# protocol or state (block-fetch, StIntersect) is another reason
+# (TimeLimits.hs:63-64; the show form, Limits.hs:58-78).
+expect = { disconnect = true, reasons = ["ExceededTimeLimit"], protocol = "ChainSync", state = "SingNext SingCanAwait", by_s = 25 }

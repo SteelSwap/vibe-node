@@ -2705,7 +2705,9 @@ every VRF leader check of the old blocks fails. So the script re-forges:
    `gdStartTime`, `Byron/Node.hs:292-295`). `ShelleyGenesisHash` is
    recomputed over the file bytes and `ByronGenesisHash` over the canonical
    JSON rendering (`readGenesisData`, `Genesis/Data.hs:164-181`); the Alonzo
-   and Conway genesis carry no time and keep theirs. Nothing else in any file
+   and Conway genesis carry no time and keep theirs. `devnet.json`
+   (`init_env.py`'s record of the env) has its `system_start` moved too, so
+   no file names create-env's time any more. Nothing else in any file
    changes. With `--end-margin M`, `ago` is the longest chain's slot count
    times the slot length plus M, so the last slot ends at most M seconds
    before the stamp and less than one second earlier than that (the start is
@@ -2758,6 +2760,8 @@ its own in the ImmutableDB is reported on stderr.
 * `chains`: per chain its `name`, `parent` (`null` for `honest`), `pools`
   and `pool_ids`, `slots` (first and last asked), `tip` (slot, block number,
   hash) and `blocks` over the selected chain (ImmutableDB plus VolatileDB),
+  `selected_sha256` (SHA-256 of the selected chain's blocks, each block's
+  bytes as stored, in chain order, whichever database holds it),
   `immutable` (`blocks`, `tip` and `sha256` of the chunk files concatenated
   in chunk order) and `volatile_blocks`; a fork also has `fork`:
   `requested_slot`, `point` (the last block shared with the parent, `null`
@@ -2776,8 +2780,9 @@ its own in the ImmutableDB is reported on stderr.
 * `steps`: every `db-synthesizer` run in order (chain, create or append,
   pools, first slot, slots, blocks forged).
 * `argv`, `image_id` (from `--image-id`), and `binaries`: each tool's path,
-  SHA-256 and version output (db-synthesizer has no version option, so only
-  its hash).
+  SHA-256 and version output (db-synthesizer and db-analyser have no version
+  option, `app/DBSynthesizer/Parsers.hs:19-24` and `app/db-analyser.hs:29-40`,
+  so only their hash).
 
 **Rebuilding.** A fresh chain is defined by a public commit, the pinned
 toolbox image and the manifest. Running the same commit's script in the image
@@ -2788,7 +2793,17 @@ same bytes, keep the keys (`--keep-keys`) with `env/`, and replay the
 manifest's `steps` with `db-synthesizer` in that image: build each
 `--bulk-credentials-file` from `keys/pool<i>/{opcert.cert,vrf.skey,kes.skey}`,
 copy the honest ChainDB after each segment that ends at a fork's
-`requested_slot`, and compare each ImmutableDB's SHA-256 with `chains.json`.
+`requested_slot`, and compare each chain's `selected_sha256` with
+`chains.json`. That is the comparison that counts: the ChainDB moves blocks
+to the ImmutableDB in the background, `k` behind the tip
+(`copyToImmutableDB`, `Storage/ChainDB/Impl/Background.hs:161-200`), so how
+many of the last blocks are in `immutable/` rather than `volatile/` when
+db-synthesizer closes the database is a race, and the ImmutableDB's
+`immutable.sha256` can differ between two runs that forged the same chain.
+Both databases store a block as the same `encodeDisk` bytes
+(`Storage/ImmutableDB/Impl.hs:569`, `Storage/VolatileDB/Impl.hs:396`), so the
+selected chain's hash does not depend on the split; `immutable.sha256` stays
+in the manifest as a secondary fact (it is what `live_case_file` reads).
 
 **Which tools made the chains.** create-env comes from the `cardano-testnet`
 in the official 11.2.4 release tarballs (amd64 `sha256:fb69ec27…`, arm64
@@ -2885,6 +2900,21 @@ point is silence, so the victim waits in `StNext CanAwait` (10 s limit); at
 the tip, one `MsgAwaitReply`; on another branch, a rollback to where the
 branches meet. The module docstring has the details and the Haskell lines.
 
+One deliberate difference from upstream: after `MsgFindIntersect` the first
+`MsgRequestNext` is answered `MsgRollBackward` to the intersection, as a
+real node's follower answers (`chainSyncServerForFollower`,
+`MiniProtocol/ChainSync/Server.hs:98-157`), where upstream's PeerSimulator
+rolls forward at once (`handlerFindIntersection`,
+`PeerSimulator/Handlers.hs:73-89`). The victim then does what it does with a
+real peer: it sets that peer's `csLatestSlot`, which the GDD reads, to the
+intersection's slot (`ChainSync/Client.hs:1620`), and calls the CSJ
+`jgOnRollBackward` (`Client.hs:1622`), which disengages an objector rolled
+back below its bad point or a dynamo rolled back below its last jump
+(`onRollBackward`, `ChainSync/Client/Jumping.hs:527-539`). A jumper's
+rollback after an accepted jump is to the jump point itself, so it is
+untouched. No scenario here has an objector yet; one that does must expect
+this.
+
 Scenario files are TOML in `infra/devnet/scenarios/m7.0.16b/`. Each header
 gives the `block_chain.py` arguments that forge its chains and the Haskell
 source of every timing:
@@ -2895,8 +2925,8 @@ source of every timing:
 | `slow_server` | `--end-margin 30` | the 1-header-per-8-s peer dropped with `EmptyBucket` about 200 s into Syncing (default bucket: 100 000 tokens, 500/s) |
 | `slow_server_tuned` | `--end-margin 30` | `EmptyBucket` about 8 s into Syncing (`BucketCapacity` 40, `BucketRate` 5) |
 | `sparse_fork` | `--fork sparse:1000:1:1000 --end-margin 30` | the sparse peer dropped with `DensityTooLow` (or `CandidateTooSparse`); the honest tip selected |
-| `csj` | `--end-margin 30` | three honest peers: a dynamo, accepted jumps (`CSJJumpSize` 100), each header downloaded about once |
-| `historicity` | `--system-start-ago 140000 --allow-historic` | the stale peer dropped with `HistoricityError` on its `MsgAwaitReply` |
+| `csj` | `--end-margin 30`, with `--slots 20000` (about 1000 headers, so the bound's 100 of slack is a tenth of the chain) | three honest peers: a dynamo, accepted jumps (`CSJJumpSize` 100), honest downloads within upstream's bound (`min_end_s` 240 is a guess until a run measures the victim's fetch speed) |
+| `historicity` | `--system-start-ago 140000 --allow-historic` | the stale peer (blocks 0-5, inside the 300-slot forecast range from Origin, so its `MsgAwaitReply` is judged at once) dropped with `HistoricityError` |
 
 Forge the chains, then run one scenario, both in the toolbox image with no
 network (heavy jobs belong on the devnet host; take the devnet lock as for
@@ -2917,8 +2947,12 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHON
 
 `check-scenario --scenario FILE --chains DIR` prints the resolved schedule
 and the preflight (exit 2 when a premise fails, e.g. a fork that is not
-sparse enough or a tip not yet past the historicity cutoff) without starting
-anything. The peers listen on `--port` (default 3101) and up, the victim on
+sparse enough, a tip not yet past the historicity cutoff, a stale peer's
+header past the forecast range from Origin, or chains already too old for a
+scenario that is not about historicity) without starting anything. A
+scenario with CSJ on is refused unless its jump (`CSJJumpSize`, default
+4320 slots) fits in the chain's 3k/f forecast range
+(`Node/Genesis.hs:177-182`). The peers listen on `--port` (default 3101) and up, the victim on
 the next port; its topology is one local-root group naming every peer port,
 `trustable`, with `hotValency` = `warmValency` = `valency` = the peer
 count, no public roots and `useLedgerAfterSlot: -1`; its configuration adds
@@ -2935,11 +2969,47 @@ intersection, header, silence, `MsgAwaitReply`, rollback and fetch),
 `victim/` (config, topology, database), `victim.log` and `result.json`
 (per peer: expected and observed disconnect, the exception names the victim
 traced for it and in which namespaces; the GSM transitions, GDD
-disconnections, LoE debug count, CSJ checks and the final tip). Exit 0
-pass, 1 fail, 2 void (no handshake, the victim exited, a failed preflight, or
-a drop whose reason is not in the trace: where 11.2.4 traces each reason is
-to be measured). `judge-scenario --run RUNS/<scenario> --scenario FILE`
-re-judges a saved run offline.
+disconnections, LoE debug count, CSJ checks and the final tip; `genesis`,
+the GSM state at each adversary's drop and the LoE lines; `options`, per
+`LowLevelGenesisOptions` switch, what was set and what the log shows).
+Exit 0 pass, 1 fail, 2 void. Void means the run did not test its claim,
+and it wins over any peer's fail:
+
+* a failed preflight: a premise the chains do not meet, or chains so old
+  that some tip a peer may idle at would pass the 133 200 s historicity
+  cutoff before the run ends (every scenario but `historicity`), so an
+  honest peer could be dropped over `HistoricityError`;
+* the victim exited before the run stopped it, or wrote no trace line;
+* Genesis was not judging: the GSM was not in Syncing at an adversary's
+  drop (PreSyncing or Syncing for `HistoricityError`, which is judged in
+  both, `HistoricityCheck.hs:153-160`), or never reached Syncing in a
+  scenario without adversaries, or went CaughtUp before `judge_by_s`; or,
+  with `EnableLoEAndGDD` on, no `ChainSelectionLoEDebug` line renders an
+  LoE fragment (a PraosMode victim renders `"LoE is disabled"`,
+  `Tracing/ChainDB.hs:795-808`);
+* the log contradicts a switch: CSJ-only lines (`Consensus.CSJ`,
+  `ChainSync.Client.OfferJump`/`JumpResult`, `Consensus.DevotedBlockFetch`)
+  with `EnableCSJ = false`; `Consensus.GDD` lines or an LoE fragment with
+  `EnableLoEAndGDD = false`; an `EmptyBucket` with `EnableLoP = false`.
+  `GaveLoPToken` is traced whether the bucket is on or not
+  (`ChainSync/Client.hs:1986-1994`), so the LoP has no other evidence. This
+  record is how the first runs answer whether 11.2.4 honours the
+  envelope's `Configuration.Consensus.LowLevelGenesisOptions` key (Q7);
+* an adversary that was never asked for headers (a handshake, then no
+  `MsgFindIntersect` or `MsgRequestNext`), or one dropped with no expected
+  reason in the trace lines of its first drop (where 11.2.4 traces each
+  reason is to be measured). A reason only counts for the first drop: an
+  exception no later than 1 s after that close and before the peer's next
+  connection. Adversaries are not reconnected by default (`reconnect`), as
+  upstream's stay gone once killed. An expected `ExceededTimeLimit` may be
+  pinned to a protocol and state (`protocol = "ChainSync"`, `state =
+  "SingNext SingCanAwait"` for the staller, `TimeLimits.hs:63-64`): one in
+  another protocol is another reason, a fail.
+
+A tool error (a scenario or chain that does not load, a crash of the
+runner) is void too, with the error in `run.json` and `result.json`.
+`judge-scenario --run RUNS/<scenario> --scenario FILE` re-judges a saved
+run offline.
 
 ## Node-to-client differential and sync measurement (M7.8.9)
 
