@@ -157,14 +157,18 @@ _FORK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 GENESIS_ERAS = ("Byron", "Shelley", "Alonzo", "Conway", "Dijkstra")
 #: How each binary reports its version. db-synthesizer has no version option
 #: (``parseCommandLine``'s ``Opt.info parserCommandLine mempty``,
-#: ouroboros-consensus-cardano app/DBSynthesizer/Parsers.hs:19-24), so it is
-#: identified by its file's SHA-256 only, like every other binary.
+#: ouroboros-consensus-cardano app/DBSynthesizer/Parsers.hs:19-24), and neither
+#: has db-analyser (``getCmdLine``'s ``info (parseCmdLine <**> helper)``: only
+#: ``--help``, whose footer names the consensus commit, ouroboros-consensus
+#: 88ae3dbc ouroboros-consensus-cardano app/db-analyser.hs:29-40;
+#: app/DBAnalyser/Parsers.hs:22-23 has no version flag), so both are identified
+#: by their file's SHA-256 only, like every other binary.
 VERSION_ARGS: dict[str, tuple[str, ...] | None] = {
     "cardano-testnet": ("version",),
     "cardano-node": ("--version",),
     "cardano-cli": ("--version",),
     "db-synthesizer": None,
-    "db-analyser": ("--version",),
+    "db-analyser": None,
 }
 
 
@@ -336,6 +340,9 @@ def restamp_env(env: Path, start: int) -> None:
     """Move both genesis start times to ``start`` and rewrite the two hashes.
 
     Edits the files in place, textually, so every other byte stays create-env's.
+    ``devnet.json`` (init_env.py's record of the env, which copies the Shelley
+    ``systemStart`` into ``system_start``) gets the new start too, when it is
+    there, so no file of the env still names create-env's time.
     """
     cfg_path = env / "configuration.yaml"
     proto = _protocol(json.loads(cfg_path.read_text()))
@@ -348,6 +355,9 @@ def restamp_env(env: Path, start: int) -> None:
 
     edit(byron, r'("startTime"\s*:\s*)-?\d+', rf"\g<1>{start}")
     edit(shelley, r'("systemStart"\s*:\s*")[^"]*(")', rf"\g<1>{iso_utc(start)}\g<2>")
+    meta = env / "devnet.json"
+    if meta.is_file():
+        edit(meta, r'("system_start"\s*:\s*")[^"]*(")', rf"\g<1>{iso_utc(start)}\g<2>")
     for era, path in (("Byron", byron), ("Shelley", shelley)):
         data = path.read_bytes()
         h = byron_genesis_hash(data) if era == "Byron" else blake2b_256(data)
@@ -534,7 +544,15 @@ def _cbor_skip(buf: bytes, off: int) -> int:
 
 
 def disk_blocks(data: bytes) -> list[ChainBlock]:
-    """The blocks of an ImmutableDB chunk or a VolatileDB file, back to back.
+    """The blocks of an ImmutableDB chunk or a VolatileDB file, back to back
+    (:func:`disk_block_items` without the bytes).
+    """
+    return [b for b, _ in disk_block_items(data)]
+
+
+def disk_block_items(data: bytes) -> list[tuple[ChainBlock, bytes]]:
+    """The blocks of an ImmutableDB chunk or a VolatileDB file, back to back,
+    each with its bytes as stored.
 
     Each is a Cardano disk block ``[era index, [header, bodies, witnesses,
     aux, invalid]]`` of a Shelley-based era; the header ``[header body,
@@ -543,7 +561,7 @@ def disk_blocks(data: bytes) -> list[ChainBlock]:
     ``vibe.tools.devnet.injector.chunk_blocks``, kept here because the toolbox
     image has no vibe packages.
     """
-    out: list[ChainBlock] = []
+    out: list[tuple[ChainBlock, bytes]] = []
     off = 0
     while off < len(data):
         end = _cbor_skip(data, off)
@@ -568,7 +586,7 @@ def disk_blocks(data: bytes) -> list[ChainBlock]:
                 raise ValueError(f"byte {off}: the previous hash is not 32 bytes")
             prev = data[q : q + 32].hex()
         assert block_no is not None and slot is not None
-        out.append(ChainBlock(slot, block_no, blake2b_256(header), prev))
+        out.append((ChainBlock(slot, block_no, blake2b_256(header), prev), data[off:end]))
         off = end
     return out
 
@@ -623,6 +641,31 @@ def content_hash(immutable: Path) -> str:
     return h.hexdigest()
 
 
+def selected_chain_sha256(db: Path, chain: list[ChainBlock]) -> str:
+    """SHA-256 of the selected chain ``chain`` of ChainDB ``db``: each block's
+    bytes as stored, in chain order, whichever of ``immutable/`` and
+    ``volatile/`` holds it.
+
+    Where a chain's blocks sit is not a property of the chain: the ChainDB
+    copies blocks to the ImmutableDB in the background, ``k`` behind the tip
+    (``copyToImmutableDB``, ouroboros-consensus 88ae3dbc
+    Storage/ChainDB/Impl/Background.hs:161-200), so how many have moved when
+    db-synthesizer closes it is a race. Both databases store a block as its
+    ``encodeDisk`` bytes (Storage/ImmutableDB/Impl.hs:569,
+    Storage/VolatileDB/Impl.hs:396), so this hash is the same for any split;
+    :func:`content_hash` of the ImmutableDB alone is not.
+    """
+    stored: dict[str, bytes] = {}
+    files = [*_numbered(db / "immutable", "*.chunk"), *_numbered(db / "volatile", "blocks-*.dat")]
+    for f in files:
+        for b, data in disk_block_items(f.read_bytes()):
+            stored.setdefault(b.hash, data)
+    h = hashlib.sha256()
+    for b in chain:
+        h.update(stored[b.hash])
+    return h.hexdigest()
+
+
 def shared_prefix(a: list[ChainBlock], b: list[ChainBlock]) -> int:
     """How many leading blocks two chains share."""
     n = 0
@@ -643,8 +686,13 @@ def chain_record(
     sha256: str,
     parent: tuple[str, list[ChainBlock]] | None = None,
     at_slot: int | None = None,
+    selected_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """One chain's manifest entry; ``parent`` is the chain it forks from."""
+    """One chain's manifest entry; ``parent`` is the chain it forks from.
+
+    ``sha256`` is the ImmutableDB's chunk files' (:func:`content_hash`),
+    ``selected_sha256`` the selected chain's blocks' (:func:`selected_chain_sha256`).
+    """
     if not full:
         raise ValueError(f"chain {name}: no block was forged")
     rec: dict[str, Any] = {
@@ -655,6 +703,7 @@ def chain_record(
         "slots": list(slots),
         "tip": full[-1].point(),
         "blocks": len(full),
+        "selected_sha256": selected_sha256,
         "immutable": {
             "blocks": len(immutable),
             "tip": immutable[-1].point() if immutable else None,
@@ -880,6 +929,7 @@ def fresh(args: argparse.Namespace) -> int:
                 name, pools_used, pool_ids, slots, imm, full, content_hash(dst / "immutable"),
                 parent=None if spec is None else (HONEST, honest_chain),
                 at_slot=None if spec is None else spec.at_slot,
+                selected_sha256=selected_chain_sha256(dst, full),
             )  # fmt: skip
             if spec is None:
                 honest_chain = full

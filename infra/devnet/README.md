@@ -2705,7 +2705,9 @@ every VRF leader check of the old blocks fails. So the script re-forges:
    `gdStartTime`, `Byron/Node.hs:292-295`). `ShelleyGenesisHash` is
    recomputed over the file bytes and `ByronGenesisHash` over the canonical
    JSON rendering (`readGenesisData`, `Genesis/Data.hs:164-181`); the Alonzo
-   and Conway genesis carry no time and keep theirs. Nothing else in any file
+   and Conway genesis carry no time and keep theirs. `devnet.json`
+   (`init_env.py`'s record of the env) has its `system_start` moved too, so
+   no file names create-env's time any more. Nothing else in any file
    changes. With `--end-margin M`, `ago` is the longest chain's slot count
    times the slot length plus M, so the last slot ends at most M seconds
    before the stamp and less than one second earlier than that (the start is
@@ -2758,6 +2760,8 @@ its own in the ImmutableDB is reported on stderr.
 * `chains`: per chain its `name`, `parent` (`null` for `honest`), `pools`
   and `pool_ids`, `slots` (first and last asked), `tip` (slot, block number,
   hash) and `blocks` over the selected chain (ImmutableDB plus VolatileDB),
+  `selected_sha256` (SHA-256 of the selected chain's blocks, each block's
+  bytes as stored, in chain order, whichever database holds it),
   `immutable` (`blocks`, `tip` and `sha256` of the chunk files concatenated
   in chunk order) and `volatile_blocks`; a fork also has `fork`:
   `requested_slot`, `point` (the last block shared with the parent, `null`
@@ -2776,8 +2780,9 @@ its own in the ImmutableDB is reported on stderr.
 * `steps`: every `db-synthesizer` run in order (chain, create or append,
   pools, first slot, slots, blocks forged).
 * `argv`, `image_id` (from `--image-id`), and `binaries`: each tool's path,
-  SHA-256 and version output (db-synthesizer has no version option, so only
-  its hash).
+  SHA-256 and version output (db-synthesizer and db-analyser have no version
+  option, `app/DBSynthesizer/Parsers.hs:19-24` and `app/db-analyser.hs:29-40`,
+  so only their hash).
 
 **Rebuilding.** A fresh chain is defined by a public commit, the pinned
 toolbox image and the manifest. Running the same commit's script in the image
@@ -2788,7 +2793,17 @@ same bytes, keep the keys (`--keep-keys`) with `env/`, and replay the
 manifest's `steps` with `db-synthesizer` in that image: build each
 `--bulk-credentials-file` from `keys/pool<i>/{opcert.cert,vrf.skey,kes.skey}`,
 copy the honest ChainDB after each segment that ends at a fork's
-`requested_slot`, and compare each ImmutableDB's SHA-256 with `chains.json`.
+`requested_slot`, and compare each chain's `selected_sha256` with
+`chains.json`. That is the comparison that counts: the ChainDB moves blocks
+to the ImmutableDB in the background, `k` behind the tip
+(`copyToImmutableDB`, `Storage/ChainDB/Impl/Background.hs:161-200`), so how
+many of the last blocks are in `immutable/` rather than `volatile/` when
+db-synthesizer closes the database is a race, and the ImmutableDB's
+`immutable.sha256` can differ between two runs that forged the same chain.
+Both databases store a block as the same `encodeDisk` bytes
+(`Storage/ImmutableDB/Impl.hs:569`, `Storage/VolatileDB/Impl.hs:396`), so the
+selected chain's hash does not depend on the split; `immutable.sha256` stays
+in the manifest as a secondary fact (it is what `live_case_file` reads).
 
 **Which tools made the chains.** create-env comes from the `cardano-testnet`
 in the official 11.2.4 release tarballs (amd64 `sha256:fb69ec27…`, arm64

@@ -233,6 +233,44 @@ def test_restamped_env_loads_in_vibe_genesis_reader(tmp_path: Path) -> None:
     assert files.byron_hash.hex() == bc.genesis_hashes(env)["Byron"]["blake2b_256"]
 
 
+def test_restamp_moves_devnet_json_system_start(tmp_path: Path) -> None:
+    """init_env.py's devnet.json copies the Shelley systemStart; it moves with it."""
+    env = _copy_env(tmp_path / "env")
+    sg = json.loads((env / "shelley-genesis.json").read_text())
+    meta = {"profile": "conway", "slot_length": sg["slotLength"],
+            "system_start": sg["systemStart"], "security_param": sg["securityParam"]}  # fmt: skip
+    # init_env.py writes it as json.dumps(meta) + newline.
+    (env / "devnet.json").write_text(json.dumps(meta) + "\n")
+    bc.restamp_env(env, 1_800_000_000)
+    after = json.loads((env / "devnet.json").read_text())
+    assert after == {**meta, "system_start": "2027-01-15T08:00:00Z"}
+    assert after["system_start"] == bc.start_times(env)["shelley_system_start"]
+    # Without the file (a bare genesis directory) nothing else is needed.
+    bare = _copy_env(tmp_path / "bare")
+    bc.restamp_env(bare, 1_800_000_000)
+    assert not (bare / "devnet.json").exists()
+
+
+def test_db_analyser_and_db_synthesizer_have_no_version_option(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """app/db-analyser.hs:29-40 and app/DBSynthesizer/Parsers.hs:19-24: no version flag."""
+    assert bc.VERSION_ARGS["db-analyser"] is None and bc.VERSION_ARGS["db-synthesizer"] is None
+    tool = tmp_path / "tool"
+    tool.write_bytes(b"#!/bin/sh\n")
+    ran: list[list[str]] = []
+    monkeypatch.setattr(bc.shutil, "which", lambda name: str(tool))
+    monkeypatch.setattr(
+        bc.subprocess,
+        "run",
+        lambda argv, **kw: ran.append(argv) or bc.subprocess.CompletedProcess(argv, 0, "v", ""),
+    )
+    facts = bc.binary_facts()
+    assert facts["db-analyser"]["version"] is None and facts["db-analyser"]["sha256"]
+    assert facts["cardano-node"]["version"] == "v"
+    assert sorted(a[1] for a in ran) == ["--version", "--version", "version"]
+
+
 def test_restamp_refuses_an_ambiguous_file(tmp_path: Path) -> None:
     env = _copy_env(tmp_path / "env")
     sg = env / "shelley-genesis.json"
@@ -440,6 +478,31 @@ def test_selected_chain_and_fork_point() -> None:
         bc.chain_record("e", (3,), ids, (0, 9), [], [], "00")
 
 
+def test_selected_chain_hash_does_not_depend_on_the_immutable_split(tmp_path: Path) -> None:
+    """Background.hs:161-200: how many blocks reached immutable/ is a race; the
+    selected chain's hash is the same for every split, the ImmutableDB's is not.
+    """
+    raw = _chain([(1, 1), (4, 2), (9, 3), (12, 1), (20, 2)])
+    items = bc.disk_block_items(raw)
+    assert b"".join(data for _, data in items) == raw
+    assert [b for b, _ in items] == bc.disk_blocks(raw)
+    hashes = set()
+    imm_hashes = set()
+    for split in (1, 3, 5):
+        db = tmp_path / f"db{split}"
+        (db / "immutable").mkdir(parents=True)
+        (db / "volatile").mkdir()
+        (db / "immutable" / "00000.chunk").write_bytes(b"".join(d for _, d in items[:split]))
+        # The VolatileDB in any order, with a stale copy of an immutable block.
+        vol = [d for _, d in reversed(items[split:])] + [items[0][1]]
+        (db / "volatile" / "blocks-0.dat").write_bytes(b"".join(vol))
+        chain = bc.chain_of(db)
+        hashes.add(bc.selected_chain_sha256(db, chain))
+        imm_hashes.add(bc.content_hash(db / "immutable"))
+    assert hashes == {hashlib.sha256(raw).hexdigest()}
+    assert len(imm_hashes) == 3
+
+
 def test_immutable_blocks_must_link(tmp_path: Path) -> None:
     imm = tmp_path / "immutable"
     imm.mkdir()
@@ -493,6 +556,11 @@ class FakeBinaries:
     def create_env(env: Path) -> str:
         for f in FIXTURE_ENV.iterdir():
             shutil.copy(f, env / f.name)
+        sg = json.loads((env / "shelley-genesis.json").read_text())
+        # init_env.py's record of the env (json.dumps(meta) + newline).
+        (env / "devnet.json").write_text(
+            json.dumps({"profile": "conway", "system_start": sg["systemStart"]}) + "\n"
+        )
         for i in (1, 2, 3):
             shutil.copytree(RESIGN / "keys" / f"pool{i}", env / "pools-keys" / f"pool{i}")
         return ""
@@ -633,9 +701,15 @@ def test_fresh_mode_end_to_end(tmp_path: Path, fake: FakeBinaries) -> None:
                 b"".join(f.read_bytes() for f in sorted((d / "immutable").glob("*.chunk")))
             ).hexdigest()
         )
-        # Every chain directory carries the one shared env.
+        assert (
+            c["selected_sha256"]
+            == hashlib.sha256(b"".join(fake.forged[b.hash] for b in bc.chain_of(d))).hexdigest()
+        )
+        # Every chain directory carries the one shared env, devnet.json restamped.
         for f in (out / "env").iterdir():
             assert (d / "env" / f.name).read_bytes() == f.read_bytes()
+        meta = json.loads((d / "env" / "devnet.json").read_text())
+        assert meta["system_start"] == m["system_start"]["shelley_system_start"]
         live = injector.live_case_file(d)
         assert [b["hash"] for b in live["chain"]] == [b.hash for b in imm]
         assert live["live"]["system_start"] == start
