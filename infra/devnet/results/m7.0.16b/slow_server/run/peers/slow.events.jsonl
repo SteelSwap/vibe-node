@@ -1,0 +1,61 @@
+{"host": "127.0.0.1", "kind": "listen", "port": 3102, "rt": null, "t": "2026-12-31T20:32:59.624Z"}
+{"conn": 1, "kind": "connect", "peer": "('127.0.0.1', 3103)", "rt": null, "t": "2026-12-31T20:33:00.051Z"}
+{"conn": 1, "kind": "handshake", "magic": 42, "t": "2026-12-31T20:33:00.051Z", "version": 16}
+{"conn": 1, "kind": "handshake_ok", "rt": 0.0, "t": "2026-12-31T20:33:00.052Z"}
+{"conn": 1, "kind": "tx_init", "t": "2026-12-31T20:33:00.057Z"}
+{"conn": 1, "found": -1, "kind": "intersect", "rt": 0.006, "t": "2026-12-31T20:33:00.057Z"}
+{"conn": 1, "header": -1, "kind": "silent", "rt": 0.006, "t": "2026-12-31T20:33:00.058Z", "tip": 91}
+{"block_no": 0, "conn": 1, "hash": "a685aa172b2daf22d75f78b9cd336246eccf48d7c2820d27bbc117af21145059", "kind": "roll_forward", "rt": 8.003, "slot": 2, "t": "2026-12-31T20:33:08.055Z"}
+{"conn": 1, "header": 0, "kind": "silent", "rt": 8.003, "t": "2026-12-31T20:33:08.055Z", "tip": 91}
+{"block_no": 1, "conn": 1, "hash": "17c15f160f8350263963e8b4ec3e2dfc0ce5c7aed5d655dda9d089845a84fc41", "kind": "roll_forward", "rt": 16.002, "slot": 16, "t": "2026-12-31T20:33:16.054Z"}
+{"conn": 1, "header": 1, "kind": "silent", "rt": 16.002, "t": "2026-12-31T20:33:16.054Z", "tip": 91}
+{"block_no": 2, "conn": 1, "hash": "0214cf9a58ac68c227d7d7d9502144b67ebe37abc449a296e13a7ade09687796", "kind": "roll_forward", "rt": 24.002, "slot": 50, "t": "2026-12-31T20:33:24.054Z"}
+{"conn": 1, "header": 2, "kind": "silent", "rt": 24.002, "t": "2026-12-31T20:33:24.054Z", "tip": 91}
+{"block_no": 3, "conn": 1, "hash": "f1f3b86ba666ca22a1e2f7e2c0d25f2fa7ea8b463ed04978a5ee680395465503", "kind": "roll_forward", "rt": 32.003, "slot": 106, "t": "2026-12-31T20:33:32.054Z"}
+{"conn": 1, "header": 3, "kind": "silent", "rt": 32.003, "t": "2026-12-31T20:33:32.055Z", "tip": 91}
+{"block_no": 4, "conn": 1, "hash": "f8039fcae5d83c69bbc944e555a7668776f509fc7f9eada2b24c45ccf01b9ec8", "kind": "roll_forward", "rt": 40.002, "slot": 108, "t": "2026-12-31T20:33:40.054Z"}
+{"conn": 1, "header": 4, "kind": "silent", "rt": 40.003, "t": "2026-12-31T20:33:40.054Z", "tip": 91}
+{"block_no": 5, "conn": 1, "hash": "3f83d4ae9de560eb53e70a83470a2477db3cc1872ef7f4264408d88b18b9cfed", "kind": "roll_forward", "rt": 48.002, "slot": 148, "t": "2026-12-31T20:33:48.053Z"}
+{"conn": 1, "header": 5, "kind": "silent", "rt": 48.002, "t": "2026-12-31T20:33:48.054Z", "tip": 91}
+{"block_no": 6, "conn": 1, "hash": "e1f7bbf859cf47ba0cc2a55428445187a3f8e30186c948b81d33b7bcdf316a23", "kind": "roll_forward", "rt": 56.002, "slot": 154, "t": "2026-12-31T20:33:56.054Z"}
+{"conn": 1, "header": 6, "kind": "silent", "rt": 56.003, "t": "2026-12-31T20:33:56.054Z", "tip": 91}
+{"block_no": 7, "conn": 1, "hash": "8f5349bb08906cedfd166c3325e9b5b59218fc83209f9a8d86ad10edb78e4171", "kind": "roll_forward", "rt": 64.001, "slot": 201, "t": "2026-12-31T20:34:04.053Z"}
+{"conn": 1, "header": 7, "kind": "silent", "rt": 64.002, "t": "2026-12-31T20:34:04.053Z", "tip": 91}
+{"block_no": 8, "conn": 1, "hash": "d92e34ed0355d67b9a80a93a44ef1e2a552e8aa09a6f013b2916621e0ee8fe21", "kind": "roll_forward", "rt": 72.001, "slot": 210, "t": "2026-12-31T20:34:12.053Z"}
+{"conn": 1, "header": 8, "kind": "silent", "rt": 72.001, "t": "2026-12-31T20:34:12.053Z", "tip": 91}
+{"block_no": 9, "conn": 1, "hash": "a06d74da6b1becd1ba08c7d5a5ee4a2d044786ba008bd65dd664637de73684cb", "kind": "roll_forward", "rt": 80.001, "slot": 218, "t": "2026-12-31T20:34:20.053Z"}
+{"conn": 1, "header": 9, "kind": "silent", "rt": 80.002, "t": "2026-12-31T20:34:20.053Z", "tip": 91}
+{"block_no": 10, "conn": 1, "hash": "67c97f94c5c81d657f4f1b4f6b0711ca1ed27568b1823499306b1300508c4e32", "kind": "roll_forward", "rt": 88.001, "slot": 240, "t": "2026-12-31T20:34:28.052Z"}
+{"conn": 1, "header": 10, "kind": "silent", "rt": 88.001, "t": "2026-12-31T20:34:28.053Z", "tip": 91}
+{"block_no": 11, "conn": 1, "hash": "2a7255dc1fd1e1774fd805370ab16fa133c4884e02ccba65bb5a07dd02b7b777", "kind": "roll_forward", "rt": 96.001, "slot": 255, "t": "2026-12-31T20:34:36.053Z"}
+{"conn": 1, "header": 11, "kind": "silent", "rt": 96.001, "t": "2026-12-31T20:34:36.053Z", "tip": 91}
+{"block_no": 12, "conn": 1, "hash": "7b3ad32dc158eff71207c1d803ee73c0e0d2c4eae8bec5cec912bfa516f63f03", "kind": "roll_forward", "rt": 104.006, "slot": 265, "t": "2026-12-31T20:34:44.058Z"}
+{"conn": 1, "header": 12, "kind": "silent", "rt": 104.006, "t": "2026-12-31T20:34:44.058Z", "tip": 91}
+{"block_no": 13, "conn": 1, "hash": "90e3821bc25ec95161d9f7bf38c8c403efd311fa4d7f927c032c846340889db6", "kind": "roll_forward", "rt": 112.005, "slot": 278, "t": "2026-12-31T20:34:52.056Z"}
+{"conn": 1, "header": 13, "kind": "silent", "rt": 112.005, "t": "2026-12-31T20:34:52.056Z", "tip": 91}
+{"block_no": 14, "conn": 1, "hash": "33cad40696661806fc84594ca8a8bec95e4ea1948e94569afcfa65ccb93ea086", "kind": "roll_forward", "rt": 120.004, "slot": 295, "t": "2026-12-31T20:35:00.056Z"}
+{"conn": 1, "header": 14, "kind": "silent", "rt": 120.004, "t": "2026-12-31T20:35:00.056Z", "tip": 91}
+{"block_no": 15, "conn": 1, "hash": "a221dc0d59eedceb858650805effa6b22f48b941b260c3c6b67c874bbbaba279", "kind": "roll_forward", "rt": 128.003, "slot": 298, "t": "2026-12-31T20:35:08.055Z"}
+{"conn": 1, "header": 15, "kind": "silent", "rt": 128.003, "t": "2026-12-31T20:35:08.055Z", "tip": 91}
+{"block_no": 16, "conn": 1, "hash": "93b8210c443c468cfe32a9f0f074ae91c4bb51987ebf3fbbba195ccf73340f8e", "kind": "roll_forward", "rt": 136.002, "slot": 299, "t": "2026-12-31T20:35:16.054Z"}
+{"conn": 1, "header": 16, "kind": "silent", "rt": 136.002, "t": "2026-12-31T20:35:16.054Z", "tip": 91}
+{"block_no": 17, "conn": 1, "hash": "635e45c2aa51911209c1f3c8ffe9523a841f64c89078cb0564c9652a6ede7426", "kind": "roll_forward", "rt": 144.001, "slot": 307, "t": "2026-12-31T20:35:24.053Z"}
+{"conn": 1, "header": 17, "kind": "silent", "rt": 144.002, "t": "2026-12-31T20:35:24.053Z", "tip": 91}
+{"block_no": 18, "conn": 1, "hash": "7f2dc6529dada9bc6a53672138af1215b9695e88691a73e79e9128e98e9099c4", "kind": "roll_forward", "rt": 152.004, "slot": 355, "t": "2026-12-31T20:35:32.055Z"}
+{"conn": 1, "header": 18, "kind": "silent", "rt": 152.004, "t": "2026-12-31T20:35:32.055Z", "tip": 91}
+{"block_no": 19, "conn": 1, "hash": "52c705481865250b95989f4182b2bb1c8bc6d5853b7844c2fe6ac0f2391d7d14", "kind": "roll_forward", "rt": 160.005, "slot": 376, "t": "2026-12-31T20:35:40.056Z"}
+{"conn": 1, "header": 19, "kind": "silent", "rt": 160.005, "t": "2026-12-31T20:35:40.056Z", "tip": 91}
+{"block_no": 20, "conn": 1, "hash": "288d59cbb0c5fc27b27f53bf0cc7f758ad07ecc21b486fed2cb9924ff6843275", "kind": "roll_forward", "rt": 168.004, "slot": 396, "t": "2026-12-31T20:35:48.056Z"}
+{"conn": 1, "header": 20, "kind": "silent", "rt": 168.005, "t": "2026-12-31T20:35:48.056Z", "tip": 91}
+{"block_no": 21, "conn": 1, "hash": "759a62fb6ae4d6da52b235129f64385cf2a4f723192ef7330f3c050eaaa17f75", "kind": "roll_forward", "rt": 176.004, "slot": 432, "t": "2026-12-31T20:35:56.056Z"}
+{"conn": 1, "header": 21, "kind": "silent", "rt": 176.004, "t": "2026-12-31T20:35:56.056Z", "tip": 91}
+{"block_no": 22, "conn": 1, "hash": "da3e20bf0c58813d8419b366d640c81573bf26b74dd473e0e98bd6fc75e7dedd", "kind": "roll_forward", "rt": 184.004, "slot": 444, "t": "2026-12-31T20:36:04.055Z"}
+{"conn": 1, "header": 22, "kind": "silent", "rt": 184.004, "t": "2026-12-31T20:36:04.055Z", "tip": 91}
+{"block_no": 23, "conn": 1, "hash": "b3791c0fa9ee6b6de8c002d1c98df37cd53b17b8c06a09fcffb63357c5b298cf", "kind": "roll_forward", "rt": 192.004, "slot": 459, "t": "2026-12-31T20:36:12.055Z"}
+{"conn": 1, "header": 23, "kind": "silent", "rt": 192.004, "t": "2026-12-31T20:36:12.056Z", "tip": 91}
+{"block_no": 24, "conn": 1, "hash": "caf725ebafbf106a4411b1ac62ca39703705ee6d27eb6865f59271e37d846f54", "kind": "roll_forward", "rt": 200.004, "slot": 478, "t": "2026-12-31T20:36:20.055Z"}
+{"conn": 1, "header": 24, "kind": "silent", "rt": 200.004, "t": "2026-12-31T20:36:20.055Z", "tip": 91}
+{"at_stop": false, "conn": 1, "headers": 25, "kind": "disconnect", "reason": "ConnectionResetError", "rt": 200.061, "t": "2026-12-31T20:36:20.112Z"}
+{"conn": 2, "kind": "refused", "rt": 210.644, "t": "2026-12-31T20:36:30.695Z"}
+{"conn": 3, "kind": "refused", "rt": 218.669, "t": "2026-12-31T20:36:38.720Z"}
+{"conn": 4, "kind": "refused", "rt": 240.237, "t": "2026-12-31T20:37:00.289Z"}

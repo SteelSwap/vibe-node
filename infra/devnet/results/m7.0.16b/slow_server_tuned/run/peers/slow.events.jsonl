@@ -1,0 +1,12 @@
+{"host": "127.0.0.1", "kind": "listen", "port": 3102, "rt": null, "t": "2026-12-31T20:31:47.935Z"}
+{"conn": 1, "kind": "connect", "peer": "('127.0.0.1', 3103)", "rt": 0.0, "t": "2026-12-31T20:31:48.332Z"}
+{"conn": 1, "kind": "handshake", "magic": 42, "t": "2026-12-31T20:31:48.333Z", "version": 16}
+{"conn": 1, "kind": "handshake_ok", "rt": 0.0, "t": "2026-12-31T20:31:48.333Z"}
+{"conn": 1, "kind": "tx_init", "t": "2026-12-31T20:31:48.341Z"}
+{"conn": 1, "found": -1, "kind": "intersect", "rt": 0.009, "t": "2026-12-31T20:31:48.341Z"}
+{"conn": 1, "header": -1, "kind": "silent", "rt": 0.012, "t": "2026-12-31T20:31:48.344Z", "tip": 100}
+{"block_no": 0, "conn": 1, "hash": "3148d96741aa5a0669d3d636f03d495ca601e5b2c2ac9647022caab3b549a075", "kind": "roll_forward", "rt": 6.001, "slot": 1, "t": "2026-12-31T20:31:54.333Z"}
+{"conn": 1, "header": 0, "kind": "silent", "rt": 6.001, "t": "2026-12-31T20:31:54.334Z", "tip": 100}
+{"at_stop": false, "conn": 1, "headers": 1, "kind": "disconnect", "reason": "ConnectionResetError", "rt": 8.009, "t": "2026-12-31T20:31:56.341Z"}
+{"conn": 2, "kind": "refused", "rt": 20.565, "t": "2026-12-31T20:32:08.897Z"}
+{"conn": 3, "kind": "refused", "rt": 31.391, "t": "2026-12-31T20:32:19.723Z"}

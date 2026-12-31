@@ -1,0 +1,85 @@
+{
+ "end": "2026-12-31T20:37:35.806Z",
+ "expect_tip": {
+  "block_no": 91,
+  "hash": "8275f9af226aab6ca871a4b90e560c01ae5d1710d6226b0240db8e5e3f157ab2",
+  "slot": 1966
+ },
+ "notes": [
+  "oldest idle tip: honest #91, 312 s old at the run's end (cutoff 133200 s)"
+ ],
+ "peers": {
+  "honest": {
+   "blocks_fetched": 92,
+   "connections": 1,
+   "connects": [
+    {
+     "conn": 1,
+     "rt": null
+    }
+   ],
+   "counts": {
+    "await": 1,
+    "backward": 0,
+    "find_intersect": 1,
+    "forward": 92,
+    "no_blocks": 0,
+    "request_next": 94,
+    "silent": 61
+   },
+   "disconnects": [],
+   "handshakes": 1,
+   "headers_sent": 92,
+   "refused": 0
+  },
+  "slow": {
+   "blocks_fetched": 0,
+   "connections": 1,
+   "connects": [
+    {
+     "conn": 1,
+     "rt": null
+    }
+   ],
+   "counts": {
+    "await": 0,
+    "backward": 0,
+    "find_intersect": 1,
+    "forward": 25,
+    "no_blocks": 0,
+    "request_next": 27,
+    "silent": 26
+   },
+   "disconnects": [
+    {
+     "at_stop": false,
+     "conn": 1,
+     "headers": 25,
+     "reason": "ConnectionResetError",
+     "rt": 200.061
+    }
+   ],
+   "handshakes": 1,
+   "headers_sent": 25,
+   "refused": 3
+  }
+ },
+ "ports": {
+  "honest": 3101,
+  "slow": 3102
+ },
+ "start": "2026-12-31T20:32:59.616Z",
+ "t0_wall": 1798749180.051995,
+ "tip": {
+  "block": 91,
+  "epoch": 3,
+  "era": "Conway",
+  "hash": "8275f9af226aab6ca871a4b90e560c01ae5d1710d6226b0240db8e5e3f157ab2",
+  "slot": 1966,
+  "slotInEpoch": 466,
+  "slotsToEpochEnd": 34,
+  "syncProgress": "100.00"
+ },
+ "victim_exit": null,
+ "victim_port": 3103
+}

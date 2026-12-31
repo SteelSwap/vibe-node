@@ -1,0 +1,98 @@
+{
+ "card": "VNODE-802",
+ "commit": "b56124969416",
+ "date": "2026-12-31",
+ "images": {
+  "haskell_oracle_base": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "toolbox": {
+   "arch": "amd64",
+   "id": "sha256:a7d8d3ec3bdee020dab6c6d16961e45d9e23c55a4be687f4459282f968c9fd8a",
+   "note": "forge and injector run in it with this commit's infra/devnet/scripts and packages/vibe-tools/src mounted read-only; its own /opt/devnet scripts layer is unused",
+   "revision_label": "102886665cc1ff9c19bf101cef047d8c042a7379",
+   "tag": "vibe-devnet-init:11.2.4"
+  }
+ },
+ "module": "M7.0.16b",
+ "runs": [
+  {
+   "drops": {
+    "honest": "kept for the whole run",
+    "staller": "dropped at 10.01 s over ExceededTimeLimit (ChainSync) ServerHasAgency (SingNext SingCanAwait) (Net.Mux.Remote.ExceptionExit)"
+   },
+   "end": "2026-12-31T20:29:45.976Z",
+   "forge_args": "--slots 2000 --fork branch:1000:1:1000 --end-margin 30",
+   "reason": "every peer and check passed",
+   "scenario": "staller",
+   "start": "2026-12-31T20:28:29.632Z",
+   "system_start": "2026-12-31T20:24:34Z",
+   "verdict": "pass"
+  },
+  {
+   "drops": {
+    "honest": "kept for the whole run",
+    "sparse": "dropped at 5.012 s over DensityTooLow (Net.Mux.Remote.ExceptionExit)"
+   },
+   "end": "2026-12-31T20:30:53.333Z",
+   "forge_args": "--slots 2000 --fork sparse:1000:1:1000 --end-margin 30",
+   "reason": "every peer and check passed",
+   "scenario": "sparse_fork",
+   "start": "2026-12-31T20:29:52.056Z",
+   "system_start": "2026-12-31T20:25:57Z",
+   "verdict": "pass"
+  },
+  {
+   "drops": {
+    "honest": "kept for the whole run",
+    "stale": "dropped at 0.011 s over HistoricityError (Net.Mux.Remote.ExceptionExit)"
+   },
+   "end": "2026-12-31T20:31:43.793Z",
+   "forge_args": "--slots 2000 --system-start-ago 140000 --allow-historic",
+   "reason": "every peer and check passed",
+   "scenario": "historicity",
+   "start": "2026-12-31T20:30:57.528Z",
+   "system_start": "2026-12-30T05:37:34Z",
+   "verdict": "pass"
+  },
+  {
+   "drops": {
+    "honest": "kept for the whole run",
+    "slow": "dropped at 8.009 s over EmptyBucket (Net.Mux.Remote.ExceptionExit)"
+   },
+   "end": "2026-12-31T20:32:34.147Z",
+   "forge_args": "--slots 2000 --end-margin 30",
+   "reason": "every peer and check passed",
+   "scenario": "slow_server_tuned",
+   "start": "2026-12-31T20:31:47.927Z",
+   "system_start": "2026-12-31T20:27:55Z",
+   "verdict": "pass"
+  },
+  {
+   "drops": {
+    "honest": "kept for the whole run",
+    "slow": "dropped at 200.061 s over EmptyBucket (Net.Mux.Remote.ExceptionExit)"
+   },
+   "end": "2026-12-31T20:37:35.806Z",
+   "forge_args": "--slots 2000 --end-margin 30",
+   "reason": "every peer and check passed",
+   "scenario": "slow_server",
+   "start": "2026-12-31T20:32:59.616Z",
+   "system_start": "2026-12-31T20:29:06Z",
+   "verdict": "pass"
+  },
+  {
+   "drops": {
+    "honest1": "kept for the whole run",
+    "honest2": "kept for the whole run",
+    "honest3": "kept for the whole run"
+   },
+   "end": "2026-12-31T20:41:49.992Z",
+   "forge_args": "--slots 20000 --end-margin 30",
+   "reason": "every peer and check passed",
+   "scenario": "csj",
+   "start": "2026-12-31T20:37:48.849Z",
+   "system_start": "2026-12-31T20:03:47Z",
+   "verdict": "pass"
+  }
+ ],
+ "what": "the frozen scheduled-injector runs: Haskell 11.2.4's answers (T10), one forge and one run per scenario on the devnet host, short slot"
+}

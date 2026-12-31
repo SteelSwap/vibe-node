@@ -1,0 +1,17 @@
+{"host": "127.0.0.1", "kind": "listen", "port": 3102, "rt": null, "t": "2026-12-31T20:30:57.542Z"}
+{"conn": 1, "kind": "connect", "peer": "('127.0.0.1', 3103)", "rt": null, "t": "2026-12-31T20:30:57.945Z"}
+{"conn": 1, "kind": "handshake", "magic": 42, "t": "2026-12-31T20:30:57.946Z", "version": 16}
+{"conn": 1, "kind": "handshake_ok", "rt": 0.0, "t": "2026-12-31T20:30:57.946Z"}
+{"conn": 1, "kind": "tx_init", "t": "2026-12-31T20:30:57.949Z"}
+{"conn": 1, "found": -1, "kind": "intersect", "rt": 0.003, "t": "2026-12-31T20:30:57.949Z"}
+{"block_no": 0, "conn": 1, "hash": "15e2a184a5f60e333483f83e354237a68d6460d6baa37c9c11f66c183bac0310", "kind": "roll_forward", "rt": 0.004, "slot": 3, "t": "2026-12-31T20:30:57.949Z"}
+{"block_no": 1, "conn": 1, "hash": "ec43becb1006d5487b4c070251e3795a1f752269a86ef85f10721213ba6ac872", "kind": "roll_forward", "rt": 0.004, "slot": 68, "t": "2026-12-31T20:30:57.949Z"}
+{"block_no": 2, "conn": 1, "hash": "faf6204687105c6fd40cc20a7b405f160fa9419d03f024fb0f7bef83c587a19a", "kind": "roll_forward", "rt": 0.004, "slot": 82, "t": "2026-12-31T20:30:57.949Z"}
+{"block_no": 3, "conn": 1, "hash": "e172560901853cf1d6eabf874c2023bc15ebb856c08f1ca1e632d938b5d68a02", "kind": "roll_forward", "rt": 0.008, "slot": 109, "t": "2026-12-31T20:30:57.954Z"}
+{"block_no": 4, "conn": 1, "hash": "88baf0b0a13869ea3ec9c6c1554ce0aafc5e3d884103f366ec5ccb4b60d7db5e", "kind": "roll_forward", "rt": 0.008, "slot": 111, "t": "2026-12-31T20:30:57.954Z"}
+{"block_no": 5, "conn": 1, "hash": "b1ecedc5dbff9a794fb5fe29460fdaaf62a82fcd97d9a1bca74ba64eac9642ed", "kind": "roll_forward", "rt": 0.008, "slot": 135, "t": "2026-12-31T20:30:57.954Z"}
+{"at": 5, "conn": 1, "kind": "await_reply", "rt": 0.01, "t": "2026-12-31T20:30:57.956Z"}
+{"at_stop": false, "conn": 1, "headers": 6, "kind": "disconnect", "reason": "ConnectionResetError", "rt": 0.011, "t": "2026-12-31T20:30:57.957Z"}
+{"conn": 2, "kind": "refused", "rt": 12.471, "t": "2026-12-31T20:31:10.417Z"}
+{"conn": 3, "kind": "refused", "rt": 23.178, "t": "2026-12-31T20:31:21.123Z"}
+{"conn": 4, "kind": "refused", "rt": 41.834, "t": "2026-12-31T20:31:39.780Z"}

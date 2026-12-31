@@ -1,0 +1,271 @@
+{
+  "what": "fresh db-synthesizer chains and forks (M7.0.16b, VNODE-802)",
+  "generator": "infra/devnet/scripts/block_chain.py",
+  "argv": [
+    "--out",
+    "/out",
+    "--slots",
+    "2000",
+    "--fork",
+    "sparse:1000:1:1000",
+    "--end-margin",
+    "30"
+  ],
+  "image_id": null,
+  "binaries": {
+    "cardano-testnet": {
+      "path": "/opt/cardano-node/bin/cardano-testnet",
+      "sha256": "aa5870fb8e50fc470ab941c68fb7871f087405fd1572be3aa0751a1969b30ce6",
+      "version": "cardano-node 11.4.0 - linux-x86_64 - ghc-9.6\ngit rev 0000000000000000000000000000000000000000\nbuilt against cardano-api 11.12.0.0\nbuilt against cardano-rpc 11.5.0.0\nbuilt against cardano-cli 11.7.0.0"
+    },
+    "cardano-node": {
+      "path": "/opt/cardano-node/bin/cardano-node",
+      "sha256": "811e12bbc9bb035fa8f840d3fdab205abd53a2a46031a4eb05f434451f189ceb",
+      "version": "cardano-node 11.2.4 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b"
+    },
+    "cardano-cli": {
+      "path": "/opt/cardano-node/bin/cardano-cli",
+      "sha256": "0771f329071435929266996d774da21c085e58cdbd24c0da43aaae047e0a81fb",
+      "version": "cardano-cli 11.7.0.0 - linux-x86_64 - ghc-9.6\ngit rev 206291115de9cc2c6661827e60748468062f421b"
+    },
+    "db-synthesizer": {
+      "path": "/opt/cardano-node/bin/db-synthesizer",
+      "sha256": "eb26f296ddc6aef9f530e601436a6fbcbdebeda687bf32edd7947d816e950ffd",
+      "version": null
+    },
+    "db-analyser": {
+      "path": "/opt/cardano-node/bin/db-analyser",
+      "sha256": "1b9d2446c4f0184d5a8d5bae8985d19a623f6eb48f642c35421e72aaaa045447",
+      "version": null
+    }
+  },
+  "profile": "conway",
+  "system_start": {
+    "shelley_system_start": "2026-12-31T20:25:57Z",
+    "byron_start_time": 1798748757,
+    "created_by_create_env": {
+      "shelley_system_start": "2026-12-31T20:30:01Z",
+      "byron_start_time": 1798749001
+    }
+  },
+  "timing": {
+    "slot_length": 0.1,
+    "chain_end_slot": 2000,
+    "end_margin": 30.0,
+    "system_start_ago": null,
+    "historicity_cutoff_s": 133200,
+    "clock_skew_s": 2,
+    "stamped_at": 1798748987.468773,
+    "stamped_at_utc": "2026-12-31T20:29:47.468773+00:00",
+    "last_slot_onset": 1798748956.9,
+    "last_slot_end": 1798748957.0,
+    "historicity_budget_s": 132969.53122711182
+  },
+  "genesis": {
+    "hashes": {
+      "Byron": {
+        "file": "byron-genesis.json",
+        "recorded": "8ab244f4233c05af444f7d12c69cbe6649dd28c27b3d6947f525a0a3ede772b5",
+        "blake2b_256": "8ab244f4233c05af444f7d12c69cbe6649dd28c27b3d6947f525a0a3ede772b5"
+      },
+      "Shelley": {
+        "file": "shelley-genesis.json",
+        "recorded": "9e02d6e04661f4592dc7dfb31befa4aafbb0fe5eae35b207dc8e4d6f8e41f026",
+        "blake2b_256": "9e02d6e04661f4592dc7dfb31befa4aafbb0fe5eae35b207dc8e4d6f8e41f026"
+      },
+      "Alonzo": {
+        "file": "alonzo-genesis.json",
+        "recorded": "d9cb5f26ffb1f9d9cd16bb2921bb959ac405ded4dd338f11b21032378531a5bc",
+        "blake2b_256": "d9cb5f26ffb1f9d9cd16bb2921bb959ac405ded4dd338f11b21032378531a5bc"
+      },
+      "Conway": {
+        "file": "conway-genesis.json",
+        "recorded": "74ce36763b89fb81179ef3ddc7092d4e6e0df56862f0399dccbdbf56437babc8",
+        "blake2b_256": "74ce36763b89fb81179ef3ddc7092d4e6e0df56862f0399dccbdbf56437babc8"
+      }
+    },
+    "created_by_create_env": {
+      "Byron": {
+        "file": "byron-genesis.json",
+        "recorded": "37d766b3118f99142cfd3680e333dfb13dd46c986238616a1c8386cac979a11e",
+        "blake2b_256": "37d766b3118f99142cfd3680e333dfb13dd46c986238616a1c8386cac979a11e"
+      },
+      "Shelley": {
+        "file": "shelley-genesis.json",
+        "recorded": "3fabb1487e8f9d85064ff8a7c24e438aad6ae297a6ce0980ff082d0cf2f33cf1",
+        "blake2b_256": "3fabb1487e8f9d85064ff8a7c24e438aad6ae297a6ce0980ff082d0cf2f33cf1"
+      },
+      "Alonzo": {
+        "file": "alonzo-genesis.json",
+        "recorded": "d9cb5f26ffb1f9d9cd16bb2921bb959ac405ded4dd338f11b21032378531a5bc",
+        "blake2b_256": "d9cb5f26ffb1f9d9cd16bb2921bb959ac405ded4dd338f11b21032378531a5bc"
+      },
+      "Conway": {
+        "file": "conway-genesis.json",
+        "recorded": "74ce36763b89fb81179ef3ddc7092d4e6e0df56862f0399dccbdbf56437babc8",
+        "blake2b_256": "74ce36763b89fb81179ef3ddc7092d4e6e0df56862f0399dccbdbf56437babc8"
+      }
+    },
+    "network_magic": 42,
+    "epoch_length": 500,
+    "active_slots_coeff": 0.05,
+    "security_param": 5
+  },
+  "stake": {
+    "total_initial_funds": 90000018000000,
+    "delegated": 45000009000000,
+    "pools": [
+      {
+        "pool": 1,
+        "pool_id": "d3c136da322a27d46584cba2adf8cc5b29b33956884d0316935425c4",
+        "vrf": "0cfb02c30d455df74f4029e36fd1a7bf2948d051e5884006dceb5ba8295ec587",
+        "pledge": 0,
+        "cost": 0,
+        "margin": 0,
+        "delegators": 1,
+        "delegated_lovelace": 15000003000000,
+        "share_of_delegated": 0.3333333333333333
+      },
+      {
+        "pool": 2,
+        "pool_id": "3e832cab5cf3a3dce5075935ee24d101dc57dead9d1f806f00382db5",
+        "vrf": "8679e99b0668947937b490940d5a8cc495b8dc3057ce1683e6de1c3e9bc9e7d7",
+        "pledge": 0,
+        "cost": 0,
+        "margin": 0,
+        "delegators": 1,
+        "delegated_lovelace": 15000003000000,
+        "share_of_delegated": 0.3333333333333333
+      },
+      {
+        "pool": 3,
+        "pool_id": "5fcfeaa9442f53301374c79f5bea81327e3aa9d57ffc5845cf241e41",
+        "vrf": "8647c11a32f092543df785b27b72c1d9dafd6a5b13e30c28cd77282746f00e48",
+        "pledge": 0,
+        "cost": 0,
+        "margin": 0,
+        "delegators": 1,
+        "delegated_lovelace": 15000003000000,
+        "share_of_delegated": 0.3333333333333333
+      }
+    ]
+  },
+  "steps": [
+    {
+      "chain": "honest",
+      "mode": "create",
+      "pools": [
+        1,
+        2,
+        3
+      ],
+      "from_slot": 0,
+      "slots": 1000,
+      "forged": 41,
+      "reached": 1000
+    },
+    {
+      "chain": "honest",
+      "mode": "append",
+      "pools": [
+        1,
+        2,
+        3
+      ],
+      "from_slot": 956,
+      "slots": 1044,
+      "forged": 48,
+      "reached": 2000
+    },
+    {
+      "chain": "sparse",
+      "mode": "append",
+      "pools": [
+        1
+      ],
+      "from_slot": 956,
+      "slots": 1044,
+      "forged": 22,
+      "reached": 2000
+    }
+  ],
+  "chains": [
+    {
+      "name": "honest",
+      "parent": null,
+      "pools": [
+        1,
+        2,
+        3
+      ],
+      "pool_ids": [
+        "d3c136da322a27d46584cba2adf8cc5b29b33956884d0316935425c4",
+        "3e832cab5cf3a3dce5075935ee24d101dc57dead9d1f806f00382db5",
+        "5fcfeaa9442f53301374c79f5bea81327e3aa9d57ffc5845cf241e41"
+      ],
+      "slots": [
+        0,
+        1999
+      ],
+      "tip": {
+        "slot": 1983,
+        "block_no": 88,
+        "hash": "447e80342cfe35897d36c99ee8516f18a84d0262c95084f429d1cfe2e21bb062"
+      },
+      "blocks": 89,
+      "selected_sha256": "7ba2a9f09756c50027943dcfd65395c22e943b747f066585714a55e1e686e1fe",
+      "immutable": {
+        "blocks": 84,
+        "tip": {
+          "slot": 1921,
+          "block_no": 83,
+          "hash": "f5726efe435635f1c9588abb18855a2be612eb3459ae6a9e1840e3cdd9f1b7ac"
+        },
+        "sha256": "94704e7b57e698e8e086e2d3b669cd9cf6b2d7b01e60e58dbee8a489a7645bef"
+      },
+      "volatile_blocks": 5
+    },
+    {
+      "name": "sparse",
+      "parent": "honest",
+      "pools": [
+        1
+      ],
+      "pool_ids": [
+        "d3c136da322a27d46584cba2adf8cc5b29b33956884d0316935425c4"
+      ],
+      "slots": [
+        1000,
+        1999
+      ],
+      "tip": {
+        "slot": 1987,
+        "block_no": 62,
+        "hash": "d93e2562350cffd61228e7c2b59959fade62406b0031f5c72df82c95a915a86a"
+      },
+      "blocks": 63,
+      "selected_sha256": "b6ddb66f8fa6ccb1cffd91546b75825748ee0595ca1f5e9e0e2eac3198de2eac",
+      "immutable": {
+        "blocks": 58,
+        "tip": {
+          "slot": 1774,
+          "block_no": 57,
+          "hash": "e398f8e2489314374ef4401339b497cc12e2839ba48346088536c5ca1bd69387"
+        },
+        "sha256": "880bc20c137c9d00f2f90819aa09d5fb8e2e85e0ce03dae9a4e72afbf55d938d"
+      },
+      "volatile_blocks": 5,
+      "fork": {
+        "requested_slot": 1000,
+        "point": {
+          "slot": 955,
+          "block_no": 40,
+          "hash": "6df82a3873fb594f3c12c3001952b42b28ef1a9635d82c412744711d352869a5"
+        },
+        "shared_blocks": 41,
+        "diverges": true,
+        "immutable_diverges": true
+      }
+    }
+  ]
+}
