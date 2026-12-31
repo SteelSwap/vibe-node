@@ -379,7 +379,13 @@ def _read_ledger_state_mid_switch(monkeypatch: pytest.MonkeyPatch, *, locked: bo
             if armed and armed.pop():
                 t.start()
                 assert first_read.wait(10)
-                time.sleep(0.2)  # the reader's re-read, if it takes no lock, runs now
+                if locked:
+                    # The re-read now waits on the cdbChain lock this thread holds.
+                    time.sleep(0.2)
+                else:
+                    # A re-read that takes no lock finishes inside the window.
+                    t.join(10)
+                    assert not t.is_alive()
             return real(ic)
 
         monkeypatch.setattr(cst, "check_internal_chain", hooked)
