@@ -1239,9 +1239,12 @@ state-machine tests over hand-made headers; no node path can reach it, since
 (`chainsync_slot_time.py`, `SlotTimeHeaderChecks`) is deleted.
 
 The deviations are recorded in [the networking gaps](../../specs/gaps/networking.md):
-the two reads of `readLedgerState`, the task-level `throwTo`, the watcher's wake on
-`cdbInvalid`, and the headers of eras whose checks are not ported yet (Byron and
-TPraos, plan module 3.18), which end the connection without a verdict. Tests:
+the two reads of `readLedgerState` (re-read under the ChainDB's `cdbChain` lock when
+the ledger is missing, so one selection, as Haskell's single transaction), the
+task-level `throwTo`, the watcher's wake on `cdbInvalid`, and the headers of eras
+whose checks are not ported yet (Byron and TPraos, plan module 3.18), which end the
+connection without a verdict when the ledger view is in their era. On a Conway chain
+such a header is rejected as Haskell rejects it (Byron's `getTipInfo` is ported). Tests:
 
 - `packages/vibe-cardano/tests/network/test_chainsync_header_checks.py`: the real
   client with the TestBlock's instances: `UnexpectedBlockNo` for a repeated header,
@@ -1251,12 +1254,14 @@ TPraos, plan module 3.18), which end the connection without a verdict. Tests:
   watcher with and without pipelining, and `cschGDDKill` from another thread.
 - `tests/conformance/consensus/test_chainsync_header_checks_devnet.py`: the replay
   gate over the 161 Haskell-forged Conway headers of the devnet corpus (zero false
-  rejections, an epoch boundary included: 107 through the full hooks, all 161
-  through `validateHeader`, and the 14 epoch-1 headers at slots 508-749 through the
-  full hooks from the epoch-0 ledgers at slots 240-499, replayed with
-  `tickThenReapply`, so `ledgerViewForecastAt` forecasts across the boundary),
-  `dup_header_repeat` with real headers, and a flipped KES signature byte
-  (`HeaderProtocolError` of `InvalidKesSignatureOCERT`).
+  rejections, every epoch boundary included: all 161 through the full hooks and
+  through `validateHeader`. 107 come from the corpus's eight ledgers, Origin and the
+  seven snapshots; the rest from the ledger after each block, replayed with
+  `tickThenReapply`, at all five epoch boundaries, so `ledgerViewForecastAt`
+  forecasts across each one, 81 headers of a new epoch among them),
+  `dup_header_repeat` with real headers, a flipped KES signature byte
+  (`HeaderProtocolError` of `InvalidKesSignatureOCERT`), and Haskell's golden Byron
+  header after Conway headers (`HeaderError` of `UnexpectedBlockNo`).
 - `tests/conformance/consensus/test_chainsync_slot_time_vectors.py`: the slot time
   against the 3.17a Haskell era-history vectors, now through `judgeHeaderArrival`.
 
