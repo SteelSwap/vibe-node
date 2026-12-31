@@ -179,7 +179,11 @@ class TipInfoIsEBB:
     is_ebb: bool
 
     def tip_info_hash(self) -> bytes:
-        """Haskell: ``tipInfoHash _ (TipInfoIsEBB h _) = h`` (Byron HeaderValidation.hs:31)."""
+        """``tipInfoHash _ (TipInfoIsEBB h _) = h``.
+
+        Haskell: ``instance HasAnnTip ByronBlock``
+        (vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/byron/Ouroboros/Consensus/Byron/Ledger/HeaderValidation.hs:29-32).
+        """
         return self.hash
 
 
