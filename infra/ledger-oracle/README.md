@@ -81,6 +81,7 @@ build,runtime`) gave the same image ID.
 | arm64 (e6: e5 + the `chaindb_*` session ops (m7.0.11 part b)) | `sha256:56c884a4f9039bd6bbd31a7f7c1dddc2b70a1bb34a7a079ebf74378bf1d5b900` | `sha256:c0c024df525f2e2b6467d6a7adae794f6d61079f4293f6c37d54af63f64cc7d9` |
 | arm64 (e7: e6 + `block_txids` (VNODE-534), `digests_ext` and `apply_block`'s `ext_digest`, `scripts_needed` (VNODE-713) (m7.0.11c)) | `sha256:47a3d1a8243b86be85a667e4cd2ee9d50016db488ff852fb62c06473e1246b6c` | `sha256:13c243d8bf7c334fb74b3a3196ac60eb4b3259dd5f3eb4ba84c41db9aa0964a8` |
 | amd64 (e7: the same source, two builds by a BuildKit builder of its own, OCI and Docker exports loaded (`scripts/build_e7_oci.sh`, m7.0.11c)) | `sha256:38c9e803aa90c5fea4cd11e2c82fe64fe43262618dde805b7f447c275f0cbb49` | `sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173` |
+| amd64 (e8: e7 + the LoE sessions (M7.0.16c); two builds on the deps image `sha256:414a8371…` (`scripts/build_e8.sh`); no arm64 e8) | none (built on the classic store only) | `sha256:dc511eb95cc808175eedcd40d6e6522cfe0fb8ffb4d220f4cb5265258b843182` |
 
 The m7.1.3 build answers every frozen vector of the earlier one identically
 (`primitive_table --check`: 904 rows, `encode_vectors --check`: 86,
@@ -442,8 +443,7 @@ infra/devnet/devnet-run --slot long --purpose 'M7.0.16c amd64 ledger-oracle e8 b
     --duration 3h -- infra/ledger-oracle/scripts/build_e8.sh
 
 # The builds the script runs, from the repository root (the second adds
-# --no-cache-filter build,gen-header-deps,gen-header-build,runtime and is
-# named ...-e8-rebuild):
+# --no-cache-filter build and is named ...-e8-rebuild):
 docker buildx build --progress=plain --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
   --target runtime \
   --build-context deps=docker-image://vibe-node/ledger-oracle-deps:11.2.4-m7010 \
@@ -460,6 +460,56 @@ equals that stage ("Genesis traces" notes that it differs from the
 recorded as e8's base wherever its pin is described: here, in
 `vibe.tools.oracle.ledger` (`LOE_SESSION_BASE_DEPS_IMAGE_ID`), and in
 `loe-scenarios.meta.json` (`oracle.base_deps_image_id`).
+
+Built 2026-12-30 on the devnet host (Docker 29.5.0, buildx 0.34.0, classic
+store), on the deps image `sha256:414a8371…`: build 1 and build 2 (the
+`build` stage uncached) both gave `sha256:dc511eb95cc808175eedcd40d6e6522cfe0fb8ffb4d220f4cb5265258b843182`, the
+amd64 pin in the table above. The build fetched the packages listed under
+"Downloads of the M7.0.16c builds" below.
+
+#### Downloads of the M7.0.16c builds
+
+The e8 build and the genesis-traces build ("Genesis traces", 2026-12-30) were
+the first on the devnet host whose build cache lacked their package layers.
+So each fetched them once, with Elder Millenial's approval for this list. Every
+Haskell tarball was checked against the SHA-256 in its repository's signed
+index (`01-index.tar`, TUF-verified by `cabal update` against the root keys
+in `cabal.project`), and the SHA-256s below are read from those indexes in
+the deps image. The three CHaP tarballs `gt-build` and `gen-header-build`
+read are also checked against the Dockerfiles' pins.
+
+| Package | Repository | SHA-256 | Fetched by |
+|---------|------------|---------|------------|
+| `fgl-5.8.3.1` | Hackage | `02f71384d3f286f8473a58c55ed3ca040f4d142ca4badf5c024ab077bc40362f` | genesis-traces `gt-deps` |
+| `generics-sop-0.5.1.4` | Hackage | `616a1c2176097469f9514e76d979fffdbc12d569f44fd01deb14377c7888797e` | `gt-deps` |
+| `graphviz-2999.20.2.1` | Hackage | `8ffc0fa59e01de47f9802ed1ca486c6d000babb51d7da7cd17c85ef068d7b382` | `gt-deps` |
+| `pipes-4.3.16` | Hackage | `f4e16ecf010fd681a56e6216ab1bd429f3c9bc962ec032e32cfd23e374e97498` | `gt-deps` |
+| `polyparse-1.13.1` | Hackage | `395b89ed9901e9b19eaa652d2a17b9d1ed04c111b2cd92b8996868bea642bfd6` | `gt-deps` |
+| `quickcheck-dynamic-4.0.1` | Hackage | `f0d62e0b91d6e529511ab54b8986c211fbae951cf63fe3102fa9b757fd988044` | `gt-deps` |
+| `quickcheck-state-machine-0.10.4` | Hackage | `7d226a623b27978a7b8a65e88a442a6dbb6c7f55a48ed803eedbd7eab049303e` | `gt-deps` |
+| `tasty-rerun-1.1.20` | Hackage | `7e8a2d0be2df0e1c864bc8b5f4e7ecb261d112981e68e1b0186f611faa44a55f` | `gt-deps` |
+| `typed-protocols-1.2.2.0` | Hackage | `68bc6ef1832fd378e21928718a0fdf2c6979db79c7473c7e7a2d5aed13387036` | `gt-deps` |
+| `void-0.7.4` | Hackage | `61ff790961edb34fd653e62f9f37020792f416f329b12e87549169e7f624fdf9` | `gt-deps` |
+| `with-utf8-1.1.0.0` | Hackage | `a4b8d0f7c88c554c40e3c63371176fe5610db80c12756d3c57728e0a75bfe106` | e8 `gen-header-deps`, `gt-deps` |
+| `wl-pprint-text-1.2.0.2` | Hackage | `9215778d58ab9f71a4b8b5fb75c06438ff6ea7319a31eb6e97b4f67520dfb12b` | `gt-deps` |
+| `ouroboros-consensus-5.5.0.0` | CHaP | `d0cfbdb5e4ba5608e93d0e54810609be39b0bbaf6a9f4a21fefe9506a1fa3a92` | e8 `gen-header-build`, `gt-deps` |
+| `ouroboros-network-2.1.1.0` | CHaP | `b3b048ba492f5522c7bafc473bf8e491018d4e6c5ea70d4649ecf7a5cc4c3649` | `gt-deps` |
+| `cardano-diffusion-1.4.1.0` | CHaP | `891571c311cd540dd91d8646855b3ed87e6d0ff88db3bb511b4a3d830d778744` | `gt-build` (both builds: it is uncached in build 2) |
+
+- The Debian base `debian:bookworm-slim@sha256:8fc23199…`, both Dockerfiles'
+  `DEBIAN_IMAGE` (pulled by that digest into the build cache).
+- apt, from `snapshot.debian.org` at `20261215T000000Z` (the three `InRelease`
+  files and their `Packages` indexes, checked by apt against
+  `debian-archive-keyring`). The e8 runtime fetched `ca-certificates`
+  `20250419~deb12u2` (161 kB), `libnuma1` `2.0.16-1` (21.0 kB) and
+  `liburing2` `2.3-3` (12.6 kB); its other packages and all of
+  genesis-traces' were already in the base image.
+- Not in the pre-approved list, pulled in as dependencies of
+  `ca-certificates`: `libssl3` and `openssl` `3.0.22-1~deb12u2` (2040 kB and
+  1442 kB, `bookworm-security`). apt checked them against the signed
+  `bookworm-security` index of the same snapshot at build time. Their SHA-256
+  is not recorded because the build deletes its apt lists; a rebuild from the
+  same snapshot gets the same check.
 
 **There is no arm64 e8 pin**
 (`vibe.tools.oracle.ledger.LOE_SESSION_PIN_ARCHES`): an arm64 machine's
@@ -2282,7 +2332,7 @@ infra/devnet/devnet-run --slot long --purpose 'M7.0.16 genesis-traces image buil
 # The build the script runs, from the repository root:
 docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
   -f infra/ledger-oracle/genesis-traces/Dockerfile \
-  --output type=image,name=vibe-node/genesis-traces:11.2.4-m7016,rewrite-timestamp=true \
+  --output type=image,name=vibe-node/genesis-traces:11.2.4-m7016c,rewrite-timestamp=true \
   infra/ledger-oracle
 ```
 
@@ -2290,8 +2340,14 @@ docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 
 
 | Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
 |------|-----------------------------------------------|------------------------------------------|
-| amd64 | none (built on the classic store only) | `sha256:9aca8e8099e7124d50c4b7a4a622301dcd478a43fe8f946f76f9e382b3f83b73` |
+| amd64 (M7.0.16c: + `csj-governor`; `vibe-node/genesis-traces:11.2.4-m7016c`) | none (built on the classic store only) | `sha256:4347594e611eb173bef7eab7868a96c8afccf4ca9937000db857d1c6841d722c` |
 | Base `vibe-node/ledger-oracle-deps:11.2.4-m7010` (classic store) | `sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592` | |
+
+The first build (M7.0.16, tagged `11.2.4-m7016`, `sha256:9aca8e80…`; the
+full ID is `genesis_traces.FIRST_FREEZE_IMAGE`) lacks `csj-governor` and is no
+longer pinned: the earlier families' metas name it as `data_unchanged_since`.
+The M7.0.16c build above is tagged `11.2.4-m7016c`, so `11.2.4-m7016` still
+names the first build wherever it is loaded.
 
 The deps image the build ran on is not the
 `sha256:3989755b…` that "Mempool traces" records: that is the expected case

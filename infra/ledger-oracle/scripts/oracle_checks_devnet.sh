@@ -48,6 +48,14 @@
 # default e7) that step and the oracle test that re-asks the LoE rows are
 # reported as skipped, not failed.
 #
+# GT_FREEZE=1 (M7.0.16c, VNODE-807) freezes vibe.tools.oracle.genesis_traces
+# (every Genesis family and csj-governor) with the pinned genesis-traces image
+# (genesis_traces.DEFAULT_IMAGE; it is not $VIBE_LEDGER_ORACLE_IMAGE), runs its
+# --check, and prints the frozen .jsonl and .meta.json files of
+# tests/conformance/vectors/genesis as a base64 tar between "=== GT-TAR-BEGIN"
+# and "=== GT-TAR-END". The writer refuses any family whose data differs from
+# its first freeze (genesis_traces.FIRST_FREEZE_FILES), and that step fails.
+#
 # ALLOW_UNPINNED=1 lets an image that is not pinned answer the --check modes and
 # the tests (VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1): a cross-architecture reading
 # of a build that cannot be pinned yet. Nothing can be frozen then (the client's
@@ -70,8 +78,8 @@ set -euo pipefail
 IMAGE="${VIBE_LEDGER_ORACLE_IMAGE:-vibe-node/ledger-oracle:11.2.4-e7}"
 UNPINNED="${ALLOW_UNPINNED:-0}"
 if [ "$UNPINNED" = 1 ] && { [ "${BBODY_FREEZE:-0}" = 1 ] || [ "${HFPV11_FREEZE:-0}" = 1 ] \
-    || [ "${RP_FREEZE:-0}" = 1 ] || [ "${LOE_FREEZE:-0}" = 1 ]; }; then
-    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE, RP_FREEZE and LOE_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
+    || [ "${RP_FREEZE:-0}" = 1 ] || [ "${LOE_FREEZE:-0}" = 1 ] || [ "${GT_FREEZE:-0}" = 1 ]; }; then
+    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE, RP_FREEZE, LOE_FREEZE and GT_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
     exit 2
 fi
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
@@ -258,6 +266,16 @@ if [ "${LOE_FREEZE:-0}" = 1 ]; then
     tar -C tests/conformance/vectors/chaindb -czf - loe-scenarios.jsonl loe-scenarios.meta.json | base64 -w 0
     echo
     echo "=== LOE-TAR-END"
+fi
+
+if [ "${GT_FREEZE:-0}" = 1 ]; then
+    GV=tests/conformance/vectors/genesis
+    step genesis-freeze -m vibe.tools.oracle.genesis_traces
+    step genesis-check -m vibe.tools.oracle.genesis_traces --check
+    echo "=== GT-TAR-BEGIN"
+    (cd "$GV" && tar -czf - ./*.jsonl ./*.meta.json) | base64 -w 0
+    echo
+    echo "=== GT-TAR-END"
 fi
 
 if [ ${#failed[@]} -gt 0 ]; then

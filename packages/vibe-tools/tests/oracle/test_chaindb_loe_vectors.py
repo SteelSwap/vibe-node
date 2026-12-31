@@ -297,14 +297,14 @@ def test_meta_records_the_pin_counts_and_hashes(fixture, built) -> None:
     run = rec.Run(
         outcomes=[_outcome(s, [(None, None, None)] * len(s.ops)) for s in picked],
         k=5,
-        image_id=PINNED_IMAGES[-1].manifest_digest,
+        image_id=PINNED_IMAGES[-1].config_digest,
         target="cardano-node 11.2.4",
     )
     text = rec.render(run.outcomes, FORKS)
     ctl = rec.control(run.outcomes, rec.base_outcomes(FORKS), 5)
     m = rec.meta(run, text, ctl, FORKS)
     assert m["oracle"] == {
-        "image_id": PINNED_IMAGES[-1].manifest_digest,
+        "image_id": PINNED_IMAGES[-1].config_digest,
         "target": "cardano-node 11.2.4",
         # e8's base (build_e8.sh), the deps image genesis-traces is pinned on.
         "base_deps_image_id": (
@@ -363,7 +363,7 @@ def test_freeze_writes_nothing_when_a_control_fails(
     run = rec.Run(
         outcomes=[_outcome(sc, [(None, None, None)] * len(sc.ops))],
         k=5,
-        image_id=PINNED_IMAGES[-1].manifest_digest,
+        image_id=PINNED_IMAGES[-1].config_digest,
         target="cardano-node 11.2.4",
     )
     ctl = rec.control(run.outcomes, rec.base_outcomes(FORKS), 5)

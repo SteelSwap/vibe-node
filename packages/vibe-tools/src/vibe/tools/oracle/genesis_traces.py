@@ -41,7 +41,7 @@ seeds or as enumerations (:func:`inputs`). The JSON forms are in
 Only a build whose ID is in :data:`PINNED_IMAGES` answers (the image is
 built on the devnet host by ``infra/ledger-oracle/scripts/build_genesis_traces.sh``).
 
-Usage (needs a pinned ``vibe-node/genesis-traces:11.2.4-m7016`` image)::
+Usage (needs a pinned ``vibe-node/genesis-traces:11.2.4-m7016c`` image)::
 
     python -m vibe.tools.oracle.genesis_traces           # write the vectors
     python -m vibe.tools.oracle.genesis_traces --check   # regenerate, compare bytes
@@ -97,7 +97,7 @@ __all__ = [
 REPO = Path(__file__).resolve().parents[6]
 OUT_DIR = REPO / "tests/conformance/vectors/genesis"
 EXPORTER_DIR = REPO / "infra/ledger-oracle/genesis-traces"
-DEFAULT_IMAGE = "vibe-node/genesis-traces:11.2.4-m7016"
+DEFAULT_IMAGE = "vibe-node/genesis-traces:11.2.4-m7016c"
 ALLOW_UNPINNED_ENV = "VIBE_GENESIS_TRACES_ALLOW_UNPINNED"
 
 PINNED_IMAGES: tuple[ImagePin, ...] = (
@@ -106,7 +106,7 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         # Built on the classic (overlay2) store only: no containerd-store build
         # exists, so there is no manifest digest to pin.
         manifest_digest="",
-        config_digest="sha256:9aca8e8099e7124d50c4b7a4a622301dcd478a43fe8f946f76f9e382b3f83b73",
+        config_digest="sha256:4347594e611eb173bef7eab7868a96c8afccf4ca9937000db857d1c6841d722c",
     ),
 )
 """Reproducible builds of ``infra/ledger-oracle/genesis-traces/Dockerfile``.
@@ -116,6 +116,10 @@ devnet host by ``infra/ledger-oracle/scripts/build_genesis_traces.sh``, twice
 (the second time with ``gt-build`` uncached), with the same ID both times, on
 ``vibe-node/ledger-oracle-deps:11.2.4-m7010`` image
 ``sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592``.
+This is the M7.0.16c build (``vibe-node/genesis-traces:11.2.4-m7016c``, which adds
+``csj-governor``). The first build (M7.0.16, ``11.2.4-m7016``) is
+:data:`FIRST_FREEZE_IMAGE`: it lacks ``csj-governor``, so it is no longer pinned,
+and the earlier families' metas name it as ``data_unchanged_since``.
 README.md, "Genesis traces", records the same IDs and the ``--version`` JSON.
 """
 

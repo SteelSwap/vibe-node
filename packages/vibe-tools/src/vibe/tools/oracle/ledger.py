@@ -176,6 +176,13 @@ PINNED_IMAGES: tuple[ImagePin, ...] = (
         manifest_digest="sha256:38c9e803aa90c5fea4cd11e2c82fe64fe43262618dde805b7f447c275f0cbb49",
         config_digest="sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
     ),
+    ImagePin(
+        arch="amd64",
+        # e8 (M7.0.16c): built on the classic (overlay2) store only, so there is
+        # no containerd manifest digest to pin.
+        manifest_digest="",
+        config_digest="sha256:dc511eb95cc808175eedcd40d6e6522cfe0fb8ffb4d220f4cb5265258b843182",
+    ),
 )
 """Reproducible builds of ``infra/ledger-oracle``, as for the toolbox: m7.0.10b, then
 m7.1.3 (adds ``encode_primitive`` and the Coders decoders), then m7.3.6 (m7.1.3
@@ -488,10 +495,11 @@ def image_id(image: str = DEFAULT_IMAGE) -> str | None:
 
 
 def is_pinned(iid: str | None) -> bool:
-    """True if ``iid`` is one of :data:`PINNED_IMAGES` (either store's ID)."""
-    return iid is not None and any(
-        iid in (p.manifest_digest, p.config_digest) for p in PINNED_IMAGES
-    )
+    """True if ``iid`` is one of :data:`PINNED_IMAGES` (either store's ID).
+
+    An empty digest (e8 has no containerd-store build) never matches.
+    """
+    return bool(iid) and any(iid in (p.manifest_digest, p.config_digest) for p in PINNED_IMAGES)
 
 
 def require_pinned(image: str = DEFAULT_IMAGE) -> str:

@@ -606,7 +606,7 @@ def test_the_writer_refuses_changed_first_freeze_data(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(G, "OUT_DIR", tmp_path)
-    monkeypatch.setattr(G, "image_id", lambda _image: G.FIRST_FREEZE_IMAGE)
+    monkeypatch.setattr(G, "image_id", lambda _image: G.PINNED_IMAGES[0].config_digest)
     monkeypatch.setattr(G, "_docker", lambda *_a, **_k: b'{"compiler": "ghc", "linked": {}}')
     monkeypatch.setattr(G, "_run_family", lambda _iid, _fam: b"changed\n")
     assert G.main(["--family", "config"]) == 1
