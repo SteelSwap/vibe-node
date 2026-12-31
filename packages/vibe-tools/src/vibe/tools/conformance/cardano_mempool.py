@@ -341,15 +341,18 @@ def sim_mempool_clock() -> Any:
     For the tests that open the node's mempool (``open_node_mempool``) to check its
     wiring, its verdicts or its revalidation, not its timeouts. ``doAddTx`` times
     ``pureTryAddTx`` with ``getMonotonicTime`` under ``timeout (mempoolTimeoutHard
-    toCfg)``: a local client's tx slower than ``mempoolTimeoutSoft`` is rejected with
-    ``MempoolTxTooSlow``, a remote peer's past the hard limit raises
-    ``MkExnMempoolTimeout``, and the measured durations add up against
-    ``mempoolTimeoutCapacity`` (ouroboros-consensus 88ae3dbc Mempool/Update.hs:240-297,
-    426-429). On the wall clock an overloaded machine trips those limits for corpus
+    toCfg)`` (ouroboros-consensus 88ae3dbc Mempool/Update.hs:240-266). Past the hard
+    limit a local client's tx (``Intervene``) is rejected with ``MempoolTxTooSlow`` and
+    any other add raises ``MkExnMempoolTimeout`` (:285-292); a tx that finishes but took
+    longer than ``mempoolTimeoutSoft`` is rejected with ``MempoolTxTooSlow`` whoever
+    submitted it (:293-297); both rejections need an era with that error (Conway on,
+    :278-284). The measured durations also add up against ``mempoolTimeoutCapacity``
+    (:426-429). On the wall clock an overloaded machine trips those limits for corpus
     transactions Haskell accepts, so these tests keep the node's default timeouts on
     and run them on this clock, where they never fire (as in :class:`CardanoMempoolHarness`).
-    The timeouts themselves are driven by ``TestingAddTx`` durations on a ``SimClock``
-    in ``packages/vibe-cardano/tests/mempool/test_mempool_impl.py``,
+    The timeouts themselves are driven on a ``SimClock``, by ``TestingAddTx`` durations
+    or an ``applyTx`` that advances the clock, in
+    ``packages/vibe-cardano/tests/mempool/test_mempool_impl.py``,
     ``test_mempool_reader_writer.py`` and ``tests/conformance/test_mempool_traces.py``.
     """
     from vibe.cardano.mempool.internal_state import MempoolClock
