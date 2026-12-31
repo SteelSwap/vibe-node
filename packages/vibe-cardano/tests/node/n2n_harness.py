@@ -6,12 +6,12 @@ with its ``NodeKernel.blockFetchLogic`` thread, and per peer one outbound
 connection run by the node's connection layer
 (:class:`~vibe.cardano.node.n2n_connection.InitiatorConnection`, m7.7.12d):
 the initiator :class:`~vibe.core.multiplexer.mux.Multiplexer` on its own
-thread and the three initiator apps (:mod:`vibe.cardano.node.n2n_apps`),
+thread and the four initiator apps (:mod:`vibe.cardano.node.n2n_apps`),
 each on its own thread through a
 :class:`~vibe.core.multiplexer.thread_channel.LoopChannel`. The other end of
 each connection, on a thread and loop of its own over an in-memory bearer
 that crosses the two loops, runs scheduled chain-sync, block-fetch and
-keep-alive servers. Each header's slot time is the library's
+keep-alive servers and a tx-submission inbound. Each header's slot time is the library's
 :class:`~vibe.cardano.network.chainsync_slot_time.SlotTimeHeaderChecks`:
 ``mkHeaderWithTime`` at the intersection's ledger state (``getPastLedger``).
 
@@ -120,6 +120,13 @@ from vibe.cardano.network.node_to_node import (
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
     CHAIN_SYNC_MINI_PROTOCOL_NUM,
     KEEP_ALIVE_MINI_PROTOCOL_NUM,
+    TX_SUBMISSION_MINI_PROTOCOL_NUM,
+)
+from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
+from vibe.cardano.network.txsubmission.inbound_v1 import run_tx_submission_inbound
+from vibe.cardano.network.txsubmission.null_mempool import (
+    DiscardingMempoolWriter,
+    EmptyMempoolReader,
 )
 from vibe.cardano.node.kernel_fetch import (
     BlockFetchKernel,
@@ -197,6 +204,7 @@ BLOCK_SIZE = 2000
 CS = CHAIN_SYNC_MINI_PROTOCOL_NUM
 BF = BLOCK_FETCH_MINI_PROTOCOL_NUM
 KA = KEEP_ALIVE_MINI_PROTOCOL_NUM
+TX = TX_SUBMISSION_MINI_PROTOCOL_NUM
 
 SYSTEM_START = SystemStart(datetime(2020, 1, 1, tzinfo=UTC))
 
@@ -887,7 +895,7 @@ def check_in_flight(events: list[Any]) -> None:
 # A connected peer
 # ---------------------------------------------------------------------------
 
-APPS = ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient")
+APPS = ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient", "TxSubmissionClient")
 
 #: How long a harness thread blocks at a time, so that a ``throwTo`` reaches it.
 _SLICE = 0.05
@@ -940,12 +948,16 @@ class _CountingMux(Multiplexer):
 
 @dataclass
 class Peer:
-    """One connection: the peer's servers on a loop of their own, the node's runner and three apps."""
+    """One connection: the peer's servers on a loop of their own, the node's runner and four apps."""
 
     pid: int
     tree: BlockTree
     state: NodeState = field(default_factory=NodeState)
     with_keep_alive: bool = True
+    #: The peer's tx-submission inbound: its codec and mempool writer (``None``:
+    #: the Cardano codec and a writer that keeps nothing).
+    tx_codec: Any = None
+    tx_writer: Any = None
     served_log: list[Any] = field(default_factory=list)
     control: ControlMessageBundle = field(default_factory=ControlMessageBundle)
     ended: threading.Event = field(default_factory=threading.Event)
@@ -966,7 +978,24 @@ class Peer:
             return
         coro = _set(served, state)
         try:
-            asyncio.run_coroutine_threadsafe(coro, loop).result(5)
+            fut = asyncio.run_coroutine_threadsafe(coro, loop)
+            # In slices, so that a peer side that ends with the step queued ends the wait.
+            # If the step lands as the loop stops, after asyncio.run has cancelled the
+            # pending tasks, the loop never runs it and no one cancels it. A plain
+            # result(5) then waited out the full 5 s and raised TimeoutError (the close-at-once
+            # test's kill branch, under load).
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    fut.result(_SLICE)
+                    return
+                except concurrent.futures.TimeoutError:
+                    if self._peer_ended.is_set():  # the peer's side has ended: nothing served
+                        fut.cancel()
+                        coro.close()
+                        return
+                    if time.monotonic() >= deadline:
+                        raise
         except RuntimeError:  # the connection has ended: nothing is served any more
             coro.close()
             if not loop.is_closed():
@@ -1038,15 +1067,29 @@ class Peer:
             await run_keep_alive_server(channel)
             self.served_log.append(("KeepAliveDone", None))  # it read MsgDone
 
+        async def tx_submission_server(channel: Any) -> None:
+            # A Haskell node's inbound (V1, no init delay) over a mempool of its own: it
+            # keeps one blocking MsgRequestTxIds pending, which the node's client, with no
+            # transactions, answers with MsgDone once it reads Terminate.
+            await run_tx_submission_inbound(
+                channel,
+                self.tx_codec if self.tx_codec is not None else cardano_codec_tx_submission2(),
+                EmptyMempoolReader(),
+                self.tx_writer if self.tx_writer is not None else DiscardingMempoolWriter(),
+                init_delay=None,
+            )
+            self.served_log.append(("TxSubmissionDone", None))  # it read MsgDone
+
         async def main() -> None:
             resp = Multiplexer(bearer, is_initiator=False)
-            rcs, rbf, rka = (resp.add_protocol(n) for n in (CS, BF, KA))
+            rcs, rbf, rka, rtx = (resp.add_protocol(n) for n in (CS, BF, KA, TX))
             run = asyncio.ensure_future(resp.run())
             self._served = _ServedState(self.tree, self.state)
             servers = [
                 asyncio.ensure_future(chain_sync_server(rcs, self._served, self.served_log)),
                 asyncio.ensure_future(block_fetch_server(rbf, self._served, self.served_log)),
                 asyncio.ensure_future(keep_alive_server(rka)),
+                asyncio.ensure_future(tx_submission_server(rtx)),
             ]
             self._loop = asyncio.get_running_loop()
             self._ready.set()
@@ -1074,7 +1117,7 @@ class Peer:
         """``Peer overview`` (Run.hs:451-482): the peer's side, then the node's connection runner.
 
         The runner (``InitiatorConnection``) runs the node's mux on its own
-        thread and the three apps on theirs, and returns once the connection
+        thread and the four apps on theirs, and returns once the connection
         has ended. Then the overview waits, up to :data:`PEER_END_WAIT`, for
         the peer's side to end by itself before its registry closes, which
         cancels whatever of the peer still runs.
@@ -1158,6 +1201,8 @@ class Node:
         k: int = K,
         pipelining: DiffusionPipeliningSupport = DiffusionPipeliningSupport.DIFFUSION_PIPELINING_OFF,
         chain_sync_timeouts: Any = None,
+        tx_submission_reader: Any = None,
+        tx_codec: Any = None,
     ) -> None:
         self.registry = registry
         self.db = ChainDb(k)
@@ -1184,9 +1229,18 @@ class Node:
             header_matches_block=lambda h, b: hash_body(b.body) == h.body_hash,
             get_header=lambda b: b.header,
         )
-        # ``chainSyncTimeouts`` of ``mkApps`` (NTN:785-787); ``None`` is the node's.
+
+        # ``chainSyncTimeouts`` of ``mkApps`` (NTN:785-787); ``None`` is the node's. The
+        # tx-submission client reads ``tx_submission_reader`` (``None``: no transactions).
+        def codecs(version: object) -> N2NCodecs:
+            base = test_codecs(version)
+            return N2NCodecs(base.read_header, base.read_block, tx_codec)
+
         self.apps = mk_initiator_apps(
-            self.kernel, mk_codecs=test_codecs, chain_sync_timeouts=chain_sync_timeouts
+            self.kernel,
+            mk_codecs=codecs,
+            chain_sync_timeouts=chain_sync_timeouts,
+            tx_submission_reader=tx_submission_reader,
         )
         self.peers: dict[int, Peer] = {}
         registry.fork_linked_thread("ChainDB.addBlockRunner", self.db.add_block_runner)

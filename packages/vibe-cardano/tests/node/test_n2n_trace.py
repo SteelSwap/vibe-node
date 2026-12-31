@@ -286,3 +286,35 @@ def test_per_header_chain_sync_events_are_debug_only(caplog: pytest.LogCaptureFi
     n2n_trace.chain_sync_tracer((PEER, TraceDownloadedHeader(_Hdr(6))))
     n2n_trace.chain_sync_tracer((PEER, TraceValidatedHeader(_Hdr(6))))
     assert _records(caplog, n2n_trace.CHAIN_SYNC_CLIENT_LOGGER) == []
+
+
+# ---------------------------------------------------------------------------
+# Tx-submission outbound (M7.7.11b): Haskell's TxSubmission.TxOutbound at INFO
+# ---------------------------------------------------------------------------
+
+
+def test_tx_outbound_events_are_info(caplog: pytest.LogCaptureFixture) -> None:
+    from vibe.cardano.network.chainsync_client import ControlMessage
+    from vibe.cardano.network.txsubmission import outbound as ob
+
+    caplog.set_level(logging.INFO, n2n_trace.TX_OUTBOUND_LOGGER)
+    gen_txid = SimpleNamespace(tx_id=SimpleNamespace(payload=b"\xab" * 32))
+    for ev in (
+        ob.TraceTxSubmissionOutboundRecvMsgRequestTxs((gen_txid, 7)),
+        ob.TraceTxSubmissionOutboundSendMsgReplyTxs(("tx-a", "tx-b")),
+        ob.TraceControlMessage(ControlMessage.TERMINATE),
+    ):
+        n2n_trace.tx_outbound_tracer((PEER, ev))
+    assert _records(caplog, n2n_trace.TX_OUTBOUND_LOGGER) == [
+        (
+            logging.INFO,
+            "TxSubmission.TxOutbound.RecvMsgRequest",
+            {"peer": PEER, "txIds": ["ab" * 32, "7"]},
+        ),
+        (logging.INFO, "TxSubmission.TxOutbound.SendMsgReply", {"peer": PEER, "txs": 2}),
+        (
+            logging.INFO,
+            "TxSubmission.TxOutbound.ControlMessage",
+            {"peer": PEER, "kind": "TraceControlMessageTerminate"},
+        ),
+    ]

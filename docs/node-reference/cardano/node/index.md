@@ -74,7 +74,7 @@ The checks against cardano-node 11.2.4 itself (the marker bytes it writes, lock 
 
 The main thread owns the registry and only waits. Its linked threads:
 
-- **`vibe-receive`:** the outbound connector (`node/static_peers.py`) with every outbound connection's TCP connect, handshake and mux (one asyncio loop). Since the M7.7.12c cutover each connection gets a linked `Connection <id>` thread running its `InitiatorConnection`, and each upstream peer's chain-sync, block-fetch and keep-alive clients each get an OS thread and event loop of their own and reach the mux through `LoopChannel` (`node/n2n_apps.py`, decided by Elder 2026-12-26; 3 app threads and about 290 KiB peak RSS per peer, measured locally; M7.7.11b adds tx-submission as a fourth);
+- **`vibe-receive`:** the outbound connector (`node/static_peers.py`) with every outbound connection's TCP connect, handshake and mux (one asyncio loop). Since the M7.7.12c cutover each connection gets a linked `Connection <id>` thread running its `InitiatorConnection`, and each upstream peer's chain-sync, block-fetch, keep-alive and tx-submission clients each get an OS thread and event loop of their own and reach the mux through `LoopChannel` (`node/n2n_apps.py`, decided by Elder 2026-12-26; the tx-submission client, the fourth, since M7.7.11b, Elder 2026-12-29; 4 app threads and about 544 KiB peak RSS per peer, measured locally);
 - **`NodeKernel.blockFetchLogic`:** the fetch decision loop over every peer's candidate (`node/kernel_fetch.py`, since M7.7.12c);
 - **`vibe-serve`:** inbound N2N and N2C servers (one asyncio loop);
 - **`vibe-forge`** (block producers): slot-by-slot leadership check and block production;

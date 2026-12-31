@@ -388,11 +388,16 @@ async def launch_initiator_bundle(
 ) -> list[asyncio.Task[None]]:
     """Start initiator-side miniprotocol tasks for an N2N connection.
 
-    Launches keep-alive client and tx-submission client, on an inbound
-    duplex connection only. Chain-sync and block-fetch clients are NOT
-    started here: an outbound connection's initiator apps run on
-    ``n2n_connection.InitiatorConnection``'s threads. No peer-sharing client
-    is started (see the note at the end).
+    Launches the keep-alive client, on an inbound duplex connection only.
+    Chain-sync, block-fetch and tx-submission clients are NOT started here:
+    an outbound connection's initiator apps run on
+    ``n2n_connection.InitiatorConnection``'s threads. Haskell starts the
+    initiators of an inbound connection only when its outbound governor
+    promotes that peer; vibe's static connector dials its peers on
+    connections of their own, so the tx-submission client (a hot protocol)
+    runs on those (M7.7.11b, gap entry "vibe relays transactions only on the
+    connections it dials", ``docs/specs/gaps/miniprotocols_n2n.md``). No
+    peer-sharing client is started (see the note at the end).
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -407,8 +412,6 @@ async def launch_initiator_bundle(
     # Lazy imports to avoid circular dependencies.
     from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
     from vibe.cardano.network.keepalive_protocol import run_keep_alive_client
-    from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
-    from vibe.cardano.network.txsubmission_protocol import run_tx_submission_client
 
     async def _safe(coro: Any, name: str) -> None:
         """:func:`run_miniprotocol` for this connection's initiators."""
@@ -429,35 +432,6 @@ async def launch_initiator_bundle(
                 "keep-alive",
             ),
             name=f"ka-client-{peer_info}",
-        )
-    )
-
-    # Tx-submission client (respond to server's pull requests).
-    # Stub callbacks that return empty lists until mempool forwarding is wired.
-    async def _on_request_tx_ids(
-        blocking: bool, ack_count: int, req_count: int
-    ) -> list[tuple[bytes, int]] | None:
-        if blocking:
-            # Block until stop -- we have nothing to offer yet.
-            await stop_event.wait()
-            return None
-        return []
-
-    async def _on_request_txs(txids: list[bytes]) -> list[bytes]:
-        return []
-
-    tasks.append(
-        asyncio.create_task(
-            _safe(
-                run_tx_submission_client(
-                    channels[TX_SUBMISSION_N2N_ID],
-                    on_request_tx_ids=_on_request_tx_ids,
-                    on_request_txs=_on_request_txs,
-                    stop_event=stop_event,
-                ),
-                "tx-submission",
-            ),
-            name=f"txsub-client-{peer_info}",
         )
     )
 
