@@ -2790,6 +2790,16 @@ manifest's `steps` with `db-synthesizer` in that image: build each
 copy the honest ChainDB after each segment that ends at a fork's
 `requested_slot`, and compare each ImmutableDB's SHA-256 with `chains.json`.
 
+**Which tools made the chains.** create-env comes from the `cardano-testnet`
+in the official 11.2.4 release tarballs (amd64 `sha256:fb69ec27…`, arm64
+`sha256:f0bb8b86…`, per `infra/haskell-oracle/Dockerfile`). The amd64 one
+reports itself as `cardano-node 11.4.0 … git rev 0000…` (`binaries` in a fresh
+chain's manifest); the arm64 one's version string has not been checked yet
+(VNODE-813). The frozen conway env (`tests/conformance/vectors/block/devnet-resign-chain`)
+was made by the arm64 tarball's create-env. The `cardano-node`, `cardano-cli`,
+`db-synthesizer` and `db-analyser` that forge and judge everything are 11.2.4
+at `206291115de9cc2c6661827e60748468062f421b`.
+
 ### Running it
 
 It is a battery step, under the step interface of the battery runner
