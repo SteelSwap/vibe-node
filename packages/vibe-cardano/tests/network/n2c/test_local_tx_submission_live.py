@@ -29,6 +29,10 @@ the live node received them, and must get the node's answer byte for byte:
   ``DecoderFailure`` (the live node closed the connection);
 
 and the mempool after each frame is the node's ``after`` (count, bytes, slot).
+
+The mempool keeps the node's default timeouts but runs on a simulated clock
+(:func:`vibe.tools.conformance.cardano_mempool.sim_mempool_clock`): these tests check
+the verdicts, not the timeouts, which the wall clock of a loaded machine trips (VNODE-814).
 """
 
 from __future__ import annotations
@@ -103,6 +107,7 @@ def _run_session(codec: Any) -> list[tuple[dict[str, Any], bytes | None, Any, di
             reg,
             chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db),
             pinfo.pinfo_config.ledger,
+            clock=cm.sim_mempool_clock(),
         )
         before = _mempool_state(mp)
         assert before == {
@@ -183,6 +188,7 @@ def test_n2n_inbound_reader_and_writer_reach_the_live_mempool() -> None:
             reg,
             chain_db_ledger_interface(inst, chain_db),
             pinfo.pinfo_config.ledger,
+            clock=cm.sim_mempool_clock(),
         )
         writer = get_mempool_writer(mp, inst, reg)
         reader = map_tx_submission_mempool_reader(

@@ -248,7 +248,15 @@ def test_a_sync_onto_a_pre_conway_tip_drops_the_held_conway_tx(
             return real_tick(self, cfg, slot, st)
 
         monkeypatch.setattr(CardanoMempoolInstances, "apply_chain_tick", tick)
-        mp = open_node_mempool(reg, iface, cpinfo.pinfo_config.ledger, tracer=traces.append)
+        # A simulated clock: the Conway rules judge ``control_valid``, and the wall clock
+        # of a loaded machine would trip the timeouts this test does not check (VNODE-814).
+        mp = open_node_mempool(
+            reg,
+            iface,
+            cpinfo.pinfo_config.ledger,
+            tracer=traces.append,
+            clock=cm.sim_mempool_clock(),
+        )
         assert isinstance(
             mp.add_tx(AddTxOnBehalfOf.ADD_TX_FOR_LOCAL_CLIENT, valid), MempoolTxAdded
         )

@@ -262,7 +262,9 @@ def test_node_wiring_revalidates_on_a_new_tip(monkeypatch: pytest.MonkeyPatch) -
     picks it up at its 1 s re-check. Expected: Haskell's kept and dropped split (203/15),
     the dropped ones in ``TraceMempoolRemoveTxs`` with Haskell's ``ApplyTxErr`` bytes.
     The watcher thread ticks too, so the frozen tick is the Conway era ledger here (the
-    registry's threads do not inherit the context).
+    registry's threads do not inherit the context). The adds run on a simulated clock
+    (:func:`cm.sim_mempool_clock`): this checks the wiring and the revalidation, not the
+    timeouts, which the wall clock of a loaded machine trips (VNODE-814).
     """
     import threading
     import time
@@ -300,6 +302,7 @@ def test_node_wiring_revalidates_on_a_new_tip(monkeypatch: pytest.MonkeyPatch) -
             chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db),
             cm.devnet_ledger_config(),
             tracer=events.append,
+            clock=cm.sim_mempool_clock(),
         )
         assert SYNC_WATCHER_LABEL in {t.name for t in threading.enumerate()}
         by_txid: dict[bytes, int] = {}
@@ -588,7 +591,8 @@ def test_open_node_mempool_over_a_ledger_interface(monkeypatch: pytest.MonkeyPat
     """``open_node_mempool(registry, LedgerInterface, cfg)``: the Cardano mempool with its sync
     watcher, its capacity from the ticked ledger, admitting what Haskell accepted; the HFC
     config is required. The watcher thread ticks too, so the frozen tick is the Conway era
-    ledger for this test (the registry's threads do not inherit the context).
+    ledger for this test (the registry's threads do not inherit the context). The add runs
+    on a simulated clock (:func:`cm.sim_mempool_clock`), not the wall clock.
     """
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
@@ -606,7 +610,7 @@ def test_open_node_mempool_over_a_ledger_interface(monkeypatch: pytest.MonkeyPat
             open_node_mempool(reg, iface, None)
         with pytest.raises(TypeError, match="LedgerInterface"):
             open_node_mempool(reg, {"maxBlockBodySize": 90112}, cm.devnet_ledger_config())
-        mp = open_node_mempool(reg, iface, cm.devnet_ledger_config())
+        mp = open_node_mempool(reg, iface, cm.devnet_ledger_config(), clock=cm.sim_mempool_clock())
         cap = atomically(mp.get_capacity)
         assert cap.tm_phase1.byte_size.un_byte_size32 == 129024
         gtx = cm.conway_gentx(bytes.fromhex(first["cbor"]))
