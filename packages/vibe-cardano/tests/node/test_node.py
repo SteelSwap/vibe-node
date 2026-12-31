@@ -3,7 +3,7 @@
 Tests cover:
 - NodeConfig construction
 - PoolKeys dataclass (decoded credentials, no cold signing key)
-- PeerManager connect/disconnect/reconnect
+- StaticPeerConnector's peer list and the static peers of a config
 - N2N and N2C miniprotocol bundle registration
 - Forge loop structure (mock leadership check)
 - run_node entering the run shell
@@ -25,7 +25,7 @@ from vibe.cardano.node.inbound_server import (
 from vibe.cardano.node.inbound_server import (
     setup_n2c_mux as _setup_n2c_mux,
 )
-from vibe.cardano.node.run import PeerManager
+from vibe.cardano.node.static_peers import StaticPeer, StaticPeerConnector, static_peers
 from vibe.cardano.testing.fakes.clock import FakeBlockchainTime
 from vibe.core.multiplexer import Bearer
 
@@ -128,40 +128,109 @@ class TestNodeConfig:
 
 
 # ---------------------------------------------------------------------------
-# PeerManager tests
+# StaticPeerConnector tests
 # ---------------------------------------------------------------------------
 
 
-class TestPeerManager:
-    """Tests for PeerManager connection management."""
+def _connector(config: NodeConfig, peers: list[StaticPeer] | None = None) -> StaticPeerConnector:
+    return StaticPeerConnector(
+        peers if peers is not None else static_peers(config),
+        network_magic=config.network_magic,
+        peer_sharing=config.peer_sharing,
+    )
+
+
+class TestStaticPeerConnector:
+    """The static-peer connector's peer list (the connections: test_resilience.py and
+    test_outbound_n2n_connection.py).
+    """
 
     def test_add_peer(self, relay_config: NodeConfig) -> None:
         """add_peer registers a peer."""
-        pm = PeerManager(relay_config)
-        addr = PeerAddress(host="10.0.0.1", port=3001)
-        pm.add_peer(addr)
-        assert "10.0.0.1:3001" in pm.peer_ids
+        connector = _connector(relay_config, [])
+        connector.add_peer(PeerAddress(host="192.0.2.1", port=3001))
+        assert "192.0.2.1:3001" in connector.peer_ids
 
     def test_add_peer_deduplicate(self, relay_config: NodeConfig) -> None:
         """Adding the same peer twice doesn't create duplicates."""
-        pm = PeerManager(relay_config)
-        addr = PeerAddress(host="10.0.0.1", port=3001)
-        pm.add_peer(addr)
-        pm.add_peer(addr)
-        assert len(pm.peer_ids) == 1
+        addr = PeerAddress(host="192.0.2.1", port=3001)
+        connector = _connector(relay_config, [StaticPeer(addr), StaticPeer(addr)])
+        connector.add_peer(addr)
+        assert connector.peer_ids == ["192.0.2.1:3001"]
 
     def test_initial_connected_count(self, relay_config: NodeConfig) -> None:
         """No peers are connected initially."""
-        pm = PeerManager(relay_config)
-        pm.add_peer(PeerAddress(host="10.0.0.1", port=3001))
-        assert pm.connected_count == 0
+        connector = _connector(
+            relay_config, [StaticPeer(PeerAddress(host="192.0.2.1", port=3001))]
+        )
+        assert connector.connected_count == 0
 
     @pytest.mark.asyncio
     async def test_stop_without_start(self, relay_config: NodeConfig) -> None:
         """stop() is safe to call even if start() was never called."""
-        pm = PeerManager(relay_config)
-        pm.add_peer(PeerAddress(host="10.0.0.1", port=3001))
-        await pm.stop()  # Should not raise.
+        connector = _connector(
+            relay_config, [StaticPeer(PeerAddress(host="192.0.2.1", port=3001))]
+        )
+        await connector.stop()  # Should not raise.
+
+    def test_static_peers_are_the_config_peers_with_isPeerTrustable(self) -> None:
+        """Every ``config.peers`` address once, in order; trustable only for a local root of
+        an ``IsTrustable`` group (``isPeerTrustable``, cardano-diffusion
+        ``Cardano/Network/PeerSelection/State/LocalRootPeers.hs:46-54``): the first group
+        listing a peer decides, and a group whose valency comes to 0 is dropped
+        (``fromGroups``, ``Ouroboros/Network/PeerSelection/State/LocalRootPeers.hs:159-180``).
+        Public roots and bootstrap peers are never trustable.
+        """
+        import json
+
+        from vibe.cardano.node.__main__ import topology_peers
+        from vibe.cardano.node.topology_json import either_decode
+
+        ap = lambda host: {"address": host, "port": 3001}  # noqa: E731
+        topology = either_decode(
+            json.dumps(
+                {
+                    "localRoots": [
+                        {
+                            "accessPoints": [ap("192.0.2.1"), ap("192.0.2.2")],
+                            "advertise": False,
+                            "trustable": True,
+                            "valency": 2,
+                        },
+                        {
+                            "accessPoints": [ap("192.0.2.2"), ap("192.0.2.3")],
+                            "advertise": False,
+                            "trustable": False,
+                            "valency": 2,
+                        },
+                        {
+                            "accessPoints": [ap("192.0.2.4")],
+                            "advertise": False,
+                            "trustable": True,
+                            "valency": 0,
+                        },
+                    ],
+                    "publicRoots": [{"accessPoints": [ap("192.0.2.5")], "advertise": False}],
+                    "bootstrapPeers": [ap("192.0.2.6")],
+                    "useLedgerAfterSlot": -1,
+                }
+            ).encode()
+        )
+        assert not isinstance(topology, str), topology
+        config = NodeConfig(network_magic=42, peers=topology_peers(topology), topology=topology)
+        got = {str(p.address): p.trustable for p in static_peers(config)}
+        assert list(got) == [f"192.0.2.{i}:3001" for i in range(1, 7)]
+        assert got == {
+            "192.0.2.1:3001": True,
+            "192.0.2.2:3001": True,
+            "192.0.2.3:3001": False,
+            "192.0.2.4:3001": False,
+            "192.0.2.5:3001": False,
+            "192.0.2.6:3001": False,
+        }
+        # no topology (a peers list from the command line): nothing is trustable
+        bare = NodeConfig(network_magic=42, peers=config.peers + config.peers)
+        assert [p.trustable for p in static_peers(bare)] == [False] * 6
 
 
 # ---------------------------------------------------------------------------

@@ -553,8 +553,13 @@ measures the 11.2.4 binary to confirm the envelope's defaults.
 
 Evidence: `packages/vibe-cardano/tests/node/test_genesis_config.py`, hand-traced
 from the lines above (not Haskell answers). The Haskell answers are M7.0.16's T9
-vectors; `tests/conformance/genesis/test_genesis_config_vectors.py` reads them
-and skips as pending evidence until they are frozen.
+vectors (`tests/conformance/vectors/genesis/config.jsonl`, frozen);
+`tests/conformance/genesis/test_genesis_config_vectors.py` replays all 41 rows
+through `build_node_configuration` and vibe agrees on every one: it accepts and
+refuses the same files, refuses at the same JSON path, and resolves the same
+mode, flags and `GenesisConfig`. Only the refusal texts differ (aeson's messages
+are not ported), a registered strict xfail; see the gap entry
+[Genesis configuration: aeson's decode-error texts are not ported](../../specs/gaps/consensus.md#consensus-genesis-configuration-aesons-decode-error-texts-are-not-ported).
 
 ## The Genesis State Machine library (m7.3.19b)
 
@@ -605,10 +610,15 @@ winning over caught-up in one transaction, a non-intersecting candidate
 blocking, and the marker file on disk. A Hypothesis test runs a port of the
 Haskell test's model (`Model`, `transition`, `fixupModelState`) against the
 GSM. These are a second opinion, not Haskell answers. The Haskell answers come
-from M7.0.16 (VNODE-801): `realGsmEntryPoints` under IOSim on the generator's
-action sequences. `tests/conformance/genesis/test_gsm_vectors.py` replays them
-through the same rig, and is skipped as pending evidence until the file is
-frozen.
+from M7.0.16 (VNODE-801): `realGsmEntryPoints` under IOSim, frozen as
+`tests/conformance/vectors/genesis/gsm-run.jsonl` (7 hand cases) and
+`gsm-gen.jsonl` (300 draws of the test's generator).
+`tests/conformance/genesis/test_gsm_vectors.py` replays every row through the
+same rig under `SimClock`. On all 307 rows it matches Haskell exactly: the
+state and marker after each of the 2239 actions, what each read returned, the
+clock, the final state, and the whole event log (5779 entries). The log holds
+each `TraceGsmEvent` as Haskell's `show`, with its time and its place between
+the rig's begin and end markers.
 
 ## The Genesis density disconnector, pure part (M7.3.20a, VNODE-790)
 
@@ -684,10 +694,13 @@ Tests:
 - **A property.** `prop_densityDisconnectStatic`'s statement: some peer
   goes, never the honest one. It runs on a simpler generator than Haskell's
   `genChains`: a full-density honest chain and strictly sparser forks.
-- **The frozen Haskell answers.** `sharedCandidatePrefix` and
-  `densityDisconnect` runs from the M7.0.16 `genesis-traces` image will be
-  replayed by `tests/conformance/consensus/test_gdd_vectors.py`. It is
-  pending until VNODE-801 freezes them.
+- **The frozen Haskell answers.** `tests/conformance/consensus/test_gdd_vectors.py`
+  replays the `sharedCandidatePrefix` and `densityDisconnect` runs of the
+  M7.0.16 `genesis-traces` image (VNODE-801): the 150 `gdd-static` cases
+  drawn by `prop_densityDisconnectStatic`'s own generator and the 15
+  hand-picked `gdd-run` inputs. The LoE fragment, every suffix, the losing
+  peers in order, every peer's `DensityBounds` and the property's verdict
+  equal Haskell's on all 165 rows.
 
 ## Genesis evidence: the genesis-traces oracle (M7.0.16)
 
@@ -724,16 +737,27 @@ flowchart LR
 | `gdd-*` | `sharedCandidatePrefix`, `densityDisconnect` | M7.3.20a |
 | `outbound-state` | `readAssociationMode`, `outboundConnectionsState` | M7.7.17a |
 | `fetch-genesis` | `fetchDecisionsGenesisM` in IOSim | M7.7.16a |
-| `peer-sim` | every Genesis `TestSuite` scenario through the peer simulator, with the CSJ roles and events | M7.7.15a, and later the whole-node runs |
+| `peer-sim` | every Genesis `TestSuite` scenario through the peer simulator, with the CSJ events and client terminations (not the roles, which never reach `svTrace`) | M7.7.15a (event vocabulary only), and later the whole-node runs |
 
-**Status (2026-12-29).** The image is written but not built: the exporter
-has not been compiled yet. It builds only on the devnet host
-(`infra/ledger-oracle/scripts/build_genesis_traces.sh`, through
-`infra/devnet/devnet-run`). Until it is built and its ID pinned, no vector
-file exists. The consumer test skips as pending evidence (VNODE-801), and
-`tests/conformance/vectors/genesis/README.md` documents every family's
-fields. `packages/vibe-tools/tests/oracle/test_genesis_traces.py` checks
-offline what the image will compile:
+**Status (2026-12-30): built, pinned and frozen.** The image was built on the
+devnet host (`infra/ledger-oracle/scripts/build_genesis_traces.sh`, through
+`infra/devnet/devnet-run`) twice with the same ID, and its ID is pinned in
+`genesis_traces.PINNED_IMAGES` (amd64, classic store only, so it has no
+containerd manifest digest). Haskell's own Genesis, GSM and LeakyBucket tasty
+trees pass inside it (43 tests). Every family above is frozen under
+`tests/conformance/vectors/genesis/` (41 files); a second run with `--check`
+gave identical bytes for every file and meta. The consumer
+(`test_genesis_traces_vectors.py`) reads the files directly and checks each
+meta, the image pin, the source hashes, the inputs and the exact key sets.
+
+The lane replays agree with Haskell on every computed field of every row:
+config 41, GSM 307, GDD 165, leaky bucket 215, Genesis fetch decision 200,
+outbound state 1200. The one difference is the text of the 8 configuration
+refusals (aeson's messages; one strict xfail per row, owned by M7.2.10c).
+Two Haskell answers are not in this image: the CSJ governor's operation
+sequences (T1(e), M7.7.15a) and the ChainDB LoE session (T3, M7.6.10); both
+replays stay pending. `packages/vibe-tools/tests/oracle/test_genesis_traces.py`
+still checks offline what the image compiles:
 
 - the source manifests and every cited line equal `vendor/` at the pins;
 - the five export-list edits are the only edits;

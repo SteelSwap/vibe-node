@@ -603,7 +603,8 @@ of the Haskell ChainDB model's `trimToLoE` (`storage-test/.../ChainDB/Model.hs:5
 a specification, not as Haskell output. Mutations (`take_oldest(k+1)`, no trim, no initial cap,
 reversed successor order) each fail tests.
 
-**The Haskell differential is pending M7.0.16 (VNODE-801).** `chainsel_diff` has the LoE
+**The Haskell differential is pending T3.** The pinned M7.0.16 genesis-traces image (VNODE-801)
+has no ChainDB session, and none of its frozen families carries LoE operation sequences. `chainsel_diff` has the LoE
 operations (`set_loe`, `add`, `restart`, `trigger_reprocess`), `build_loe_scenarios` (the 380
 frozen scenarios × four LoE values: `Empty AnchorGenesis`, which `sanitizeLoEFrag` turns into
 the immutable tip, the first half of the common prefix, the first leaf's prefix one block past
@@ -611,7 +612,8 @@ the fork point, and the common prefix), a
 codec, `run_vibe_loe` and `blockdiff.ChainSelLoESink` (the node's `openChainDB` with `cdbsLoE`
 set through `customiseArgs`). `tests/conformance/differential/chainsel/test_chainsel_loe_differential.py`
 compares tip, invalid set and `ChainSelectionLoEDebug` events after every operation once the
-oracle image freezes `tests/conformance/vectors/chaindb/loe-scenarios.jsonl`; until then those
+ledger-oracle ChainDB session gets an LoE TVar (T3, Genesis mode page) and freezes
+`tests/conformance/vectors/chaindb/loe-scenarios.jsonl`; until then those
 tests are `pending_evidence`. Its vibe-only tests (builder, codec, the sink on two linear forks)
 run now.
 
@@ -1398,8 +1400,8 @@ flowchart LR
 | `node/test_kernel_ledger_view.py` | The forecast over the node's ChainDB, its LedgerDB replayed by vibe from db-analyser's state at slot 0, equals Haskell's `nesPd` at the tip and Haskell's mark distribution past the boundary; `OutsideForecastRange (1812, 2113, slot)`; `PointNotOnChain`; the real loop's trace order. |
 | `node/test_self_forge_apply.py` | A block no ledger elects, added from the forge thread's loop: ChainSel marks it invalid, the forge traces `TraceForgedInvalidBlock` with that reason, the tip stays at 1812; the adopted and not-adopted outcomes. |
 | `node/test_forge_loop_block_context.py`, `node/test_forge_loop_nonce.py`, `node/test_forge_loop_gates.py`, `node/test_forge_loop_hotkey.py`, `node/test_forge_leader_oracle.py` | The block context on the devnet ChainDB and on a fresh one (genesis); the nonce of the ticked chain-dependent state; the interim gates; the HotKey; the 600 `checkIsLeader` oracle answers through `HardForkLeaderCheck`. |
-| `node/test_peer_manager_add_fetched.py` | A fetched block reaches the ported ChainSel (marked invalid; its first invalid tip header is forgiven under pipelining, so the connection stays); an invalid prefix enacted on another thread closes only the sender's connection and the shared processor keeps running; the pipelining punishment forgives one invalid tip header and punishes a repeat, per connection; the known points include the anchor, are read at each connect, and over the devnet ChainDB are the ImmutableDB tip. |
-| `node/test_storage_failure_exit.py` | Any exception out of `addFetchedBlock` ends both block processors (the catch-all is deleted). |
+| `node/test_peer_manager_add_fetched.py` | A fetched block reaches the ported ChainSel (marked invalid; its first invalid tip header is forgiven under pipelining, so the connection stays); an invalid prefix enacted on another thread closes only the sender's connection and the shared processor keeps running; the pipelining punishment forgives one invalid tip header and punishes a repeat, per connection; the known points include the anchor, are read at each connect, and over the devnet ChainDB are the ImmutableDB tip. The file was deleted with `PeerManager` at M7.7.12c; its add-block case moved to `node/test_kernel_cardano.py`. |
+| `node/test_storage_failure_exit.py` | Any exception out of `addFetchedBlock` ends both block processors (the catch-all is deleted). These processor cases were deleted with the processors and `PeerManager` at M7.7.12c. |
 | `conformance/consensus/test_cardano_initial_state_vectors.py` (4), (5) | The forecast from `pInfoInitLedger` (1/3 per pool below 300, `OutsideForecastRange` from 300) and, on a second genesis-started devnet chain, Haskell's whole `nesPd` of epochs 2, 3 and 4 (the strict xfail of epochs 3 and 4 passes). |
 | `storage/chain_db/test_c2_cutover_manifest.py` | `test_gate_forge_leads_from_the_ledger_db` passes (its strict xfail removed); the manifest drops the forge loop's, the kernel's, the peer manager's and `run.py`'s legacy uses. |
 

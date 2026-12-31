@@ -470,6 +470,10 @@ class ChainDbRecord:
         """``getHeaderStateHistory = getEnvSTM h Query.getHeaderStateHistory``."""
         return get_env(self.handle, Query.get_header_state_history)
 
+    def get_current_chain_and_header_state_history(self) -> tuple[Any, Any]:
+        """vibe-only: ``getCurrentChain`` and ``getHeaderStateHistory`` of one selection (``findIntersection``'s ``atomically``)."""
+        return get_env(self.handle, Query.get_current_chain_and_header_state_history)
+
     def alloc_in_registry_read_only_forker_at_point(self, target: Any, registry: Any) -> Any:
         """``getEnv2 h Query.allocInRegistryReadOnlyForkerAtPoint``."""
         return get_env(

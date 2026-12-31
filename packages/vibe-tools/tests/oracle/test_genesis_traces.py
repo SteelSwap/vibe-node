@@ -449,7 +449,8 @@ def test_fetch_genesis_peers_order_keeps_its_invariant() -> None:
 
 
 def test_nothing_runs_without_a_pinned_image(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert G.PINNED_IMAGES == ()
+    assert G.PINNED_IMAGES
+    assert not G.is_pinned("") and not G.is_pinned(None)
     monkeypatch.setattr(G, "image_id", lambda _image: None)
     assert G.main([]) == 2
     monkeypatch.setattr(G, "image_id", lambda _image: "sha256:" + "0" * 64)

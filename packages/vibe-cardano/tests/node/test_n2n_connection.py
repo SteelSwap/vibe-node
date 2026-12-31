@@ -10,7 +10,11 @@
 * ``_cardano_codecs`` over the ``CardanoNodeToNodeVersion2`` header goldens;
 * ``chainSyncRng``: one split of the apps' generator (cardano-diffusion
   ``NodeToNode.hs:796``, NTN below), the same for every peer (NTN:835-837);
-* the Q5 read of the candidates' largest head block number.
+* the Q5 read of the candidates' largest head block number;
+* the m7.7.12c re-promotion of a warm connection: ``returnPolicy``
+  (ouroboros-consensus ``Ouroboros/Consensus/Node/ExitPolicy.hs:24-37``)
+  folded as ``monitorPeerConnection`` does (PSA:908-948), and the runner's
+  ``PeerStatus``.
 
 The end-to-end apps over the real ChainSel run through the same runner in
 ``test_n2n_apps.py``.
@@ -33,8 +37,14 @@ import pytest
 from vibe.cardano.binary.decoding import DecoderErrorDeserialiseFailure
 from vibe.cardano.network import control_message as cm
 from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, Anchor, AnchoredFragment
-from vibe.cardano.network.block import ORIGIN
-from vibe.cardano.network.chainsync_client import ControlMessage
+from vibe.cardano.network.block import ORIGIN, Tip
+from vibe.cardano.network.chainsync_client import (
+    AskedToTerminate,
+    ControlMessage,
+    ForkTooDeep,
+    NoMoreIntersection,
+    RolledBackPastIntersection,
+)
 from vibe.cardano.network.chainsync_client_state import (
     ChainSyncClientHandle,
     ChainSyncState,
@@ -47,15 +57,20 @@ from vibe.cardano.network.node_to_node import (
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
     CHAIN_SYNC_MINI_PROTOCOL_NUM,
     KEEP_ALIVE_MINI_PROTOCOL_NUM,
+    TX_SUBMISSION_MINI_PROTOCOL_NUM,
 )
 from vibe.cardano.node import n2n_apps
 from vibe.cardano.node.kernel_fetch import CandidatePeerTip, max_candidate_head_block_no
 from vibe.cardano.node.n2n_connection import (
     MUX,
+    REPROMOTE_ERROR_DELAY,
     ControlMessageBundle,
     InitiatorConnection,
+    MiniProtocolOutcome,
+    PeerStatus,
     ProtocolTemperature,
     mk_initiator_context,
+    node_to_node_return_policy,
 )
 from vibe.core.resource_registry import AsyncCancelled, with_registry
 from vibe.core.stm import TVar, atomically
@@ -70,10 +85,11 @@ N2N_GOLDEN = (
 CONN = ConnectionId(
     SockAddrInet(3001, bytes([192, 0, 2, 1])), SockAddrInet(3001, bytes([192, 0, 2, 2]))
 )
-CS, BF, KA = (
+CS, BF, KA, TX = (
     CHAIN_SYNC_MINI_PROTOCOL_NUM,
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
     KEEP_ALIVE_MINI_PROTOCOL_NUM,
+    TX_SUBMISSION_MINI_PROTOCOL_NUM,
 )
 
 
@@ -126,12 +142,26 @@ def _forever() -> None:
         time.sleep(0.01)
 
 
+def _tx_until_terminate(ctx: Any) -> None:
+    """The tx-submission client's default body: it returns once it reads ``Terminate``.
+
+    ``txSubmissionOutbound`` answers a blocking ``MsgRequestTxIds`` with
+    ``MsgDone`` after ``Terminate`` (Outbound.hs:164-172) and returns
+    ``NoInitiatorResult``; a Haskell inbound keeps one such request pending.
+    """
+    _until(ctx, ControlMessage.TERMINATE)
+
+
 class FakeApps:
-    """Each app records its context and channel and runs the given body."""
+    """Each app records its context and channel and runs the given body.
+
+    ``tx`` (the tx-submission client, M7.7.11b) defaults to
+    :func:`_tx_until_terminate`; the other bodies must be given.
+    """
 
     def __init__(self, **bodies: Any) -> None:
         self.calls: dict[str, tuple[Any, Any, Any]] = {}
-        self.bodies = bodies
+        self.bodies = {"tx": _tx_until_terminate, **bodies}
 
     def _call(self, name: str, version: Any, ctx: Any, channel: Any) -> Any:
         self.calls[name] = (version, ctx, channel)
@@ -145,6 +175,9 @@ class FakeApps:
 
     def a_keep_alive_client(self, version: Any, ctx: Any, channel: Any) -> Any:
         return self._call("ka", version, ctx, channel)
+
+    def a_tx_submission_client(self, version: Any, ctx: Any, channel: Any) -> Any:
+        return self._call("tx", version, ctx, channel)
 
 
 class Running:
@@ -189,8 +222,9 @@ def running() -> Any:
 
 def test_apps_get_the_temperature_contexts_and_their_channels(running: Any) -> None:
     """``startProtocols`` (PSA:1149-1196): each app gets its temperature's ``mkInitiatorContext``
-    (the hot variable for chain-sync and block fetch, the established one for keep-alive) and a
-    ``LoopChannel`` over its own mux channel; the owned mux has exactly the three channels.
+    (the hot variable for chain-sync, block fetch and tx-submission, the established one for
+    keep-alive) and a ``LoopChannel`` over its own mux channel; the owned mux has exactly the
+    four channels.
     """
     apps = FakeApps(
         cs=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
@@ -209,12 +243,13 @@ def test_apps_get_the_temperature_contexts_and_their_channels(running: Any) -> N
         peer_trustable=True,
     )
     r = running(conn)
-    wait_until(lambda: len(apps.calls) == 3, 5, "the three apps start")
-    assert sorted(mux.added) == sorted([CS, BF, KA])
+    wait_until(lambda: len(apps.calls) == 4, 5, "the four apps start")
+    assert sorted(mux.added) == sorted([CS, BF, KA, TX])
     for name, var, num in (
         ("cs", bundle.hot, CS),
         ("bf", bundle.hot, BF),
         ("ka", bundle.established, KA),
+        ("tx", bundle.hot, TX),
     ):
         version, ctx, channel = apps.calls[name]
         assert version == "v14"
@@ -228,6 +263,7 @@ def test_apps_get_the_temperature_contexts_and_their_channels(running: Any) -> N
         "ChainSyncClient",
         "BlockFetchClient",
         "KeepAliveClient",
+        "TxSubmissionClient",
         MUX,
     }
     assert all(o.error is None for o in r.result.values())
@@ -329,38 +365,48 @@ def test_the_apps_are_cancelled_oldest_first_before_the_mux_closes(running: Any)
     boom = ValueError("peer misbehaved")
 
     def fail(_ctx: Any) -> None:
-        wait_until(lambda: {"bf", "ka"} <= set(apps.calls), 5, "the other apps start")
+        wait_until(lambda: {"bf", "ka", "tx"} <= set(apps.calls), 5, "the other apps start")
         raise boom
 
-    apps = FakeApps(cs=fail, bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    apps = FakeApps(
+        cs=fail, bf=lambda _c: _forever(), ka=lambda _c: _forever(), tx=lambda _c: _forever()
+    )
     mux = _SnapshotMux()
     conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
     mux.conn = conn
     r = running(conn)
     assert r.done.wait(5)
     assert mux.at_close is not None
-    assert list(mux.at_close) == ["ChainSyncClient", "KeepAliveClient", "BlockFetchClient"], (
-        mux.at_close
-    )
+    assert list(mux.at_close) == [
+        "ChainSyncClient",
+        "KeepAliveClient",
+        "BlockFetchClient",
+        "TxSubmissionClient",
+    ], mux.at_close
     assert mux.at_close["ChainSyncClient"].error is boom
-    assert isinstance(mux.at_close["KeepAliveClient"].error, AsyncCancelled)
-    assert isinstance(mux.at_close["BlockFetchClient"].error, AsyncCancelled)
+    for label in ("KeepAliveClient", "BlockFetchClient", "TxSubmissionClient"):
+        assert isinstance(mux.at_close[label].error, AsyncCancelled), label
 
 
 def test_the_mux_ending_ends_the_apps(running: Any) -> None:
     """The bearer closing ends ``Mx.run`` and with it the connection's protocols."""
-    apps = FakeApps(cs=lambda _c: _forever(), bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    apps = FakeApps(
+        cs=lambda _c: _forever(),
+        bf=lambda _c: _forever(),
+        ka=lambda _c: _forever(),
+        tx=lambda _c: _forever(),
+    )
     mux = FakeMux()
     conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
     r = running(conn)
-    wait_until(lambda: len(apps.calls) == 3, 5, "the apps start")
+    wait_until(lambda: len(apps.calls) == 4, 5, "the apps start")
     assert conn._mux_loop is not None
     mux.end_from_peer(conn._mux_loop)
     assert r.done.wait(5)
     assert r.result is not None and MUX in r.result
     assert all(
         isinstance(r.result[k].error, AsyncCancelled)
-        for k in ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient")
+        for k in ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient", "TxSubmissionClient")
     )
 
 
@@ -515,7 +561,7 @@ def test_a_mux_running_elsewhere(running: Any) -> None:
     t.start()
     try:
         mux = FakeMux()
-        channels = {CS: "cs-ch", BF: "bf-ch", KA: "ka-ch"}
+        channels = {CS: "cs-ch", BF: "bf-ch", KA: "ka-ch", TX: "tx-ch"}
         apps = FakeApps(
             cs=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
             bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
@@ -534,6 +580,147 @@ def test_a_mux_running_elsewhere(running: Any) -> None:
         loop.close()
     with pytest.raises(ValueError):
         InitiatorConnection(FakeApps(), None, CONN, FakeMux(), channels={})  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Re-promotion of a warm connection (m7.7.12c): returnPolicy and PeerStatus
+# ---------------------------------------------------------------------------
+
+_TIP = Tip(point=ORIGIN, block_number=0)
+#: ``returnPolicy`` (ouroboros-consensus ``Ouroboros/Consensus/Node/ExitPolicy.hs:24-37``).
+_RETURN_DELAYS = [
+    pytest.param(ForkTooDeep(ORIGIN, _TIP, _TIP), 120.0, id="ForkTooDeep"),
+    pytest.param(NoMoreIntersection(_TIP, _TIP), 120.0, id="NoMoreIntersection"),
+    pytest.param(
+        RolledBackPastIntersection(ORIGIN, _TIP, _TIP), 180.0, id="RolledBackPastIntersection"
+    ),
+    pytest.param(AskedToTerminate(), 10.0, id="AskedToTerminate"),
+    pytest.param(None, 10.0, id="NoInitiatorResult"),
+]
+
+
+@pytest.mark.parametrize(("result", "delay"), _RETURN_DELAYS)
+def test_node_to_node_return_policy_is_haskells_return_policy(result: Any, delay: float) -> None:
+    """One returned app: ``returnPolicy`` of its value (ExitPolicy.hs:24-37)."""
+    assert node_to_node_return_policy({"ChainSyncClient": MiniProtocolOutcome(result)}) == delay
+
+
+def test_node_to_node_return_policy_folds_with_max() -> None:
+    """``monitorPeerConnection`` (PSA:908-948): ``RepromoteDelay``'s ``Max`` over every ended
+    app; an error is ``repromoteErrorDelay`` (``Diffusion/Policies.hs:82-83``); a running app
+    (absent) adds nothing; the mux's own outcome is no app.
+    """
+    assert node_to_node_return_policy({}) is None
+    assert node_to_node_return_policy({MUX: MiniProtocolOutcome()}) is None
+    assert REPROMOTE_ERROR_DELAY == 10.0
+    assert (
+        node_to_node_return_policy({"BlockFetchClient": MiniProtocolOutcome(error=OSError())})
+        == 10.0
+    )
+    outs = {
+        "ChainSyncClient": MiniProtocolOutcome(RolledBackPastIntersection(ORIGIN, _TIP, _TIP)),
+        "BlockFetchClient": MiniProtocolOutcome(error=AsyncCancelled()),
+    }
+    assert node_to_node_return_policy(outs) == 180.0
+
+
+@pytest.mark.parametrize(("result", "delay"), _RETURN_DELAYS)
+def test_a_warm_connection_is_repromoted_after_the_return_policy_delay(
+    running: Any, result: Any, delay: float
+) -> None:
+    """Hot apps returned: ``PeerWarm``, the policy's delay armed for the outcomes so far, then
+    ``activatePeerConnection`` (PSA:952-979) by the runner itself: the hot apps run again
+    and the status is ``PeerHot``. That is the governor's re-promotion of a warm local
+    root, by its ``connections`` monitor (``Governor/Monitor.hs:114-190``). The delay here
+    is Haskell's, scaled by 1/1000.
+    """
+    runs: list[float] = []
+    seen: list[dict[str, Any]] = []
+
+    def cs(ctx: Any) -> Any:
+        runs.append(time.monotonic())
+        if len(runs) == 1:
+            return result
+        _until(ctx, ControlMessage.TERMINATE)
+        return None
+
+    def policy(outs: dict[str, Any]) -> float | None:
+        seen.append(outs)
+        d = node_to_node_return_policy(outs)
+        return None if d is None else d / 1000
+
+    apps = FakeApps(
+        cs=cs,
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+    )
+    conn = InitiatorConnection(apps, None, CONN, FakeMux(), return_policy=policy)  # type: ignore[arg-type]
+    assert conn.peer_status is PeerStatus.COLD
+    r = running(conn)
+    wait_until(lambda: len(runs) == 2, 5, "chain-sync runs again")
+    assert len(seen) == 1
+    assert set(seen[0]) == {"ChainSyncClient", "BlockFetchClient", "TxSubmissionClient"}
+    assert node_to_node_return_policy(seen[0]) == delay
+    assert runs[1] - runs[0] >= delay / 1000
+    wait_until(lambda: conn.peer_status is PeerStatus.HOT, 5, "PeerHot")
+    assert conn.control.hot() is ControlMessage.CONTINUE
+    conn.control.terminate()
+    assert r.done.wait(5)
+    assert conn.peer_status is PeerStatus.COLD
+
+
+def test_a_warm_connection_stays_warm_without_a_policy_delay(running: Any) -> None:
+    """No ``return_policy``, or one that gives ``Nothing``: no activate time, the
+    connection stays ``PeerWarm`` until a start request.
+    """
+    for policy in (None, lambda _outs: None):
+        runs: list[int] = []
+
+        def cs(_ctx: Any) -> str:
+            runs.append(1)
+            return "rolled back"
+
+        apps = FakeApps(
+            cs=cs,
+            bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+            ka=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        )
+        conn = InitiatorConnection(apps, None, CONN, FakeMux(), return_policy=policy)  # type: ignore[arg-type]
+        r = running(conn)
+        wait_until(lambda conn=conn: conn.peer_status is PeerStatus.WARM, 5, "PeerWarm")
+        time.sleep(0.2)
+        assert runs == [1] and conn.peer_status is PeerStatus.WARM
+        conn.control.terminate()
+        assert r.done.wait(5)
+
+
+def test_a_start_request_before_the_delay_disarms_the_repromotion(running: Any) -> None:
+    """A hot request re-activates a warm connection at once; the armed delay then starts
+    nothing (``activatePeerConnection`` only promotes ``PeerWarm``, PSA:963-975).
+    """
+    runs: list[int] = []
+
+    def cs(ctx: Any) -> Any:
+        runs.append(1)
+        if len(runs) == 1:
+            return AskedToTerminate()
+        _until(ctx, ControlMessage.TERMINATE)
+        return None
+
+    apps = FakeApps(
+        cs=cs,
+        bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+        ka=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
+    )
+    conn = InitiatorConnection(apps, None, CONN, FakeMux(), return_policy=lambda _o: 0.3)  # type: ignore[arg-type]
+    r = running(conn)
+    wait_until(lambda: conn.peer_status is PeerStatus.WARM, 5, "PeerWarm")
+    conn.start_protocols(ProtocolTemperature.HOT)
+    wait_until(lambda: len(runs) == 2, 5, "the request re-activates")
+    time.sleep(0.5)
+    assert len(runs) == 2 and conn.peer_status is PeerStatus.HOT
+    conn.control.terminate()
+    assert r.done.wait(5)
 
 
 # ---------------------------------------------------------------------------
@@ -890,11 +1077,11 @@ class _Hdr:
         return SimpleNamespace(slot=self._f.slot, hash=self._f.hash)
 
 
-def _handle(frag: AnchoredFragment[Any]) -> ChainSyncClientHandle:
+def _handle(frag: AnchoredFragment[Any], *, idling: bool = False) -> ChainSyncClientHandle:
     return ChainSyncClientHandle(
         csch_gdd_kill=lambda: None,
         csch_on_gsm_state_changed=lambda *_a: None,
-        csch_state=TVar(ChainSyncState(cs_candidate=frag, cs_idling=False, cs_latest_slot=None)),
+        csch_state=TVar(ChainSyncState(cs_candidate=frag, cs_idling=idling, cs_latest_slot=None)),
         csch_jumping=TVar(None),
         csch_jump_info=TVar(None),
     )
@@ -902,7 +1089,8 @@ def _handle(frag: AnchoredFragment[Any]) -> ChainSyncClientHandle:
 
 def test_max_candidate_head_block_no() -> None:
     """``headBlockNo`` of each ``csCandidate``, the largest; ``Origin`` with no candidate past
-    genesis; not monotonic: a peer's handle leaving lowers it.
+    genesis; not monotonic: a peer's handle leaving lowers it. ``CandidatePeerTip`` reads it
+    once a peer idles (M7.7.12c, D6; here peer "g" has sent all it has).
     """
     handles = new_chain_sync_client_handle_collection()
     read = lambda: atomically(lambda tx: max_candidate_head_block_no(handles, tx))  # noqa: E731
@@ -910,7 +1098,7 @@ def test_max_candidate_head_block_no() -> None:
     assert read() is ORIGIN and tip.value == 0
     atomically(
         lambda tx: handles.cschc_add_handle(
-            tx, "g", _handle(AnchoredFragment.empty(ANCHOR_GENESIS))
+            tx, "g", _handle(AnchoredFragment.empty(ANCHOR_GENESIS), idling=True)
         )
     )
     assert read() is ORIGIN and tip.value == 0

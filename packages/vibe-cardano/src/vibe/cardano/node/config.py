@@ -165,6 +165,18 @@ class NodeConfig:
             (``getPeerSelectionTargets``, cardano-diffusion
             Cardano/Network/PeerSelection/Churn.hs:104-107). The governor
             inserts inbound peers into its known peers only below it.
+        mempool_capacity_override: ``srnMaybeMempoolCapacityOverride``
+            (ouroboros-consensus-diffusion Consensus/Node.hs:385), the
+            configuration file's ``MempoolCapacityBytesOverride``
+            (``ncMaybeMempoolCapacityOverride``, cardano-node
+            Configuration/POM.hs:128), which ``handleSimpleNode`` passes on:
+            ``None`` keeps ``NoMempoolCapacityBytesOverride`` (two blocks'
+            capacity), else a ``MempoolCapacityBytesOverride``
+            (``modifyMempoolCapacityOverride``, Consensus/Node.hs:1182-1185).
+        mempool_timeout_config: ``rnMempoolTimeoutConfig``, the configuration
+            file's ``MempoolTimeoutSoft``/``Hard``/``Capacity`` (Run.hs:411-414,
+            always ``Just``); ``None`` means POM's defaults (1, 1.5 and 5 s,
+            ``MEMPOOL_TIMEOUT_DEFAULTS``).
     """
 
     network_magic: int
@@ -190,6 +202,8 @@ class NodeConfig:
     query_batch_size: Any = None
     ledger_db_backend: str = "in-memory"
     target_number_of_known_peers: int = 150
+    mempool_capacity_override: Any = None
+    mempool_timeout_config: Any = None
 
     @property
     def is_block_producer(self) -> bool:

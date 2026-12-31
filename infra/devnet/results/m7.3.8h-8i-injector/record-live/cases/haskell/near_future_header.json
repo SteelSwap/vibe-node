@@ -1,0 +1,68 @@
+{
+ "case": "near_future_header",
+ "end": "2026-12-30T08:14:31.439Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": "M7.7.13",
+  "phases": 1,
+  "served_tip": "4ef87d3334a3f0286f670690a14351a16faec8f3838e360df35184acf848163c",
+  "stage": "",
+  "tip": "4ef87d3334a3f0286f670690a14351a16faec8f3838e360df35184acf848163c",
+  "tip_block_no": 40,
+  "verdict": "accept",
+  "wait": true
+ },
+ "findings": [
+  "VNODE-805",
+  "VNODE-574"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/InFutureCheck.hs handleHeaderArrival (waits for the onset), 206-207 defaultClockSkew",
+ "module": "M7.3.8i",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "headers_sent": 41,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": {
+   "fetched_before_onset_s": -0.003932476043701172,
+   "hash": "4ef87d3334a3f0286f670690a14351a16faec8f3838e360df35184acf848163c",
+   "lead_s": 0.9983937740325928,
+   "onset": 1798618468.1,
+   "parent": "fbf60caf8a6d07aed7620f6e13ee7708b491825c3b0e002305dcbda7241a7310",
+   "slot": 1061,
+   "target": 40
+  },
+  "needles": {},
+  "phase": 0,
+  "tip": {
+   "block": 40,
+   "epoch": 2,
+   "era": "Conway",
+   "hash": "4ef87d3334a3f0286f670690a14351a16faec8f3838e360df35184acf848163c",
+   "slot": 1061,
+   "slotInEpoch": 61,
+   "slotsToEpochEnd": 439,
+   "syncProgress": "100.00"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "early_fetch": false,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "4ef87d3334a3f0286f670690a14351a16faec8f3838e360df35184acf848163c",
+  "tip_name": "pool[40] #40",
+  "tip_role": "target",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip 4ef87d3334a3f028 with no rejection logged",
+ "start": "2026-12-30T08:13:56.388Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "a forged block's header 1 s before its slot's onset (inside the 2 s clock skew): the victim adopts it, but does not fetch it before the onset"
+}

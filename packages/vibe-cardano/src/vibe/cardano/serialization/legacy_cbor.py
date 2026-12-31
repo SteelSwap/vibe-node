@@ -443,8 +443,8 @@ def _dumps(obj: Any) -> bytes:
 #
 # What still needs the deep stacks (m7.1.14a): the re-encodes of decoded peer and
 # disk data left on live paths, chiefly serialization/transaction.py's _tx_hash
-# over every tx body that decode_block_body_from_array decodes (node/peer_manager.py,
-# sync/replay.py) and the header re-encodes in serialization/block.py,
+# over every tx body that decode_block_body_from_array decodes (no src caller since
+# M7.7.12c deleted node/peer_manager.py) and the header re-encodes in serialization/block.py,
 # sync/replay.py, sync/mithril.py and storage/chaindb.py. They decode whatever the
 # peer or the store holds with no schema check first, so an item's depth is bounded
 # only by its size, not by the CDDL: a malformed body that chains indefinite

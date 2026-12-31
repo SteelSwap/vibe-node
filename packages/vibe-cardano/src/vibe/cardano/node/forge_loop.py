@@ -168,8 +168,10 @@ def add_block_to_chain_db(
     ``getIsInvalidBlock`` of its hash decides: no reason traces
     ``TraceDidntAdoptBlock``, a reason ``TraceForgedInvalidBlock``, and the
     forge exits early (``False``). Otherwise ``TraceAdoptedBlock`` (``True``).
-    Removing the block's transactions from the mempool is M7.8.9's (no mempool
-    snapshot is forged from yet, MEMP-5).
+    On ``TraceForgedInvalidBlock`` Haskell also removes the block's
+    transactions from the mempool (``removeTxsEvenIfValid``,
+    NodeKernel/Forge.hs:298-310); that comes with forging from the mempool
+    (MEMP-5): no mempool snapshot is forged from yet, so the block has none.
 
     ``loop`` is the forge thread's own event loop: the ChainSel queue and the
     promise variables are thread-safe and wake waiters on any loop

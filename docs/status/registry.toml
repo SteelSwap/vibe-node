@@ -55,6 +55,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.8c"
+slug = "decode-edge-probes"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.10"
 slug = "ledger-oracle-apply-tx"
 session = "S0a"
@@ -1592,6 +1600,14 @@ slug = "shelley-block-forging"
 session = "S8b"
 kind = "repair"
 findings = ["FORGE-8"]
+labels = []
+
+[[module]]
+id = "m7.8.8b"
+slug = "tpraos-forging"
+session = "S8b"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]

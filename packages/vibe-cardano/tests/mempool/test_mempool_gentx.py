@@ -63,6 +63,7 @@ from vibe.cardano.serialization.gentx import (
     encode_gentxid,
     gentx_id,
 )
+from vibe.cardano.testing.fakes.mempool_ledger import open_stand_in_mempool
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.resource_registry import ResourceRegistry, with_registry
@@ -323,7 +324,7 @@ def test_undecodable_gentx_ends_the_session_with_a_codec_failure() -> None:
         return [(label, (await _session(f, reg, mp))[0]) for label, f in frames]
 
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         results = asyncio.run(main(reg, mp))
         assert atomically_snapshot_empty(mp)
     bad = [(label, e) for label, e in results if not isinstance(e, DecoderFailure)]
@@ -334,7 +335,7 @@ def test_undecodable_gentx_ends_the_session_with_a_codec_failure() -> None:
 
 
 def test_decodable_gentx_is_rejected_without_a_disconnect() -> None:
-    """The controls and the Byron golden decode; the fail-closed mempool rejects them; the session
+    """The controls and the Byron golden decode; a refusing ledger rejects them; the session
     ends at ``MsgDone`` (Inbound/V1.hs:314-329 only traces a rejection).
     """
     frames = [*_decodable_frames(), ("GenTx_Byron", _golden("GenTx_Byron"))]
@@ -343,7 +344,7 @@ def test_decodable_gentx_is_rejected_without_a_disconnect() -> None:
         return [await _session(f, reg, mp) for _, f in frames]
 
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         results = asyncio.run(main(reg, mp))
         assert atomically_snapshot_empty(mp)
     for err, traces in results:
@@ -414,7 +415,7 @@ def test_through_the_responder_bundle_a_short_signature_closes_the_connection(la
         return failed.is_set()
 
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         failed = asyncio.run(main(mp))
     assert failed is (not row["oracle"]["gentx_decodes"])
 

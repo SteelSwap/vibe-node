@@ -20,9 +20,10 @@ txForgetValidated $ getMempoolReader getMempool) version controlMessageSTM``
 (ouroboros-consensus 88ae3dbc,
 ``ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/
 Consensus/Network/NodeToNode.hs:336-347``) under ``runPeerWithLimits``
-(NodeToNode.hs:935-956). m7.7.11a ports the library; nothing in the node
-calls it yet (m7.7.11b swaps it in for the stub loop of
-``vibe.cardano.network.txsubmission_protocol``).
+(NodeToNode.hs:935-956). m7.7.11a ports the library; since M7.7.11b the
+node runs it on every outbound connection
+(``vibe.cardano.node.n2n_apps.N2NInitiatorApps.a_tx_submission_client``),
+and the stub loop it replaced is deleted.
 
 **State.** The client keeps ``(requestedIdxs, unackedSeq, lastIdx)``
 (Outbound.hs:97-105): the FIFO window of ``(txid, idx)`` entries the peer
@@ -53,16 +54,20 @@ takes the connection down, in this order):
 
 **The blocking wait** is one STM transaction, as
 ``timeoutWithControlMessage``: ``Terminate`` gives ``MsgDone``, otherwise it
-waits until the mempool has a tx after ``lastIdx``. It runs through
-``vibe.cardano.mempool.tx_submission.atomically_off_loop``: one try on the
-event loop, then, if it must wait, a waiting ``atomically`` in a thread of
-the caller's ``ResourceRegistry`` (label :data:`OUTBOUND_THREAD_LABEL`), so
-the event loop keeps running and a cancel ends the thread. vibe's control
-message is a callable, not a ``TVar``: a ``Terminate`` set while the
-transaction waits is seen at its next re-run (any ``TVar`` commit, or
-``atomically``'s 1 s re-check), unless the setter calls
-``vibe.core.stm.wake_retrying`` (gap entry "the tx-submission outbound sees
-``Terminate`` at its next STM re-run", ``docs/specs/gaps/miniprotocols_n2n.md``).
+waits until the mempool has a tx after ``lastIdx``. Given a registry, it
+runs through ``vibe.cardano.mempool.tx_submission.atomically_off_loop``: one
+try on the event loop, then, if it must wait, a waiting ``atomically`` in a
+thread of that ``ResourceRegistry`` (label :data:`OUTBOUND_THREAD_LABEL`),
+so the event loop keeps running and a cancel ends the thread. The node's
+client has an OS thread and an event loop of its own (M7.7.11b's
+``aTxSubmission2Client``, the fourth initiator thread of a connection) and
+passes no registry: the waiting ``atomically`` runs in that thread, as
+Haskell's runs in the mini-protocol's, and the connection's teardown ends it
+with ``AsyncCancelled`` (``cancel_thread`` wakes a ``retry``). A
+:class:`~vibe.cardano.network.control_message.ControlMessageVar` is read in
+the transaction (``readTVar``), so a ``Terminate`` written while it waits
+wakes it at once; a plain callable (the library's tests) is read when the
+transaction runs, so its ``Terminate`` is seen at the next re-run.
 
 The ``assert`` of Outbound.hs:135 and the ``error`` of :179 are not ported:
 ouroboros-network is built ``-asserts`` (``infra/ledger-oracle/
@@ -97,7 +102,7 @@ from vibe.cardano.network.txsubmission.mempool import TxSubmissionMempoolReaderS
 from vibe.core.protocols.agency import PeerRole, ProtocolError
 from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.resource_registry import ResourceRegistry
-from vibe.core.stm import check
+from vibe.core.stm import BLOCKING, atomically, check
 
 __all__ = [
     "OUTBOUND_THREAD_LABEL",
@@ -293,7 +298,7 @@ class TxSubmissionOutbound:
         max_unacked: int,
         reader: TxSubmissionMempoolReaderSTM[Any, Any, Any],
         control_message: Callable[[], ControlMessage],
-        registry: ResourceRegistry,
+        registry: ResourceRegistry | None,
     ) -> None:
         self._tracer = tracer
         self._max_unacked = max_unacked
@@ -343,17 +348,25 @@ class TxSubmissionOutbound:
                 raise ProtocolErrorRequestBlocking()
             reader = self._reader
             control_message = self._control_message
+            read_control = getattr(control_message, "read", None)
 
             def stm(tx: Any) -> list[tuple[Any, Any, int]] | None:
                 # timeoutWithControlMessage (ControlMessage.hs:47-55): the
-                # control message first; Continue/Quiesce retry, orElse the mempool
-                if control_message() is ControlMessage.TERMINATE:
+                # control message first; Continue/Quiesce retry, orElse the mempool.
+                # A ControlMessageVar is read in the transaction (readTVar), so a
+                # Terminate written while it waits wakes it.
+                msg = control_message() if read_control is None else read_control(tx)
+                if msg is ControlMessage.TERMINATE:
                     return None
                 txs = reader.mempool_get_snapshot_stm(tx).mempool_tx_ids_after(last_idx)
                 check(bool(txs))  # Outbound.hs:166-169
                 return txs[:req_no]
 
-            txs = await atomically_off_loop(self._registry, OUTBOUND_THREAD_LABEL, stm)
+            if self._registry is None:
+                # the app's own thread waits (M7.7.11b): its loop runs nothing else
+                txs = atomically(stm, max_retries=BLOCKING)
+            else:
+                txs = await atomically_off_loop(self._registry, OUTBOUND_THREAD_LABEL, stm)
             if txs is None:  # Outbound.hs:172
                 return None
         else:
@@ -418,16 +431,20 @@ def tx_submission_outbound(
     version: Any,
     control_message: Callable[[], ControlMessage],
     *,
-    registry: ResourceRegistry,
+    registry: ResourceRegistry | None,
 ) -> TxSubmissionOutbound:
     """``txSubmissionOutbound tracer maxUnacked reader version controlMessageSTM`` (Outbound.hs:85-95).
 
     ``max_unacked`` is the ``NumTxIdsToAck`` window (the node passes
     ``maxUnacknowledgedTxIds = 10``, NodeToNode.hs:336-347). ``version`` is
     unused, as in Haskell. ``control_message`` is the connection's
-    ``ControlMessageSTM`` as a callable. ``registry`` (vibe-only) is where a
-    blocking request waits (module docstring). The client starts with an
-    empty window and ``lastIdx = mempoolZeroIdx``.
+    ``ControlMessageSTM``: a callable, read inside the blocking wait's
+    transaction when it is a
+    :class:`~vibe.cardano.network.control_message.ControlMessageVar`.
+    ``registry`` (vibe-only) is where a blocking request waits (module
+    docstring); ``None`` waits in the calling thread, for a client that has
+    a thread of its own (the node's ``aTxSubmission2Client``, M7.7.11b). The
+    client starts with an empty window and ``lastIdx = mempoolZeroIdx``.
     """
     del version
     return TxSubmissionOutbound(tracer, max_unacked, reader, control_message, registry)

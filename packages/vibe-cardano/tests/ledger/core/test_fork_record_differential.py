@@ -8,8 +8,10 @@ read the fork's file, so they never go stale against the pin.
 
 The paths vibe uses:
 
-* the ledger validator the mempool admission path calls
-  (``LedgerTxValidator.validate_tx``);
+* the production ``GenTx`` decoder the mempool's admission paths take a transaction
+  through (LocalTxSubmission's and TxSubmission's ``decodeNodeToClient``/``decodeNodeToNode``
+  of the hard fork ``GenTx``, :func:`vibe.cardano.serialization.gentx.decode_gentx`; the
+  pycardano ``LedgerTxValidator`` it replaced went with M7.8.9);
 * vibe's own record decoders over ``vibe.cardano.binary``: ``decode_credential``
   (``decodeRecordSum "Credential"``) and ``decode_tx_in``
   (``decodeRecordNamed "TxIn"``), definite, indefinite and malformed, as the fork's
@@ -69,7 +71,6 @@ from vibe.cardano.ledger.core.credential import (
     script_hash_obj,
 )
 from vibe.cardano.ledger.core.tx_in import decode_tx_in
-from vibe.cardano.mempool.validator import LedgerTxValidator
 
 pytestmark = pytest.mark.unit
 
@@ -219,15 +220,44 @@ def _conway_rows() -> list[dict]:
     return [v for v in VECTORS if "era" not in v and "protocol_version" not in v]
 
 
-def test_mempool_validator_gives_haskells_verdict() -> None:
+def _conway_gentx_frame(tx: bytes) -> bytes:
+    """``[6, #6.24(tx)]``: the hard fork ``GenTx`` of a Conway transaction (``encodeNS``,
+    AcrossEras.hs:128-138, over ``wrapCBORinCBOR``), as a client submits it.
+    """
+    n = len(tx)
+    head = (
+        bytes([0x40 + n])
+        if n < 24
+        else bytes([0x58, n])
+        if n < 0x100
+        else b"\x59" + n.to_bytes(2, "big")
+        if n < 0x10000
+        else b"\x5a" + n.to_bytes(4, "big")
+    )
+    return b"\x82\x06\xd8\x18" + head + tx
+
+
+def test_mempool_gentx_decode_gives_haskells_verdict() -> None:
+    """Every Conway row through the mempool's ``GenTx`` decoder: it decodes exactly when Haskell's did.
+
+    ``decodeNS`` then the Conway ``fromCBOR`` of the ``GenTx`` at ``eraProtVerLow``
+    (Shelley/Node/Serialisation.hs:222-226, Shelley/Ledger/Mempool.hs:285-290), with
+    no input left over (EVID-3).
+    """
+    from vibe.cardano.network.node_to_client._cbor_codec import run_decoder
+    from vibe.cardano.serialization.gentx import decode_gentx
+
     rows = _conway_rows()
     assert len(rows) > 1000
-    validator = LedgerTxValidator(None)
     wrong = []
     for v in rows:
-        errors = validator.validate_tx(bytes.fromhex(v["cbor"]), 0)
-        if (errors == []) != _ok(v):
-            wrong.append((v["name"], v["haskell_ok"], errors))
+        try:
+            _tx, rest = run_decoder(decode_gentx, _conway_gentx_frame(bytes.fromhex(v["cbor"])))
+            ok, err = rest == b"", rest.hex()
+        except Exception as e:  # noqa: BLE001 - the decoder's refusal is the verdict
+            ok, err = False, repr(e)
+        if ok != _ok(v):
+            wrong.append((v["name"], v["haskell_ok"], err))
     assert not wrong, wrong[:10]
 
 

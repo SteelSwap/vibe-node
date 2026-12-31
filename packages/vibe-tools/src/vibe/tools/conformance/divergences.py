@@ -154,7 +154,8 @@ RAISES: Mapping[str, str] = {
 * ``UnsupportedEra``: a strict codec met the Dijkstra era (index 7), which the
   11.2.4 repair target stops on (upgrade track).
 * ``MempoolFailClosedNoReply``: the node's LocalTxSubmission run ended with no
-  reply because the fail-closed mempool refused the tx (until M7.8.9).
+  reply because the mempool refused the tx without a verdict (an unported rule,
+  or a tip in an era vibe cannot tick).
 * ``Failed``: ``pytest.fail``; needs ``match``.
 
 Broad classes (``Exception``, ``ValueError``, ``KeyError``...) are left out on

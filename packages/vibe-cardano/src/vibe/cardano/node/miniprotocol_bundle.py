@@ -1,8 +1,10 @@
 """Shared miniprotocol bundle launchers for N2N connections.
 
 Extracts the common pattern of launching responder-side and initiator-side
-miniprotocol tasks into reusable functions.  Both inbound_server.py (Task 3)
-and peer_manager.py (Task 4) call these instead of duplicating the setup.
+miniprotocol tasks into reusable functions. ``inbound_server.py`` runs both
+on an inbound connection; ``static_peers.py`` runs the responder bundle on an
+outbound duplex connection (its initiator apps are
+``n2n_connection.InitiatorConnection``'s).
 
 Haskell reference (ouroboros-network f4bf3dd0):
     Ouroboros.Network.InboundGovernor -- the start and restart of a
@@ -53,10 +55,10 @@ async def run_miniprotocol(
     reconnects or not, as for any closed connection.
 
     Here a failure sets ``failed``, the connection's failure event. The
-    owner of the connection (``inbound_server``, ``peer_manager``) waits on
+    owner of the connection (``inbound_server``, ``static_peers``) waits on
     it together with the mux and tears the whole connection down when it is
-    set, as for a closed bearer; the peer manager then reconnects with its
-    backoff. A closed channel or bearer means the connection is already
+    set, as for a closed bearer; the static-peer connector then redials
+    after its delay. A closed channel or bearer means the connection is already
     ending, and cancellation means its owner is tearing it down; neither
     sets ``failed``.
 
@@ -183,11 +185,12 @@ async def launch_responder_bundle(
     Returns:
         The connection's responder tasks. The owner of the connection cancels
         and awaits them when it tears the connection down
-        (``inbound_server.run_n2n_server``, ``PeerManager._disconnect_peer``),
+        (``inbound_server.run_n2n_server``,
+        ``StaticPeerConnector._run_connection``),
         as Haskell's mux waits for its mini-protocol threads.
     """
     # Lazy imports to avoid circular dependencies.
-    from vibe.cardano.mempool.node_ledger import CardanoTxSubmissionInstances
+    from vibe.cardano.mempool.node_ledger import CARDANO_MEMPOOL_INSTANCES
     from vibe.cardano.network.blockfetch.codec import BLOCK_FETCH_N2N_ID
     from vibe.cardano.network.blockfetch_server import run_block_fetch_server
     from vibe.cardano.network.chainsync import CHAIN_SYNC_N2N_ID
@@ -300,16 +303,18 @@ async def launch_responder_bundle(
 
     # Tx-submission server: the Inbound V1 port pulls txs from the peer into
     # the node's mempool, through consensus's reader and writer
-    # (Network/NodeToNode.hs:364-374: mapTxSubmissionMempoolReader
-    # txForgetValidated $ getMempoolReader getMempool, and getMempoolWriter
-    # getMempool). The mempool rejects every tx until M7.8.9
-    # (vibe.cardano.mempool.node_ledger). The reader and writer wait and add
-    # in threads of a registry of this connection's own, closed when the
+    # (ouroboros-consensus-diffusion Network/NodeToNode.hs:345, 373-374:
+    # mapTxSubmissionMempoolReader txForgetValidated $ getMempoolReader
+    # getMempool, and getMempoolWriter getMempool). Their txForgetValidated and
+    # txId are the block's, those run.py opens the mempool with
+    # (CARDANO_MEMPOOL_INSTANCES, since M7.8.9): the snapshot holds validated
+    # txs. The reader and writer wait
+    # and add in threads of a registry of this connection's own, closed when the
     # server ends (the connection's threads end with it, as Haskell's do).
     if mempool is not None:
 
         async def _tx_submission() -> None:
-            inst = CardanoTxSubmissionInstances()
+            inst = CARDANO_MEMPOOL_INSTANCES
             with with_registry() as registry:
                 reader = map_tx_submission_mempool_reader(
                     inst.tx_forget_validated, get_mempool_reader(mempool, inst, registry)
@@ -383,10 +388,16 @@ async def launch_initiator_bundle(
 ) -> list[asyncio.Task[None]]:
     """Start initiator-side miniprotocol tasks for an N2N connection.
 
-    Launches keep-alive client and tx-submission client.  Chain-sync client
-    and block-fetch client are NOT started here -- those are managed by
-    ``peer_manager`` with specific fetch queues.  No peer-sharing client is
-    started (see the note at the end).
+    Launches the keep-alive client, on an inbound duplex connection only.
+    Chain-sync, block-fetch and tx-submission clients are NOT started here:
+    an outbound connection's initiator apps run on
+    ``n2n_connection.InitiatorConnection``'s threads. Haskell starts the
+    initiators of an inbound connection only when its outbound governor
+    promotes that peer; vibe's static connector dials its peers on
+    connections of their own, so the tx-submission client (a hot protocol)
+    runs on those (M7.7.11b, gap entry "vibe relays transactions only on the
+    connections it dials", ``docs/specs/gaps/miniprotocols_n2n.md``). No
+    peer-sharing client is started (see the note at the end).
 
     Args:
         channels: ``dict[int, MiniProtocolChannel]`` mapping protocol_id to channel.
@@ -401,8 +412,6 @@ async def launch_initiator_bundle(
     # Lazy imports to avoid circular dependencies.
     from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
     from vibe.cardano.network.keepalive_protocol import run_keep_alive_client
-    from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
-    from vibe.cardano.network.txsubmission_protocol import run_tx_submission_client
 
     async def _safe(coro: Any, name: str) -> None:
         """:func:`run_miniprotocol` for this connection's initiators."""
@@ -423,35 +432,6 @@ async def launch_initiator_bundle(
                 "keep-alive",
             ),
             name=f"ka-client-{peer_info}",
-        )
-    )
-
-    # Tx-submission client (respond to server's pull requests).
-    # Stub callbacks that return empty lists until mempool forwarding is wired.
-    async def _on_request_tx_ids(
-        blocking: bool, ack_count: int, req_count: int
-    ) -> list[tuple[bytes, int]] | None:
-        if blocking:
-            # Block until stop -- we have nothing to offer yet.
-            await stop_event.wait()
-            return None
-        return []
-
-    async def _on_request_txs(txids: list[bytes]) -> list[bytes]:
-        return []
-
-    tasks.append(
-        asyncio.create_task(
-            _safe(
-                run_tx_submission_client(
-                    channels[TX_SUBMISSION_N2N_ID],
-                    on_request_tx_ids=_on_request_tx_ids,
-                    on_request_txs=_on_request_txs,
-                    stop_event=stop_event,
-                ),
-                "tx-submission",
-            ),
-            name=f"txsub-client-{peer_info}",
         )
     )
 

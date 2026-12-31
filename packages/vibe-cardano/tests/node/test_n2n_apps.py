@@ -21,9 +21,11 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import cbor2
 import pytest
 
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
@@ -45,6 +47,8 @@ from vibe.cardano.network.chainsync_client import (
 from vibe.cardano.network.chainsync_protocol import ChainSyncStateToken
 from vibe.cardano.network.keepalive_registry import read_peer_gsvs
 from vibe.cardano.network.peer_gsv import DEFAULT_GSV
+from vibe.cardano.network.txsubmission import codec as tsc
+from vibe.cardano.network.txsubmission import simple_mempool as sm
 from vibe.cardano.storage.chain_db.api import PeerSentAnInvalidBlockException
 from vibe.core.protocols.limits import ExceededTimeLimit, ProtocolTimeLimitsWithRnd
 from vibe.core.resource_registry import AsyncCancelled, with_registry
@@ -535,24 +539,168 @@ def test_close_at_once_tears_the_connection_down(
 
 
 # ---------------------------------------------------------------------------
+# aTxSubmission2Client (M7.7.11b): the fourth app relays the node's mempool
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Tx:
+    """``Tx TxId`` of ouroboros-network's tests: an id and an advertised size."""
+
+    txid: int
+    size: int = 100
+
+
+def _enc_tx(tx: _Tx) -> bytes:
+    return cbor2.dumps([tx.txid, tx.size])
+
+
+def _dec_tx(d: Any) -> _Tx:
+    d.decode_list_len_of(2)
+    return _Tx(d.decode_int(), d.decode_word32())
+
+
+#: ``txSubmissionCodec2`` of the Haskell tests (``Serialise`` txids and txs).
+_TX_CODEC = tsc.codec_tx_submission2(cbor2.dumps, lambda d: d.decode_int(), _enc_tx, _dec_tx)
+
+
+class _RecordingWriter:
+    """The peer's ``TxSubmissionMempoolWriter``: it takes every tx, in order."""
+
+    def __init__(self) -> None:
+        self.added: list[_Tx] = []
+        self._lock = threading.Lock()
+
+    def tx_id(self, tx: _Tx) -> int:
+        return tx.txid
+
+    async def mempool_add_txs(self, txs: list[_Tx]) -> tuple[list[int], list[tuple[int, Any]]]:
+        with self._lock:
+            self.added.extend(txs)
+        return [t.txid for t in txs], []
+
+    def seen(self) -> list[_Tx]:
+        with self._lock:
+            return list(self.added)
+
+
+def _append(mp: Any, txs: list[_Tx]) -> None:
+    """Add ``txs`` at the end of a ``Mempool.Simple`` in one transaction (as its tests ``modifyTVar``)."""
+
+    def stm(t: Any) -> None:
+        ms = t.read(mp.var)
+        seq = ms.mempool_seq + tuple(sm.WithIndex(ms.next_idx + i, tx) for i, tx in enumerate(txs))
+        t.write(
+            mp.var,
+            sm.MempoolSeq(ms.mempool_set | {tx.txid for tx in txs}, seq, ms.next_idx + len(txs)),
+        )
+
+    atomically(stm)
+
+
+def test_tx_submission_client_relays_the_mempool_and_ends_on_terminate(registry: Any) -> None:
+    """``aTxSubmission2Client`` (NTN:935-956) on its own thread, against a Haskell-style inbound.
+
+    The peer runs the V1 inbound (``Inbound/V1.hs``) with no init delay; the node's client
+    (``txSubmissionOutbound`` over the reader, ``maxUnacknowledgedTxIds = 10``) announces the
+    mempool's transactions and sends the ones the inbound asks for, in mempool order. Two
+    added while the inbound's blocking ``MsgRequestTxIds`` waits wake the client's wait (in
+    the app's own thread, on the mempool ``TVar``). ``Terminate`` on the hot variable
+    (``deactivatePeerConnection``, PeerStateActions.hs:996-1004) ends that wait: the client
+    answers ``MsgDone`` and returns (``NoInitiatorResult``), the inbound reads the
+    ``MsgDone``, and keep-alive runs on.
+
+    The test deactivates, then closes, because a close alone races, in Haskell as here.
+    ``Terminate`` to every variable also ends keep-alive. Its ``unregister`` throws
+    ``AsyncCancelled`` to a fetch client still registered (``bracketKeepAliveClient``,
+    ouroboros-network ``Ouroboros/Network/KeepAlive/Registry.hs:66-96``). The kill shuts
+    the mux down (``miniProtocolKilled``, ``network-mux/src/Network/Mux.hs:547-579``), and
+    its ``cancelGroup`` cancels a tx-submission client that has not yet answered
+    ``MsgDone``. That branch is ``test_close_at_once_tears_the_connection_down``'s. A
+    close-only version of this test failed once in CI (2026-12-30, the client
+    ``AsyncCancelled`` with the fetch client killed).
+    """
+    first = [_Tx(i) for i in range(1, 4)]
+    later = [_Tx(i) for i in range(4, 6)]
+    mp = sm.new(lambda tx: tx.txid, first)
+    node = H.Node(
+        registry,
+        tx_submission_reader=lambda _reg: sm.get_reader(
+            lambda tx: tx.txid, lambda tx: tx.size, mp
+        ),
+        tx_codec=_TX_CODEC,
+    )
+    trunk = H.chain(3)
+    writer = _RecordingWriter()
+    peer = node.connect(
+        H.Peer(1, H.BlockTree(trunk), H.banal(trunk[-2]), tx_codec=_TX_CODEC, tx_writer=writer)
+    )
+    H.wait_until(lambda: writer.seen() == first, 10, "the inbound adds the first three")
+    _append(mp, later)
+    H.wait_until(lambda: writer.seen() == first + later, 10, "the inbound adds the later two")
+    assert "TxSubmissionClient" not in peer.outcomes
+    node.wait_tip(trunk[-2])
+    peer.control.hot.write(ControlMessage.TERMINATE)
+    peer.set_state(H.banal(trunk[-1]))  # chain-sync reads the control message on its next message
+    H.wait_until(
+        lambda: (
+            {"ChainSyncClient", "BlockFetchClient", "TxSubmissionClient"} <= set(peer.outcomes)
+        ),
+        10,
+        "the hot apps end",
+    )
+    outs = peer.connection.results()  # every outcome, the mux's included
+    out = outs["TxSubmissionClient"]
+    assert out.error is None and out.result is None, outs
+    H.wait_until(
+        lambda: ("TxSubmissionDone", None) in peer.served_log, 5, "the inbound reads MsgDone"
+    )
+    assert "KeepAliveClient" not in peer.outcomes and not peer.ended.is_set(), outs
+    peer.control.terminate()
+    peer.wait_ended(10)
+    assert peer.outcomes["TxSubmissionClient"] == out
+
+
+# ---------------------------------------------------------------------------
 # Measurement (recorded in docs/development/subsystems/miniprotocols-n2n.md; not a gate)
 # ---------------------------------------------------------------------------
 
 
+# The peer's own thread, its overview thread, the node's mux thread and the four app threads.
+PEER_THREADS = 7
+
+
 def test_measure_threads_and_rss_per_peer(registry: Any) -> None:
-    """Threads and RSS of 1 and of 10 connected peers, each with its three app threads."""
+    """Threads and RSS of 1 and of 10 connected peers, each with its four app threads.
+
+    Per peer the harness also runs the peer's own thread, its overview thread and the
+    node's mux thread, so a peer adds seven threads here; on the node a connection adds
+    the four app threads and the connection's runner thread.
+    """
     node = H.Node(registry)
     trunk = H.chain(3)
     tree = H.BlockTree(trunk)
-    base_threads, base_rss = threading.active_count(), H.rss_bytes()
+    # Only the threads this test starts: a thread an earlier test left on this worker may
+    # end at any time, which would move a process-wide count (threading.active_count).
+    base = set(threading.enumerate())
+
+    def ours() -> int:
+        return len(set(threading.enumerate()) - base)
+
+    base_threads, base_rss = 0, H.rss_bytes()
     node.connect(H.Peer(1, tree, H.banal(trunk[-1])))
     node.wait_tip(trunk[-1])
     H.wait_until(lambda: node.handles() == {1}, 5, "peer 1 registered")
-    one_threads, one_rss = threading.active_count(), H.rss_bytes()
+    # A peer's chain-sync handle registers before all of its app threads have started,
+    # so a count taken right then can miss one under load (6.9/peer on the runner): wait
+    # until each peer's seven threads are up before measuring.
+    H.wait_until(lambda: ours() == PEER_THREADS, 5, f"peer 1's {PEER_THREADS} threads")
+    one_threads, one_rss = ours(), H.rss_bytes()
     for pid in range(2, 11):
         node.connect(H.Peer(pid, tree, H.banal(trunk[-1])))
     H.wait_until(lambda: node.handles() == set(range(1, 11)), 10, "10 peers registered")
-    ten_threads, ten_rss = threading.active_count(), H.rss_bytes()
+    H.wait_until(lambda: ours() == 10 * PEER_THREADS, 10, f"10 peers' {10 * PEER_THREADS} threads")
+    ten_threads, ten_rss = ours(), H.rss_bytes()
     print(
         "\nper-peer measurement:"
         f" threads base={base_threads} one={one_threads} ten={ten_threads}"

@@ -12,7 +12,10 @@
 # Steps:
 #  1. check that the deps image (vibe-node/ledger-oracle-deps:11.2.4-m7010,
 #     the base of every exporter image) is on the host; if it is not, build
-#     it from infra/ledger-oracle (`--target deps`) and print its ID;
+#     it from infra/ledger-oracle (`--target deps`). Print its ID, and warn
+#     (without failing) when it is not the ID ../README.md records for that
+#     tag (RECORDED_DEPS_ID below): the exporter still builds on another deps
+#     image, but the record then has to name the one it was built on;
 #  2. build 1: the README's build ("Genesis traces", ../README.md), named
 #     vibe-node/genesis-traces:11.2.4-m7016;
 #  3. build 2: the same with the gt-build stage (the exporter's compile and
@@ -28,6 +31,10 @@ set -euo pipefail
 : "${PROJECT:?run me through infra/devnet/devnet-run}"
 
 DEPS=vibe-node/ledger-oracle-deps:11.2.4-m7010
+# The ID ../README.md records for $DEPS ("Mempool traces": the build used
+# DEPS_IMAGE=...-m7010, image ID ...); also in
+# vibe.tools.conformance.provenance. Keep the three in step.
+RECORDED_DEPS_ID=sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a
 NAME=vibe-node/genesis-traces:11.2.4-m7016
 EPOCH=1797288911
 DOCKERFILE=infra/ledger-oracle/genesis-traces/Dockerfile
@@ -39,7 +46,12 @@ if ! docker image inspect "$DEPS" >/dev/null 2>&1; then
     echo "build_genesis_traces: $DEPS is not on this host; building it (--target deps)"
     docker buildx build --provenance=false --target deps --load -t "$DEPS" infra/ledger-oracle
 fi
-echo "build_genesis_traces: deps image $(docker image inspect --format '{{.Id}}' "$DEPS")"
+deps_id="$(docker image inspect --format '{{.Id}}' "$DEPS")"
+echo "build_genesis_traces: deps image $DEPS $deps_id"
+if [ "$deps_id" != "$RECORDED_DEPS_ID" ]; then
+    echo "build_genesis_traces: WARNING: $DEPS is $deps_id, not the $RECORDED_DEPS_ID" \
+         "that infra/ledger-oracle/README.md records; record the ID above with the image" >&2
+fi
 
 build() {  # build TAG ARG...: one build, named TAG; logs to stderr, the image ID to stdout
     local tag=$1 start=$SECONDS rc=0

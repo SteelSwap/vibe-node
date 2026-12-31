@@ -1,0 +1,21 @@
+# M7.3.8h (VNODE-804): the three ChainSync-client cases against a fresh
+# Haskell 11.2.4 victim and a fresh vibe-node victim. Haskell's answers are
+# the card's acceptance: kes_sig_bitflip (InvalidKesSignatureOCERT),
+# leader_value_too_big (VRFLeaderValueTooBig) and known_invalid_header (the
+# ChainSync client drops the peer with InvalidBlock; the judge needs the
+# drop). vibe's answers are recorded too: before the C2 train its live path
+# leaves header checks to ChainSel (expected-before-C2), and the
+# known-invalid drop is M7.7.13's (expected-pending until --landed M7.7.13).
+# The whole injector is batteries/injector.toml; this subset is its step with
+# INJECTOR_CASES.
+[battery]
+name = "injector-m738h"
+compose_files = ["infra/devnet/docker-compose.yml", "infra/devnet/injector/docker-compose.injector.yml"]
+build = ["vibe-node"]
+
+[[step]]
+name = "injector-m738h"
+run = "infra/devnet/scripts/battery_steps/injector.sh"
+kind = "passive"
+timeout_s = 3600
+env = { INJECTOR_CASES = "kes_sig_bitflip leader_value_too_big known_invalid_header" }

@@ -1,0 +1,40 @@
+{
+ "problems": [],
+ "runner_exit": 0,
+ "summary": {
+  "accepted": 7200,
+  "amount": 2000000,
+  "confirmed": 7198,
+  "duration_s": 1800.0,
+  "elapsed_s": 1799.8,
+  "errors": 0,
+  "fee": 500000,
+  "orphaned": 0,
+  "per_node": {
+   "haskell-node-1": {
+    "accepted": 3600,
+    "confirmed": 3599,
+    "errors": 0,
+    "orphaned": 0,
+    "rejected": 0,
+    "resyncs": 1,
+    "starved": 0,
+    "submitted": 3600
+   },
+   "haskell-node-2": {
+    "accepted": 3600,
+    "confirmed": 3599,
+    "errors": 0,
+    "orphaned": 0,
+    "rejected": 0,
+    "resyncs": 1,
+    "starved": 0,
+    "submitted": 3600
+   }
+  },
+  "rate": 4.0,
+  "rejected": 0,
+  "starved": 0,
+  "submitted": 7200
+ }
+}

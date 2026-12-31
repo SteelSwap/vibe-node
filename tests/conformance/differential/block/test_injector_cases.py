@@ -17,7 +17,10 @@ themselves, before any node sees them:
   not give, a VRF key no pool registers, the counter going up then back);
 * where Haskell's frozen e7 ``apply_block`` verdicts class the same kind at
   the same block, the expectation is that class (the body hash excepted: the
-  live block-fetch client refuses it before BBODY).
+  live block-fetch client refuses it before BBODY);
+* M7.3.8h's cases are what they claim: one bit of the KES signature, the
+  ``rs_slot`` re-sign Haskell classes ``VRFLeaderValueTooBig``, and a valid
+  block 6 on top of ``rs_body_size``'s invalid block 5.
 """
 
 from __future__ import annotations
@@ -106,6 +109,9 @@ PREPARED = {
     "wrong_era_block",
 }
 
+#: M7.3.8h's cases for the ChainSync client's checks (VNODE-804, M7.7.13's acceptance).
+CLIENT = {"kes_sig_bitflip", "leader_value_too_big", "known_invalid_header"}
+
 #: The M7.3.5 equal-length forks (the Praos tiebreaker, VNODE-554).
 TIES = {
     "tie_vrf_switch_lower",
@@ -126,7 +132,7 @@ def test_prefix_is_the_chains_and_every_case_is_listed() -> None:
     for i, b in enumerate(_genuine()):
         assert b.raw == chain.blocks[i].raw and b.hash == chain.blocks[i].hash
     assert len(_genuine()) == C.CHAIN_LEN
-    assert set(_cf().cases) == set(CHANGED) | PREPARED | TIES | {"control", "body_swap",
+    assert set(_cf().cases) == set(CHANGED) | PREPARED | TIES | CLIENT | {"control", "body_swap",
                                                           "kes_sig_truncated",
                                                           "ocert_counter_minus1"}  # fmt: skip
     assert [n["aims_at"] for n in _doc()["not_constructible"]] == ["KESAfterEndOCERT"]
@@ -148,16 +154,17 @@ def test_every_crafted_header_is_validly_signed() -> None:
                 assert name == "rs_ocert_period"
                 continue
             msg = signable_representation(h.body)
-            assert kes_verify(h.body.ocert.vk_hot, R.CARDANO_KES_DEPTH, t, h.sig, msg), name
+            ok = kes_verify(h.body.ocert.vk_hot, R.CARDANO_KES_DEPTH, t, h.sig, msg)
+            assert ok == (name != "kes_sig_bitflip"), name
             checked += 1
     # No new header: control, the duplicates, the wrong-era cases (body_swap's header is the
     # genuine one). Signed: each CHANGED mutant but rs_ocert_period (KESBeforeStartOCERT comes
     # before the signature), ocert_counter_minus1's two, the forks' branches (4, 2 and 8)
-    # the two body cases and the six ties' one fork block each; the truncated signature
-    # is skipped.
+    # the two body cases, the six ties' one fork block each, and M7.3.8h's leader case
+    # and known-invalid pair; the truncated signature is skipped, the flipped one fails.
     assert none == {"control", "dup_header_repeat", "dup_rollback_reserve", "wrong_era_header",
                     "wrong_era_block", "body_swap"}  # fmt: skip
-    assert checked == (len(CHANGED) - 1) + 2 + (4 + 2 + 8) + 2 + len(TIES)
+    assert checked == (len(CHANGED) - 1) + 2 + (4 + 2 + 8) + 2 + len(TIES) + 1 + 1 + 2
 
 
 @pytest.mark.parametrize("name", sorted(CHANGED))
@@ -177,6 +184,51 @@ def test_truncated_kes_signature() -> None:
     assert b.header[-447:] == honest[-448:-1]
     with pytest.raises(Exception):  # vibe's decodeFixedSized refuses it too
         _hdr(b.header)
+
+
+def test_flipped_kes_signature_is_one_bit_of_a_whole_signature() -> None:
+    (b,) = _crafted("kes_sig_bitflip")
+    g = _chain().blocks[C.TARGET]
+    honest = g.header
+    assert b.header_size == len(honest) and not b.valid
+    diff = [i for i, (x, y) in enumerate(zip(b.header, honest)) if x != y]
+    assert diff == [len(honest) - 448] and b.header[diff[0]] ^ honest[diff[0]] == 0x80
+    assert _hdr(b.header).body == _hdr(honest).body  # the signed part is untouched
+    assert b.raw[b.header_offset + b.header_size :] == g.raw[g.header_offset + g.header_size :]
+
+
+def test_leader_value_case_is_rs_slot_which_haskell_classes_leader_value_too_big() -> None:
+    (b,) = _crafted("leader_value_too_big")
+    chain = _chain()
+    want = C.resigned(chain, C.TARGET, R.MUTATIONS["rs_slot"].apply, valid=False)
+    assert b.raw == want.raw
+    h, g = _hdr(b.header).body, _hdr(chain.blocks[C.TARGET].header).body
+    assert h.slot_no == g.slot_no + 1 and h.issuer_vk == g.issuer_vk
+    alpha = mk_input_vrf(h.slot_no, chain.nonce_at(h.slot_no))
+    assert vrf_verify(h.vrf_vk, h.vrf_res.proof, alpha) == h.vrf_res.output  # a correct proof
+    assert C.offline_classes()["rs_slot"] == "VRFLeaderValueTooBig"
+    assert _cf().cases["leader_value_too_big"].needles == ("VRFLeaderValueTooBig",)
+
+
+def test_known_invalid_header_is_block_6_on_the_ledger_invalid_block_5() -> None:
+    case = _cf().cases["known_invalid_header"]
+    bad, on_bad = _crafted("known_invalid_header")
+    (body_size,) = _crafted("rs_body_size")
+    assert bad.raw == body_size.raw and not bad.valid and not on_bad.valid
+    chain = _chain()
+    g6 = chain.blocks[C.TARGET + 1]
+    h, o = _hdr(on_bad.header).body, _hdr(g6.header).body
+    assert h.prev_hash == bad.hash and h.block_no == C.TARGET + 1
+    assert {f for f in FIELDS if getattr(h, f) != getattr(o, f)} == {"prev_hash"}
+    assert (
+        on_bad.raw[on_bad.header_offset + on_bad.header_size :]
+        == (g6.raw[g6.header_offset + g6.header_size :])
+    )
+    # block 5 waits for block 4's fetch (the default), block 6 for block 5's
+    assert case.holds == frozenset({(0, C.TARGET), (0, C.TARGET + 1)})
+    assert case.expect_tip == case.blocks[C.TARGET - 1] and case.pending == "M7.7.13"
+    assert case.disconnect == '"exception":"InvalidBlock'
+    assert case.needles == (case.disconnect, "WrongBlockBodySizeBBODY")
 
 
 def test_size_cases() -> None:

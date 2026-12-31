@@ -200,7 +200,7 @@ flowchart LR
 
 ### Block (legacy)
 
-The legacy header decoders (`decode_block_header`, `decode_block_header_from_array`, `decode_block_header_raw`) and `block_hash`, Shelley through Conway; Byron raises `ByronBlockNotSupported`. Every function is still reached from a src path (`node/peer_manager.py`, `node/run.py`, `serialization/cardano_block.py`; `select_view_bridge.py` and `storage/chaindb.py` were deleted at the M7.6.9d ChainDB cutover); the strict decoders are `vibe.cardano.ledger.eras.block` and `serialization/cardano_block.py`. Deleted with the module by M7.1.14.
+The legacy header decoders (`decode_block_header`, `decode_block_header_from_array`, `decode_block_header_raw`) and `block_hash`, Shelley through Conway; Byron raises `ByronBlockNotSupported`. No src path calls them since the M7.7.12c diffusion cutover deleted `node/peer_manager.py`, the last caller (`select_view_bridge.py` and `storage/chaindb.py` went at the M7.6.9d ChainDB cutover); `node/run.py` still pre-imports the module. The strict decoders are `vibe.cardano.ledger.eras.block` and `serialization/cardano_block.py`. Deleted with the module by M7.1.14.
 
 ::: vibe.cardano.serialization.block
     options:
@@ -209,7 +209,7 @@ The legacy header decoders (`decode_block_header`, `decode_block_header_from_arr
 
 ### Transaction (legacy)
 
-`decode_block_body_from_array`, the legacy body decode of an already-decoded block array, called by `node/peer_manager.py` and `sync/replay.py`, and the helpers it uses (`_tx_hash` re-encodes each decoded tx body to hash it, where Haskell's `txIdTxBody` hashes the original bytes). The bytes-level `decode_block_body` and `decode_block_transactions` had no src caller and were deleted in part m7.1.14a. Deleted with the module by M7.1.14.
+`decode_block_body_from_array`, the legacy body decode of an already-decoded block array, and the helpers it uses (`_tx_hash` re-encodes each decoded tx body to hash it, where Haskell's `txIdTxBody` hashes the original bytes). Its src callers are gone (`sync/replay.py` at the M7.6.9d ChainDB cutover, `node/peer_manager.py` at the M7.7.12c diffusion cutover); `serialization/block.py` still imports `_normalize_cbor_types` from it. The bytes-level `decode_block_body` and `decode_block_transactions` had no src caller and were deleted in part m7.1.14a. Deleted with the module by M7.1.14.
 
 ::: vibe.cardano.serialization.transaction
     options:

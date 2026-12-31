@@ -11,7 +11,8 @@ Here the frames are the ones the m7.8.11a server (consensus's
 ``cTxMonitorCodec``) writes in three runs:
 
 * the frozen live 11.2.4 session (``tests/conformance/vectors/network/
-  n2c_sessions.jsonl``) on the node's empty mempool;
+  n2c_sessions.jsonl``) on an empty mempool over the stand-in ledger
+  (``vibe.cardano.testing.fakes.mempool_ledger``);
 * every m7.8.3b GetSizes/GetMeasures session with its capacity override
   (``tests/conformance/vectors/mempool/measures_devnet.json``);
 * a snapshot holding every era's ``GenTx`` golden (test-only accepting
@@ -50,6 +51,13 @@ from vibe.cardano.network.block import Point
 from vibe.cardano.network.node_to_client._cbor_codec import run_decoder
 from vibe.cardano.network.node_to_client.local_tx_monitor import server as ltm_server
 from vibe.cardano.network.txsubmission.cardano_codec import decode_node_to_node_gentx
+from vibe.cardano.testing.fakes.mempool_ledger import (
+    FixedTipLedger,
+    FixedTipLedgerState,
+    StandInCardanoMempoolInstances,
+    StandInMempoolConfig,
+    capacity_unit_of_protocol_params,
+)
 from vibe.core.resource_registry import with_registry
 from vibe.tools.oracle.cddl import CddlOracle
 
@@ -90,7 +98,7 @@ class _End:
         return await self.inn.recv()
 
 
-class _Accepting(nl.FailClosedCardanoMempool):
+class _Accepting(StandInCardanoMempoolInstances):
     """Test-only: every tx is valid, measured by its wire size."""
 
     def apply_tx(self, cfg: Any, wti: Any, slot: int, tx: Any, st: Any) -> tuple[Any, Any]:
@@ -110,12 +118,12 @@ class _Accepting(nl.FailClosedCardanoMempool):
 
 
 def _mempool(reg: Any, inst: Any, unit: Any, tip_slot: int, override: Any) -> Any:
-    ledger = nl.InterimNodeLedger(nl.NodeMempoolLedgerState(Point(tip_slot, HASH)))
+    ledger = FixedTipLedger(FixedTipLedgerState(Point(tip_slot, HASH)))
     return open_mempool(
         inst,
         reg,
         ledger.interface,
-        nl.NodeMempoolConfig(unit),
+        StandInMempoolConfig(unit),
         override,
         MEMPOOL_TIMEOUT_DEFAULTS,
         lambda _ev: None,
@@ -164,15 +172,15 @@ def _frames() -> list[tuple[str, bytes]]:
     )
 
     async def main(reg: Any) -> None:
-        fail_closed = nl.FailClosedCardanoMempool()
+        refusing = StandInCardanoMempoolInstances()
         mp = _mempool(
             reg,
-            fail_closed,
-            nl.interim_capacity_unit(pp),
+            refusing,
+            capacity_unit_of_protocol_params(pp),
             1326,
             NoMempoolCapacityBytesOverride(),
         )
-        out.extend(("frozen", f) for f in await _run(mp, fail_closed, reg, frozen))
+        out.extend(("frozen", f) for f in await _run(mp, refusing, reg, frozen))
         for case in cases:
             override = (
                 NoMempoolCapacityBytesOverride()
@@ -181,13 +189,13 @@ def _frames() -> list[tuple[str, bytes]]:
             )
             mp = _mempool(
                 reg,
-                fail_closed,
-                nl.interim_capacity_unit(case["protocol_parameters"]),
+                refusing,
+                capacity_unit_of_protocol_params(case["protocol_parameters"]),
                 case["tip"]["slot"],
                 override,
             )
             sent = [bytes.fromhex(r["sent_hex"]) for r in case["local_tx_monitor"]]
-            out.extend((case["label"], f) for f in await _run(mp, fail_closed, reg, sent))
+            out.extend((case["label"], f) for f in await _run(mp, refusing, reg, sent))
         inst = _Accepting()
         mp = _mempool(reg, inst, unit, 1326, NoMempoolCapacityBytesOverride())
         for tx in txs[:-1]:
