@@ -23,8 +23,9 @@ plan module 3.9's); the TPraos eras are DEFER-LOW (plan module 3.18) and
 Byron's PBFT is DEFER-LOW. Header validation is live on the ChainDB/LedgerDB
 apply path since plan module 6.9 (M7.6.9d, the ExtLedgerState apply in
 ``consensus/ledger/extended.py``); only plan module 7.13 is left (§4.4): the
-chain-sync client's header checks, which run ``UnvalidatedHeaderChecks``
-until then.
+chain-sync client's header checks; until then its ``HeaderChecks`` are
+M7.7.12d's slot-time stand-in (``cardano_slot_time_header_checks``), which
+validates nothing.
 """
 
 from __future__ import annotations

@@ -377,9 +377,11 @@ consensus fields of the header in this order, stopping at the first failure
    stores call it when they validate on open (`node/chain_db_open.py`,
    through `consensus/hardfork/combinator/init_storage.node_check_integrity`
    since M7.6.9d; M7.2.7b and m7.2.6b before it). The block-fetch client calls `blockMatchesHeader` on every
-   received block (m7.7.9b, CPH-M1), on the live path since the C2 cutover
-   (M7.6.9d): the node's block-fetch kernel
-   (`node/kernel_fetch.init_block_fetch_kernel`) builds its consensus
+   received block (m7.7.9b, CPH-M1), on the live path since the N2N
+   diffusion cutover (M7.7.12c, PR #354; the ChainDB side, M7.6.9d, came
+   first): the node's block-fetch kernel
+   (`node/kernel_fetch.init_cardano_block_fetch_kernel`, through
+   `init_block_fetch_kernel`) builds its consensus
    interface with the hard fork combinator's `block_matches_header` as the
    default (`mk_block_fetch_consensus_interface`,
    `consensus/miniprotocol/blockfetch/client_interface.py`), as
@@ -410,8 +412,11 @@ headers: the 7,000 samples Haskell's generator drew (the constructor) and
 live on the ChainDB/LedgerDB apply path since M7.6.9d (`validate_header` in
 the `ExtLedgerState` apply, `consensus/ledger/extended.py`, as
 `Ledger/Extended.hs` does); the chain-sync client runs them from M7.7.13
-(until then it uses `UnvalidatedHeaderChecks`, so a bad header is fetched and
-rejected in ChainDB). Shelley to
+(until then its `HeaderChecks` are M7.7.12d's slot-time stand-in,
+`cardano_slot_time_header_checks`, which validates nothing, so a bad header's
+block is fetched and rejected in ChainDB, and since M7.7.12c ChainSel's
+invalid-block punishment drops the peer after the fetch, where Haskell drops it
+at the header). Shelley to
 Alonzo headers use TPraos (`Cardano.Protocol.TPraos.Rules.Prtcl`), plan
 module 3.18.
 
