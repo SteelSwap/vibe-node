@@ -23,7 +23,8 @@ block-fetch decision loop reads them inside its own transactions, as
 Haskell's ``readPeerGSVs`` is an ``STM`` action. Every client runs in its own
 OS thread, as each Haskell mini-protocol does; the brackets are synchronous.
 
-``throwTo tid AsyncCancelled`` is ``vibe.core.resource_registry._throw_to``:
+``throwTo tid AsyncCancelled`` is ``vibe.core.resource_registry.ThreadId.throw_to``
+on the thread the handle pins (M7.7.12f core-A; a finished thread gets nothing):
 delivered at the target's next bytecode, at once when it waits in an STM
 ``retry``, but only once a blocking C call returns (see
 ``docs/specs/gaps/networking.md``, "the fetch-client registry's ``throwTo``
@@ -49,14 +50,19 @@ contract paths); Haskell counterpart named above.
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.network import blockfetch_client_state as _client_state
 from vibe.cardano.network.peer_gsv import DEFAULT_GSV, PeerGSV, from_sample
-from vibe.core.resource_registry import AsyncCancelled, _hand_back_to_mask, general_bracket
+from vibe.core.resource_registry import (
+    AsyncCancelled,
+    ThreadId,
+    _hand_back_to_mask,
+    general_bracket,
+)
+from vibe.core.resource_registry import my_thread_id as _my_thread_id
 from vibe.core.stm import BLOCKING, TMVar, Transaction, TVar, atomically, check, read_tmvar
 
 __all__ = [
@@ -85,25 +91,42 @@ def _assert(cond: bool, what: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class ThreadHandle:
-    """``ThreadId m``: an OS thread that :meth:`throw` can raise an exception in.
+    """``ThreadId m``: a registry thread that :meth:`throw` can raise an exception in.
+
+    It carries ``vibe.core.resource_registry.ThreadId``, which pins the
+    thread itself, not its OS ident (M7.7.12f core-A, survey row 24): the
+    registries read the handle in one transaction and throw after the
+    commit, and the target may end in between. CPython would hand its ident
+    to a new thread at once; GHC never reuses a ``ThreadId`` and its
+    ``throwTo`` to a finished thread does nothing, which is what
+    :meth:`throw` does now.
 
     Haskell: ``ThreadId`` with ``throwTo`` (io-classes ``MonadFork``).
     Tests that must observe a throw put an object with the same ``throw``
     method in a registry instead.
     """
 
-    ident: int
+    thread: ThreadId
+
+    @property
+    def ident(self) -> int | None:
+        """The OS ident while the thread runs (for logs and tests)."""
+        return self.thread.ident
 
     def throw(self, exc: BaseException) -> None:
-        """``throwTo tid exc``. Each throw needs its own exception instance."""
-        from vibe.core.resource_registry import _throw_to
-
-        _throw_to(self.ident, exc)
+        """``throwTo tid exc``: a no-op once the thread's body is over. Each throw needs its own instance."""
+        self.thread.throw_to(exc)
 
 
 def my_thread_id() -> ThreadHandle:
-    """``myThreadId``: the calling OS thread."""
-    return ThreadHandle(threading.get_ident())
+    """``myThreadId``: the calling thread, which must be a registry thread.
+
+    Raises ``AssertionError`` in any other thread
+    (``vibe.core.resource_registry.my_thread_id``, D2 of M7.7.12f): the
+    block-fetch, chain-sync and keep-alive apps that call it run in the
+    connection's registry threads (``InitiatorConnection._fork``).
+    """
+    return ThreadHandle(_my_thread_id())
 
 
 class _Uninterruptible:

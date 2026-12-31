@@ -16,13 +16,16 @@ read-write lock: a writer *takes* the state (``env.lock``) for the whole
 modification and *puts* the new state when done; a reader reads the last
 state put, without waiting, so reads run concurrently with an append and see
 the state from before it. An :class:`OpenState` is immutable and replaced as a
-whole, so that read is one reference load.
+whole, so that read is one reference load. ``env.lock`` is a
+:class:`~vibe.core.resource_registry.MaskedLock`: taking the ``SVar`` is
+masked, as ``modifySVar``'s ``takeSVar`` is, so a ``throwTo`` (a teardown
+cancel, a signal relayed to the main thread) can never leave it taken
+(M7.7.12f, survey row 6e).
 """
 
 from __future__ import annotations
 
 import enum
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -44,6 +47,7 @@ from vibe.cardano.storage.immutable_db.util import (
     fs_path_secondary_index_file,
     wrap_fs_error,
 )
+from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
     "DB_CLOSED",
@@ -201,7 +205,7 @@ class ImmutableDBEnv[H, Blk]:
     tracer: Callable[[object], None] | None
     cache_config: CacheConfig
     codec_config: Any
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    lock: MaskedLock = field(default_factory=MaskedLock)
 
 
 def get_open_state[H, Blk](env: ImmutableDBEnv[H, Blk]) -> tuple[HasFS[H], OpenState[H]]:

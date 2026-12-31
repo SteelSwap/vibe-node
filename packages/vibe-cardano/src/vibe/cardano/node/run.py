@@ -30,8 +30,9 @@ are linked threads of the same registry, forked after it. The main thread
 owns the registry and only waits. An exception in any linked thread is
 re-raised in the main thread as ``ExceptionInLinkedThread``, so the process
 exits with status 1, as ``forkLinkedThread`` threads end a Haskell node.
-``SIGTERM`` raises ``SystemExit(0)`` and ``SIGINT`` ``KeyboardInterrupt`` in
-the main thread. Either way the shell stops the node threads and closes the
+``SIGTERM`` throws ``SystemExit(0)`` and ``SIGINT`` ``KeyboardInterrupt`` to
+the main thread, from the ``vibe-signals`` relay thread (M7.7.12f core-B), so a
+signal waits for the main thread's masks as GHC's ``throwTo`` does. Either way the shell stops the node threads and closes the
 registry (node threads first, then the ChainDB's threads, then ``closeDB``),
 and then ``run_with_checked_db`` writes the ``clean`` marker unless the
 exception means database corruption. From the moment the main thread leaves
@@ -43,11 +44,11 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import importlib
 import logging
 import random
 import signal
 import threading
-import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -56,7 +57,14 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from vibe.cardano.storage.fs.api import MountPoint
-from vibe.core.resource_registry import ResourceRegistry, with_registry
+from vibe.core.resource_registry import (
+    ResourceRegistry,
+    install_signal_relay,
+    throw_to_main_from_signal,
+    with_registry,
+)
+from vibe.core.stm import TMVar, Transaction, TVar, atomically, check, put_tmvar, read_tmvar
+from vibe.core.timer import timeout
 
 from .config import NodeConfig
 from .db_lock import with_lock_db
@@ -375,6 +383,193 @@ def _preimport_modules() -> None:
     import vibe.cardano.serialization.legacy_cbor  # noqa: F401
     import vibe.core.stm  # noqa: F401
 
+    for name in _WORKER_LAZY_MODULES:
+        importlib.import_module(name)
+
+
+_WORKER_LAZY_MODULES: tuple[str, ...] = (
+    "vibe.cardano.binary.group",
+    "vibe.cardano.consensus.byron.ledger",
+    "vibe.cardano.consensus.byron.serialisation",
+    "vibe.cardano.consensus.forecast",
+    "vibe.cardano.consensus.hardfork.cardano.can_hard_fork",
+    "vibe.cardano.consensus.hardfork.cardano.chain_sel",
+    "vibe.cardano.consensus.hardfork.cardano.node_to_client_versions",
+    "vibe.cardano.consensus.hardfork.cardano.query_hf",
+    "vibe.cardano.consensus.hardfork.combinator.basics",
+    "vibe.cardano.consensus.hardfork.combinator.ledger",
+    "vibe.cardano.consensus.hardfork.combinator.mempool",
+    "vibe.cardano.consensus.hardfork.combinator.protocol",
+    "vibe.cardano.consensus.hardfork.combinator.query_answer",
+    "vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client",
+    "vibe.cardano.consensus.hardfork.combinator.serialise_query_result",
+    "vibe.cardano.consensus.ledger.snapshot",
+    "vibe.cardano.consensus.ledger.tables",
+    "vibe.cardano.consensus.miniprotocol.local_state_query",
+    "vibe.cardano.consensus.miniprotocol.local_state_query.codec",
+    "vibe.cardano.consensus.miniprotocol.local_state_query.server",
+    "vibe.cardano.consensus.miniprotocol.local_tx_monitor",
+    "vibe.cardano.consensus.miniprotocol.local_tx_monitor.codec",
+    "vibe.cardano.consensus.miniprotocol.local_tx_monitor.server",
+    "vibe.cardano.consensus.miniprotocol.local_tx_submission",
+    "vibe.cardano.consensus.miniprotocol.local_tx_submission.codec",
+    "vibe.cardano.consensus.miniprotocol.local_tx_submission.server",
+    "vibe.cardano.consensus.protocol.hotkey",
+    "vibe.cardano.consensus.shelley.query_tables",
+    "vibe.cardano.consensus.shelley.snapshot_codec",
+    "vibe.cardano.crypto.kes_serialization",
+    "vibe.cardano.crypto.text_envelope",
+    "vibe.cardano.forge.forging",
+    "vibe.cardano.ledger.api.query_codec",
+    "vibe.cardano.ledger.api.state_query",
+    "vibe.cardano.ledger.core._aeson",
+    "vibe.cardano.ledger.core._ledger_json",
+    "vibe.cardano.ledger.core.plutus.data",
+    "vibe.cardano.ledger.core.plutus.evaluate",
+    "vibe.cardano.ledger.core.plutus.to_plutus_data",
+    "vibe.cardano.ledger.core.plutus.tx_info",
+    "vibe.cardano.ledger.core.slot",
+    "vibe.cardano.ledger.core.state.account",
+    "vibe.cardano.ledger.core.state.governance",
+    "vibe.cardano.ledger.core.translation",
+    "vibe.cardano.ledger.eras.allegra.translation",
+    "vibe.cardano.ledger.eras.alonzo.genesis",
+    "vibe.cardano.ledger.eras.alonzo.plutus",
+    "vibe.cardano.ledger.eras.alonzo.plutus.collect",
+    "vibe.cardano.ledger.eras.alonzo.plutus.context",
+    "vibe.cardano.ledger.eras.alonzo.plutus.evaluate",
+    "vibe.cardano.ledger.eras.alonzo.plutus.tx_info",
+    "vibe.cardano.ledger.eras.alonzo.pparams",
+    "vibe.cardano.ledger.eras.alonzo.rules",
+    "vibe.cardano.ledger.eras.alonzo.rules.bbody",
+    "vibe.cardano.ledger.eras.alonzo.rules.utxo",
+    "vibe.cardano.ledger.eras.alonzo.rules.utxos",
+    "vibe.cardano.ledger.eras.alonzo.rules.utxow",
+    "vibe.cardano.ledger.eras.alonzo.script_integrity",
+    "vibe.cardano.ledger.eras.alonzo.translation",
+    "vibe.cardano.ledger.eras.alonzo.utxo",
+    "vibe.cardano.ledger.eras.babbage.collateral",
+    "vibe.cardano.ledger.eras.babbage.pparams",
+    "vibe.cardano.ledger.eras.babbage.rules.utxo",
+    "vibe.cardano.ledger.eras.babbage.rules.utxos",
+    "vibe.cardano.ledger.eras.babbage.translation",
+    "vibe.cardano.ledger.eras.babbage.tx_out",
+    "vibe.cardano.ledger.eras.babbage.utxo",
+    "vibe.cardano.ledger.eras.byron.binary",
+    "vibe.cardano.ledger.eras.byron.chain.common",
+    "vibe.cardano.ledger.eras.byron.chain.genesis_utxo",
+    "vibe.cardano.ledger.eras.conway._genesis_json",
+    "vibe.cardano.ledger.eras.conway._transition",
+    "vibe.cardano.ledger.eras.conway.governance._wire",
+    "vibe.cardano.ledger.eras.conway.governance.drep_pulser",
+    "vibe.cardano.ledger.eras.conway.governance.enact",
+    "vibe.cardano.ledger.eras.conway.governance.proposals",
+    "vibe.cardano.ledger.eras.conway.governance.state",
+    "vibe.cardano.ledger.eras.conway.rules.bbody",
+    "vibe.cardano.ledger.eras.conway.rules.cert",
+    "vibe.cardano.ledger.eras.conway.rules.certs",
+    "vibe.cardano.ledger.eras.conway.rules.deleg",
+    "vibe.cardano.ledger.eras.conway.rules.enact",
+    "vibe.cardano.ledger.eras.conway.rules.epoch",
+    "vibe.cardano.ledger.eras.conway.rules.gov",
+    "vibe.cardano.ledger.eras.conway.rules.govcert",
+    "vibe.cardano.ledger.eras.conway.rules.hard_fork",
+    "vibe.cardano.ledger.eras.conway.rules.new_epoch",
+    "vibe.cardano.ledger.eras.conway.rules.ratify",
+    "vibe.cardano.ledger.eras.conway.rules.tickf",
+    "vibe.cardano.ledger.eras.conway.rules.utxo",
+    "vibe.cardano.ledger.eras.conway.rules.utxos",
+    "vibe.cardano.ledger.eras.conway.scripts",
+    "vibe.cardano.ledger.eras.conway.translation",
+    "vibe.cardano.ledger.eras.conway.tx_info",
+    "vibe.cardano.ledger.eras.conway.tx_info_v1v2",
+    "vibe.cardano.ledger.eras.conway.tx_info_v3",
+    "vibe.cardano.ledger.eras.conway.tx_wits",
+    "vibe.cardano.ledger.eras.conway.utxo",
+    "vibe.cardano.ledger.eras.mary.translation",
+    "vibe.cardano.ledger.eras.mary.value",
+    "vibe.cardano.ledger.eras.shelley._genesis_json",
+    "vibe.cardano.ledger.eras.shelley.api.byron_translation",
+    "vibe.cardano.ledger.eras.shelley.api.forecast",
+    "vibe.cardano.ledger.eras.shelley.api.validation",
+    "vibe.cardano.ledger.eras.shelley.api.wallet",
+    "vibe.cardano.ledger.eras.shelley.governance",
+    "vibe.cardano.ledger.eras.shelley.incremental_stake",
+    "vibe.cardano.ledger.eras.shelley.pparams",
+    "vibe.cardano.ledger.eras.shelley.pulsing_reward",
+    "vibe.cardano.ledger.eras.shelley.rules.bbody",
+    "vibe.cardano.ledger.eras.shelley.rules.deleg",
+    "vibe.cardano.ledger.eras.shelley.rules.ledgers",
+    "vibe.cardano.ledger.eras.shelley.rules.pool",
+    "vibe.cardano.ledger.eras.shelley.rules.pool_reap",
+    "vibe.cardano.ledger.eras.shelley.rules.rupd",
+    "vibe.cardano.ledger.eras.shelley.rules.snap",
+    "vibe.cardano.ledger.eras.shelley.rules.tick",
+    "vibe.cardano.ledger.eras.shelley.rules.utxo",
+    "vibe.cardano.ledger.non_integral",
+    "vibe.cardano.ledger.state_store.ledger",
+    "vibe.cardano.ledger.state_store.load",
+    "vibe.cardano.ledger.state_store.rows",
+    "vibe.cardano.ledger.state_store.snapshots",
+    "vibe.cardano.ledger.state_store.views",
+    "vibe.cardano.mempool.tx_submission",
+    "vibe.cardano.network.blockfetch.server_codec",
+    "vibe.cardano.network.blockfetch_decision_genesis",
+    "vibe.cardano.network.blockfetch_server",
+    "vibe.cardano.network.handshake.node_to_node_version",
+    "vibe.cardano.network.handshake.node_to_node_versions",
+    "vibe.cardano.network.handshake.server",
+    "vibe.cardano.network.node_to_client.local_chain_sync.server",
+    "vibe.cardano.network.node_to_client.versions",
+    "vibe.cardano.network.peer_selection.governor.types",
+    "vibe.cardano.network.peer_selection.state",
+    "vibe.cardano.network.peer_selection.state.known_peers",
+    "vibe.cardano.network.peersharing_protocol",
+    "vibe.cardano.network.txsubmission.cardano_codec",
+    "vibe.cardano.node.cardano_config",
+    "vibe.cardano.node.genesis_config",
+    "vibe.cardano.node.kernel_api",
+    "vibe.cardano.node.parsers",
+    "vibe.cardano.node.pom",
+    "vibe.cardano.node.protocol._credentials",
+    "vibe.cardano.node.protocol._ghc_read",
+    "vibe.cardano.node.protocol.byron",
+    "vibe.cardano.node.protocol.cardano",
+    "vibe.cardano.node.protocol.checkpoints",
+    "vibe.cardano.node.protocol.shelley",
+    "vibe.cardano.node.topology",
+    "vibe.cardano.node.topology_json",
+    "vibe.cardano.protocol.tpraos.overlay",
+    "vibe.cardano.storage.chain_db.chain_sel",
+    "vibe.cardano.storage.immutable_db.stream",
+    "vibe.cardano.storage.ledger_db.diff",
+    "vibe.cardano.storage.ledger_db.ext_ledger",
+    "vibe.cardano.storage.ledger_db.forker",
+    # Third-party, imported inside a function by the modules above.
+    "yaml",
+)
+"""Modules the worker threads would import lazily, imported by :func:`_preimport_modules` (M7.7.12f row 22).
+
+Every module that an ``import`` reaches, transitively, from the mempool, the
+local state query, local tx-submission and local tx-monitor servers, the N2N
+inbound server's mini-protocol bundle, the ledger rules and the Plutus
+evaluation (the paths of the N2C/N2N workers, ``addBlockRunner`` and the
+mempool's sync), following top-level and function-local imports alike (a
+module loaded at top level can import lazily: the LSQ codec's
+``consensus.ledger.query`` imports ``query_answer`` inside ``answer_query``),
+less those the imports above already load. A lazy first import on a worker
+thread takes the import system's per-module lock (``_ModuleLock``) and the
+module's top-level code runs under it: a cancel that lands there (a worker's
+cancel, the registry's close) can leave that lock held, and the next thread
+to import the module deadlocks. Imported here, on the main thread before any
+thread starts, such an ``import`` is a ``sys.modules`` look-up. Haskell has no
+counterpart: GHC links and initialises every module before ``main`` runs.
+``tests/node/test_throw_safe_runtime.py`` recomputes the closure from the
+sources and fails if a module in it is not loaded after
+:func:`_preimport_modules`; the sqlite LedgerDB flavor (not selectable,
+D6), the test helpers and Mithril are left out.
+"""
+
 
 # ---------------------------------------------------------------------------
 # Run shell
@@ -389,22 +584,23 @@ registry's own cancel wait is ``THREAD_CANCEL_GRACE_S``)."""
 class _ShutdownMask:
     """Python's stand-in for GHC's masking of the node's exit path.
 
-    In GHC the exception that ends the node propagates through ``catch``
-    handlers (``bracket`` releases, ``onExceptionIf`` in Recovery.hs:157-160,
-    the top-level ``catches`` in TopLevel.hs:135-160), and every handler runs
-    with asynchronous exceptions masked. The ``throwTo`` of a later ``SIGTERM``
-    or ``SIGINT`` (TopLevel.hs:101-105, GHC's ``install_interrupt_handler``)
-    therefore waits and is never delivered: the first exception decides the
-    clean marker and the exit status, and the ChainDB close finishes.
+        In GHC the exception that ends the node propagates through ``catch``
+        handlers (``bracket`` releases, ``onExceptionIf`` in Recovery.hs:157-160,
+        the top-level ``catches`` in TopLevel.hs:135-160), and every handler runs
+        with asynchronous exceptions masked. The ``throwTo`` of a later ``SIGTERM``
+        or ``SIGINT`` (TopLevel.hs:101-105, GHC's ``install_interrupt_handler``)
+        therefore waits and is never delivered: the first exception decides the
+        clean marker and the exit status, and the ChainDB close finishes.
 
-    CPython cannot mask, and its signal handlers run in the main thread
-    whichever thread the kernel picked, so ``pthread_sigmask`` on the main
-    thread would not hold them back. Instead the handlers check this flag:
-    once set, a signal is logged and dropped, and its handler is reset to the
-    default action, so a second one kills the process (``CatchOnce`` for
-    ``SIGTERM``; GHC's RTS also ends the process on a second ``^C``). The flag
-    is set by the handlers themselves before they raise, and by the shell as
-    soon as the main thread leaves its wait, and it stays set until exit.
+        CPython cannot mask, and its signal handlers run in the main thread
+        whichever thread the kernel picked, so ``pthread_sigmask`` on the main
+        thread would not hold them back. Instead the handlers check this flag:
+        once set, a signal is logged and dropped, and its handler is reset to the
+        default action, so a second one kills the process (``CatchOnce`` for
+        ``SIGTERM``; GHC's RTS also ends the process on a second ``^C``). The flag
+        is set by the handlers themselves before they hand their exception to the
+    ``vibe-signals`` relay (which throws it to the main thread), and by the shell as
+        soon as the main thread leaves its wait, and it stays set until exit.
     """
 
     def __init__(self) -> None:
@@ -424,9 +620,19 @@ def install_sig_term_handler() -> None:
     corruption, so the clean marker is written. While the node is already
     ending the signal is dropped (:class:`_ShutdownMask`).
 
+    The handler does not raise (M7.7.12f core-B): it hands ``SystemExit(0)``
+    to the ``vibe-signals`` relay thread, which throws it to the main thread
+    (``vibe.core.resource_registry.throw_to_main_from_signal``), as
+    ``throwSigTerm`` is a ``throwTo`` from the handler's own thread. A raised
+    exception bypassed every mask (the survey left the STM commit lock, a
+    ``MaskedLock`` or the main thread's mask depth behind after 32 to 58 of
+    300 start-up ``SIGTERM`` s); the throw waits while the main thread is
+    masked and wakes it when it blocks.
+
     Haskell: ``installSigTermHandler``/``throwSigTerm``
-    (TopLevel.hs:100-121), installed at Run.hs:188 and Run.hs:462.
+    (TopLevel.hs:101-121), installed at Run.hs:188 and Run.hs:462.
     """
+    install_signal_relay()
 
     def handler(signum: int, frame: object) -> None:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -435,18 +641,22 @@ def install_sig_term_handler() -> None:
             return
         _SHUTDOWN_MASK.masked = True
         logger.info("Received SIGTERM: shutting down")
-        raise SystemExit(0)
+        throw_to_main_from_signal(SystemExit(0))
 
     signal.signal(signal.SIGTERM, handler)
 
 
 def _install_sig_int_handler() -> None:
-    """``SIGINT`` raises ``KeyboardInterrupt`` (GHC's ``UserInterrupt``), unless masked.
+    """``SIGINT`` throws ``KeyboardInterrupt`` (GHC's ``UserInterrupt``) to main, unless masked.
 
     The same as Python's default handler except while the node is ending
-    (:class:`_ShutdownMask`). Haskell: GHC's ``install_interrupt_handler``
-    (``GHC.TopHandler``), which throws ``UserInterrupt`` to the main thread.
+    (:class:`_ShutdownMask`), and except that the exception goes through the
+    ``vibe-signals`` relay as a throw to the main thread instead of being
+    raised in the handler (M7.7.12f core-B; see :func:`install_sig_term_handler`).
+    Haskell: GHC's ``install_interrupt_handler`` (``GHC.TopHandler``), which
+    throws ``UserInterrupt`` to the main thread.
     """
+    install_signal_relay()
 
     def handler(signum: int, frame: object) -> None:
         if _SHUTDOWN_MASK.masked:
@@ -454,7 +664,7 @@ def _install_sig_int_handler() -> None:
             logger.warning("Received SIGINT while the node is already ending: ignored")
             return
         _SHUTDOWN_MASK.masked = True
-        signal.default_int_handler(signum, frame)
+        throw_to_main_from_signal(KeyboardInterrupt())
 
     signal.signal(signal.SIGINT, handler)
 
@@ -496,14 +706,24 @@ class NodeThreads:
     are only cancelled at that point, and the link ignores their
     ``AsyncCancelled``, so the exception that ended the node decides the
     exit status and the clean marker.
+
+    Each thread's end is a ``TVar`` written by the ending thread itself, after
+    its outcome is recorded (the registry thread's done callback, which runs
+    masked), and :meth:`stop` waits for them in one STM ``retry`` (M7.7.12f
+    survey row 23). With a ``threading.Event`` per thread, a throw to the
+    main thread (a linked failure, the relayed ``SIGTERM``) that landed right
+    after the acquire in ``Event.wait`` left the event's lock held, and the
+    thread's own ``set`` then blocked forever, past the registry's cancel.
+    Haskell: an ``Async`` 's result ``TMVar``, filled by the thread under
+    ``mask`` and read with STM (``waitCatch``), under io-classes ``timeout``.
     """
 
     registry: ResourceRegistry
     shutdown: threading.Event = field(default_factory=threading.Event)
-    _stopped: list[threading.Event] = field(default_factory=list)
+    _stopped: list[TVar] = field(default_factory=list)
 
     def fork_linked_thread(self, label: str, body: Callable[[], object]) -> None:
-        stopped = threading.Event()
+        stopped = TVar(False)
 
         def run() -> object:
             try:
@@ -517,10 +737,11 @@ class NodeThreads:
                     exc,
                 )
                 return None
-            finally:
-                stopped.set()
 
-        self.registry.fork_linked_thread(label, run)
+        def ended() -> None:  # in the ending thread, masked, after its outcome
+            atomically(lambda tx: tx.write(stopped, True))
+
+        self.registry.fork_linked_thread(label, run).add_done_callback(ended)
         self._stopped.append(stopped)
 
     def fork_linked_task(
@@ -571,9 +792,15 @@ class NodeThreads:
 
         self.shutdown.set()
         wake_retrying()
-        deadline = time.monotonic() + grace
-        for stopped in self._stopped:
-            stopped.wait(max(0.0, deadline - time.monotonic()))
+        stopped = list(self._stopped)
+
+        def all_stopped(tx: Transaction) -> bool:
+            for ended in stopped:
+                check(tx.read(ended))
+            return True
+
+        if stopped:
+            timeout(max(0.0, grace), all_stopped)
 
 
 _FOREVER = threading.Event()
@@ -1029,8 +1256,6 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
     raised here, in the main thread, as in Haskell; one after it (a
     ``SystemClockMovedBack``) is linked and ends the node.
     """
-    import concurrent.futures
-
     from vibe.cardano.consensus.blockchain_time import (
         BackoffDelay,
         HardForkBlockchainTimeArgs,
@@ -1045,7 +1270,13 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
     cfg = pinfo.pinfo_config
     system_start = _system_start(config, cfg)
     system_time = default_system_time(system_start, _blockchain_time_tracer)
-    handoff: concurrent.futures.Future[Any] = concurrent.futures.Future()
+    # The hand-over: empty until the slot loop's thread fills it with (True,
+    # BlockchainTime) or (False, exception); both sides go through STM (M7.7.12f
+    # survey row 23). A Future's Condition could be left held by the main thread
+    # when a throw landed right after its acquire in ``result``, and the thread's
+    # ``set_result`` then blocked forever. Haskell runs hardForkBlockchainTime in
+    # the main thread itself, so there is no hand-over to wait for.
+    handoff = TMVar()
 
     async def backoff_delay() -> BackoffDelay:
         return BackoffDelay(Fraction(_BTIME_BACKOFF_DELAY_S))
@@ -1064,20 +1295,25 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
                 )
             )
         except Exception as exc:
-            handoff.set_exception(exc)  # raised in the main thread, as in Haskell
+            failure = exc  # raised in the main thread, as in Haskell
+            atomically(lambda tx: put_tmvar(tx, handoff, (False, failure)))
             return
-        handoff.set_result(btime)
+        atomically(lambda tx: put_tmvar(tx, handoff, (True, btime)))
         # The slot loop is a task of this loop: keep it running until shutdown.
         while not threads.shutdown.is_set():
             await asyncio.sleep(0.1)
 
     threads.fork_linked_thread("hardForkBlockchainTime", lambda: asyncio_run(main()))
     while True:
-        try:
-            # Bounded, so that a signal is handled meanwhile (_MAIN_WAIT_SLICE_S).
-            return handoff.result(timeout=_MAIN_WAIT_SLICE_S)
-        except concurrent.futures.TimeoutError:
+        # Bounded, so that a signal is handled meanwhile (_MAIN_WAIT_SLICE_S); a
+        # throw to the main thread ends the STM wait at once.
+        got = timeout(_MAIN_WAIT_SLICE_S, lambda tx: read_tmvar(tx, handoff))
+        if got is None:
             continue
+        handed_over, value = got
+        if handed_over:
+            return value
+        raise value
 
 
 def _start_node_threads(

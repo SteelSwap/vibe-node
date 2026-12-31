@@ -46,7 +46,6 @@ Python shape (recorded in ``docs/specs/gaps/storage.md``, "API shape"):
 
 from __future__ import annotations
 
-import threading
 import weakref
 import zlib
 from collections.abc import Callable
@@ -97,6 +96,7 @@ from vibe.cardano.storage.immutable_db.secondary import BlockSize, Entry
 from vibe.cardano.storage.immutable_db.state import ImmutableDBEnv, OpenState, with_open_state
 from vibe.cardano.storage.immutable_db.types import EBB, WithBlockSize, is_block_or_ebb
 from vibe.cardano.storage.immutable_db.util import check_checksum, fs_path_chunk_file
+from vibe.core.resource_registry import MaskedLock
 
 if TYPE_CHECKING:
     from vibe.cardano.storage.immutable_db.impl import ImmutableDbCodec
@@ -479,7 +479,7 @@ class ImmutableDBIterator[H, Blk]:
         self._end_chunk = end_chunk
         self._end_hash = end_hash
         self._component = component
-        self._lock = threading.Lock()
+        self._lock = MaskedLock()  # M7.7.12f row 10: a throw never leaves it held
         self._cell: _HandleCell[H] = _HandleCell(state.chunk_handle)
         weakref.finalize(self, _release_dropped, self._has_fs, self._cell)
 

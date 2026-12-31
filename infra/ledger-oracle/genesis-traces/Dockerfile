@@ -11,7 +11,7 @@
 #
 #   docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
 #     -f infra/ledger-oracle/genesis-traces/Dockerfile \
-#     --output type=image,name=vibe-node/genesis-traces:11.2.4-m7016,rewrite-timestamp=true \
+#     --output type=image,name=vibe-node/genesis-traces:11.2.4-m7016c,rewrite-timestamp=true \
 #     infra/ledger-oracle
 #
 # Stages:

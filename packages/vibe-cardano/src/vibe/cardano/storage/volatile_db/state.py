@@ -17,7 +17,8 @@ hackage ``rawlock``"),
 ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/MonadSTM/RAWLock.hs``,
 cited as ``RAWLock.hs``): any number of readers, at most one appender running
 alongside the readers, and a writer with exclusive access. :class:`RAWLock`
-is that lock over a ``threading.Condition``. It is writer-biased like
+is that lock over a :class:`~vibe.core.resource_registry.MaskedCondition`,
+each access a ``general_bracket`` (M7.7.12f). It is writer-biased like
 Haskell's (RAWLock.hs:10): once a writer waits, new readers and appenders
 wait behind it (``acquireReadAccessPure`` and ``acquireAppendAccessPure``
 return ``Nothing`` in ``WaitingToWrite``, RAWLock.hs:387-430). Reads of
@@ -36,7 +37,9 @@ and returns a function over them, and the next update copies them first.
 The getters, the per-block updates of ``put_block`` and the whole body of
 ``garbage_collect`` (its file removals included) run under
 :attr:`VolatileDBEnv.mutex`, so a getter never sees half of an update or of
-a collection: during a collection it waits, like Haskell's retry.
+a collection: during a collection it waits, like Haskell's retry. The
+mutex is a :class:`~vibe.core.resource_registry.MaskedLock` (``withMVar``),
+so a ``throwTo`` can never leave it held (M7.7.12f, survey row 6d).
 
 **Errors.** As in Haskell, an exception while appending or writing, and an
 ``UnexpectedFailure`` while reading, close the DB: the state becomes
@@ -47,9 +50,9 @@ handle is closed. File-system errors are re-raised as ``FileSystemError``.
 
 from __future__ import annotations
 
-import threading
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+import time
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 
 from vibe.cardano.network.block import MaxSlotNo
@@ -88,6 +91,7 @@ from vibe.cardano.storage.volatile_db.types import (
     VolatileDbCodec,
 )
 from vibe.cardano.storage.volatile_db.util import file_path, insert_map_set, parse_all_fds
+from vibe.core.resource_registry import MaskedCondition, MaskedLock, general_bracket
 
 __all__ = [
     "DbClosed",
@@ -120,60 +124,136 @@ class RAWLock:
     ``withWriteAccess``), as used by State.hs:126-291; the transitions are
     those of RAWLock.hs:387-483 (see the module docstring). Poisoning is
     kept in the guarded value (:class:`DbClosed`), not in the lock.
+
+    **Throw-safe (M7.7.12f S6, survey row 6a).** Each access is a
+    :func:`~vibe.core.resource_registry.general_bracket`, as Haskell's are
+    (``withReadAccess`` is a ``bracket``, the other two a
+    ``generalBracket``, RAWLock.hs:158-198): the acquire and the release run
+    masked and the action in the caller's masking state, so a ``throwTo``
+    (a registry cancel at teardown, a linked failure) can no longer leave a
+    reader, the appender or the writer counted, or the internal lock held.
+    The internal lock and its wait are a
+    :class:`~vibe.core.resource_registry.MaskedCondition` (Elder's D3 (a),
+    2026-12-30): an acquire that has to wait is interruptible, as a blocking
+    ``atomically ... retry`` under ``mask`` is, and the release, one
+    ``atomically`` without a ``retry`` in Haskell, never is
+    (:func:`_hold_uninterruptibly`). The access functions take the action
+    as a function: the ``@contextmanager`` they replace was left suspended,
+    and the lock counted, when a throw landed in contextlib's frames.
     """
 
     __slots__ = ("_appender", "_cond", "_readers", "_writer", "_writers_waiting")
 
     def __init__(self) -> None:
-        self._cond = threading.Condition(threading.Lock())
+        self._cond = MaskedCondition()
         self._readers = 0
         self._appender = False
         self._writer = False
         self._writers_waiting = 0
 
-    @contextmanager
-    def read(self) -> Iterator[None]:
-        with self._cond:
+    def with_read_access[A](self, action: Callable[[], A]) -> A:
+        """Run ``action`` as a reader. Haskell: ``withReadAccess`` (RAWLock.hs:158-165)."""
+        return general_bracket(self._acquire_read, self._release_read, lambda _: action())[0]
+
+    def with_append_access[A](self, action: Callable[[], A]) -> A:
+        """Run ``action`` as the appender, alongside readers.
+
+        Haskell: ``withAppendAccess`` (RAWLock.hs:167-183).
+        """
+        return general_bracket(self._acquire_append, self._release_append, lambda _: action())[0]
+
+    def with_write_access[A](self, action: Callable[[], A]) -> A:
+        """Run ``action`` as the writer, alone. Haskell: ``withWriteAccess`` (RAWLock.hs:185-198)."""
+        return general_bracket(self._acquire_write, self._release_write, lambda _: action())[0]
+
+    # The acquires run masked (``general_bracket``): a throw can interrupt
+    # only the waits, which raise it with the internal lock held again, and
+    # the ``with`` releases it. The releases hold the lock uninterruptibly.
+
+    def _acquire_read(self) -> None:
+        # ``unsafeAcquireReadAccess`` (RAWLock.hs:254-260): retry while a
+        # writer writes or waits.
+        cond = self._cond
+        with cond:
             while self._writer or self._writers_waiting:
-                self._cond.wait()
+                cond.wait()
             self._readers += 1
-        try:
-            yield
-        finally:
-            with self._cond:
-                self._readers -= 1
-                if self._readers == 0:
-                    self._cond.notify_all()
 
-    @contextmanager
-    def append(self) -> Iterator[None]:
-        with self._cond:
+    def _release_read(self, _acquired: None, _exit_case: object) -> None:
+        # ``unsafeReleaseReadAccess`` (RAWLock.hs:262-271).
+        cond = self._cond
+        _hold_uninterruptibly(cond)
+        try:
+            self._readers -= 1
+            if self._readers == 0:
+                cond.notify_all()
+        finally:
+            cond.release()
+
+    def _acquire_append(self) -> None:
+        # ``unsafeAcquireAppendAccess`` (RAWLock.hs:273-284).
+        cond = self._cond
+        with cond:
             while self._appender or self._writer or self._writers_waiting:
-                self._cond.wait()
+                cond.wait()
             self._appender = True
-        try:
-            yield
-        finally:
-            with self._cond:
-                self._appender = False
-                self._cond.notify_all()
 
-    @contextmanager
-    def write(self) -> Iterator[None]:
-        with self._cond:
+    def _release_append(self, _acquired: None, _exit_case: object) -> None:
+        # ``unsafeReleaseAppendAccess`` (RAWLock.hs:286-299).
+        cond = self._cond
+        _hold_uninterruptibly(cond)
+        try:
+            self._appender = False
+            cond.notify_all()
+        finally:
+            cond.release()
+
+    def _acquire_write(self) -> None:
+        # ``unsafeAcquireWriteAccess`` (RAWLock.hs:301-322): announce the
+        # writer (``WaitingToWrite``), then retry until readers and the
+        # appender are gone. An interrupted wait withdraws the announcement
+        # (vibe-only: Haskell leaves it in the ``TVar``; the DB is being
+        # closed or poisoned whenever that happens).
+        cond = self._cond
+        with cond:
             self._writers_waiting += 1
             try:
                 while self._writer or self._appender or self._readers:
-                    self._cond.wait()
-            finally:
+                    cond.wait()
+            except BaseException:
                 self._writers_waiting -= 1
+                if not self._writers_waiting:
+                    cond.notify_all()  # the readers and appenders queued behind it
+                raise
+            self._writers_waiting -= 1
             self._writer = True
+
+    def _release_write(self, _acquired: None, _exit_case: object) -> None:
+        # ``unsafeReleaseWriteAccess`` (RAWLock.hs:324-334).
+        cond = self._cond
+        _hold_uninterruptibly(cond)
         try:
-            yield
+            self._writer = False
+            cond.notify_all()
         finally:
-            with self._cond:
-                self._writer = False
-                self._cond.notify_all()
+            cond.release()
+
+
+def _hold_uninterruptibly(cond: MaskedCondition) -> None:
+    """Take ``cond``'s lock in a masked release, whatever throw is deferred meanwhile.
+
+    A release is one ``atomically`` without a ``retry`` in Haskell, which a
+    ``throwTo`` cannot interrupt even under ``mask``; a :class:`MaskedLock`
+    acquire that waits is interruptible, which would leave the count behind.
+    The lock's holders run a few bytecodes (masked, waiting only in
+    ``cond.wait``, which lets go of it), so this polls ``try_acquire``.
+    """
+    while not cond.try_acquire():
+        time.sleep(_RELEASE_POLL_S)
+
+
+_RELEASE_POLL_S = 0.0001
+"""How often :func:`_hold_uninterruptibly` retries a contended lock, seconds."""
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +375,7 @@ class VolatileDBEnv[H, Blk]:
         self.has_fs = has_fs
         self.state: InternalState = state
         self.lock = RAWLock()
-        self.mutex = threading.Lock()
+        self.mutex = MaskedLock()
         self.max_blocks_per_file = max_blocks_per_file
         self.check_integrity = check_integrity
         self.codec = codec
@@ -342,7 +422,8 @@ def _modify_open_state[H, Blk, A](
 
     Haskell: ``modifyOpenState`` (State.hs:125-197) inside ``wrapFsError``.
     """
-    with env.lock.append() if append else env.lock.write():
+
+    def body() -> A:
         ost = env.open_state()
         try:
             return mod_st(env.has_fs, ost)
@@ -355,6 +436,9 @@ def _modify_open_state[H, Blk, A](
             if isinstance(ex, FsError):
                 raise FileSystemError(ex) from ex
             raise
+
+    lock = env.lock
+    return lock.with_append_access(body) if append else lock.with_write_access(body)
 
 
 def append_open_state[H, Blk, A](
@@ -386,7 +470,8 @@ def with_open_state[H, Blk, R](
 
     Haskell: ``withOpenState`` (State.hs:223-291).
     """
-    with env.lock.read():
+
+    def body() -> R:
         ost = env.open_state()
         try:
             try:
@@ -399,6 +484,8 @@ def with_open_state[H, Blk, R](
             with suppress(FsError):
                 close_open_handles(env.has_fs, cur if cur is not None else ost)
             raise
+
+    return env.lock.with_read_access(body)
 
 
 def close_open_handles[H](has_fs: HasFS[H], ost: OpenState) -> None:
