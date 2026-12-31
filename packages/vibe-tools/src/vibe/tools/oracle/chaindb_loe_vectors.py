@@ -350,7 +350,7 @@ def meta(run: Run, text: str, ctl: Mapping[str, Any], fixture: Path = FORKS) -> 
         "oracle": {
             "image_id": iid,
             "target": run.target,
-            "base_deps_image_id": LOE_SESSION_BASE_DEPS_IMAGE_ID,
+            "base_deps_id": LOE_SESSION_BASE_DEPS_IMAGE_ID,
         },
         "fixture": fixture.name,
         "fixture_sha256": hashes,

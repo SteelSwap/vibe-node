@@ -50,7 +50,7 @@
   "loe_debug_events": 47146,
   "ops": 52832,
   "oracle": {
-    "base_deps_image_id": "sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592",
+    "base_deps_id": "sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592",
     "image_id": "sha256:dc511eb95cc808175eedcd40d6e6522cfe0fb8ffb4d220f4cb5265258b843182",
     "target": "cardano-node 11.2.4"
   },

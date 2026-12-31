@@ -459,7 +459,7 @@ equals that stage ("Genesis traces" notes that it differs from the
 `3989755b…` "Mempool traces" records). That gap is VNODE-813. The deps ID is
 recorded as e8's base wherever its pin is described: here, in
 `vibe.tools.oracle.ledger` (`LOE_SESSION_BASE_DEPS_IMAGE_ID`), and in
-`loe-scenarios.meta.json` (`oracle.base_deps_image_id`).
+`loe-scenarios.meta.json` (`oracle.base_deps_id`).
 
 Built 2026-12-30 on the devnet host (Docker 29.5.0, buildx 0.34.0, classic
 store), on the deps image `sha256:414a8371…`: build 1 and build 2 (the

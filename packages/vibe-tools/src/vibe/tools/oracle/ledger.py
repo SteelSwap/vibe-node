@@ -256,7 +256,7 @@ genesis-traces is pinned on), so e8's two equal IDs show reproducibility on top
 of it, not from the toolchain up: that this image equals a deps stage built from
 the toolchain is not established (VNODE-813; infra/ledger-oracle/README.md,
 "Pinned image", e8). ``loe-scenarios.meta.json`` records it as
-``oracle.base_deps_image_id``."""
+``oracle.base_deps_id``."""
 
 DecodeKind = Literal[
     "tx",
