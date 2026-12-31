@@ -50,11 +50,15 @@ One documented deviation (``docs/specs/gaps/networking.md``,
 "readLedgerState reads the intersection and the past ledger in two steps"):
 Haskell's ``readLedgerStateHelper`` reads ``intersectsWithCurrentChain`` and
 ``getPastLedger`` in one STM transaction, so the ledger at the intersection
-it just found is always there. Here they are two reads, so a missing ledger
-re-runs the intersection: a changed chain gives what the single transaction
-would have seen (``NoLongerIntersects``, or the new intersection's ledger);
-only an unchanged chain is Haskell's ``error`` ("intersection not within
-last k blocks", C:1810-1819).
+it just found is always there. Here the first read is two lock-free reads.
+A selection change publishes the LedgerDB before it writes ``cdbChain``, so
+between them a reader can see the old chain with the new ledger: a missing
+ledger proves nothing. The checks then re-run both reads under the ChainDB's
+``cdbChain`` lock (``chain_lock``), which ``switchTo`` holds across both
+writes, so that re-read is one selection, as Haskell's transaction is: it
+gives ``NoLongerIntersects`` or the intersection's ledger, and only a ledger
+missing there is Haskell's ``error`` ("intersection not within last k
+blocks", C:1810-1819).
 
 The waits are ``await`` s (a ``vibe.core.stm`` ``retry`` on
 ``getCurrentChain`` run in a helper thread, :func:`wait_for_our_chain_to_move`;
@@ -77,6 +81,7 @@ contract paths); Haskell counterpart named above.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
@@ -152,9 +157,16 @@ class ChainSyncHeaderChecks:
             (``DiffusionPipeliningSupport``; the node's is ``On``).
         header_prev_hash: ``headerPrevHash``; by default the header's
             ``header_prev_hash()``.
+        chain_lock: returns the lock under which ``getCurrentChain`` and
+            ``getPastLedger`` read one selection (the node's ChainDB
+            ``cdbChain`` lock, :meth:`~vibe.cardano.storage.chain_db.impl.ChainDbRecord.chain_lock`);
+            ``readLedgerState`` re-reads both under it when the lock-free
+            read finds no ledger. By default no lock (a fake whose reads are
+            already one snapshot).
     """
 
     __slots__ = (
+        "_chain_lock",
         "_get_is_invalid_block",
         "_get_past_ledger",
         "_header_prev_hash",
@@ -180,7 +192,9 @@ class ChainSyncHeaderChecks:
         wait_our_chain_moved: Callable[[Any], Awaitable[None]],
         pipelining: Any,
         header_prev_hash: Callable[[Any], Any] = _header_prev_hash,
+        chain_lock: Callable[[], contextlib.AbstractContextManager[Any]] = contextlib.nullcontext,
     ) -> None:
+        self._chain_lock = chain_lock
         self._in_future_check = in_future_check
         self._ledger_config = ledger_config
         self._ledger_view_forecast_at = ledger_view_forecast_at
@@ -312,14 +326,20 @@ class ChainSyncHeaderChecks:
             if isinstance(r, NoLongerIntersects):
                 return r
             kis2 = r.kis
-            point = kis2.most_recent_intersection
-            ext = self._get_past_ledger(point)
+            ext = self._get_past_ledger(kis2.most_recent_intersection)
             if ext is None:
-                again = intersects(kis)
-                if isinstance(again, StillIntersects) and _same_selection(again.kis, kis2):
-                    raise RuntimeError(f"intersection not within last k blocks: {point}")
-                r = again
-                continue
+                # The lock-free reads may straddle a selection change (the LedgerDB
+                # is published before ``cdbChain``): read both again as one selection.
+                with self._chain_lock():
+                    r = intersects(kis)
+                    if isinstance(r, NoLongerIntersects):
+                        return r
+                    kis2 = r.kis
+                    ext = self._get_past_ledger(kis2.most_recent_intersection)
+                if ext is None:
+                    raise RuntimeError(
+                        f"intersection not within last k blocks: {kis2.most_recent_intersection}"
+                    )
             a = prj(ext.ledger_state)
             if a is _NOTHING:
                 self._check_prefer_theirs_over_ours(kis2)
@@ -369,16 +389,6 @@ class ChainSyncHeaderChecks:
         ``HeaderError`` (C:1929-1932).
         """
         return self._validate_header(ledger_view, hdr, slot_time, history)
-
-
-def _same_selection(a: KnownIntersectionState, b: KnownIntersectionState) -> bool:
-    """Whether two reads of ``intersectsWithCurrentChain`` saw the same selection."""
-    if a is b:
-        return True
-    return bool(
-        a.most_recent_intersection == b.most_recent_intersection
-        and a.our_frag.head_point() == b.our_frag.head_point()
-    )
 
 
 def wait_for_our_chain_to_move(
@@ -435,6 +445,7 @@ def cardano_chain_sync_header_checks(
     clock_skew: Any = None,
     pipelining: Any = None,
     get_tip_point: Callable[[Any], Any] | None = None,
+    chain_lock: Callable[[], contextlib.AbstractContextManager[Any]] = contextlib.nullcontext,
 ) -> ChainSyncHeaderChecks:
     """The node's :class:`ChainSyncHeaderChecks` for the Cardano block.
 
@@ -454,7 +465,8 @@ def cardano_chain_sync_header_checks(
       (``defaultChainDbView``, C:235-243), ``get_current_chain`` its
       ``getCurrentChain`` taking a ``vibe.core.stm`` transaction, and
       ``get_tip_point`` its ``getTipPoint`` for the wait's cheap re-read
-      (:func:`wait_for_our_chain_to_move`);
+      (:func:`wait_for_our_chain_to_move`), and ``chain_lock`` its ``cdbChain``
+      lock, under which ``readLedgerState``'s re-read sees one selection;
     * ``pipelining`` ``None`` is ``DiffusionPipeliningOn``, the 11.2.4 node's.
 
     Haskell: the ``ConfigEnv`` of ``hChainSyncClient`` in ``mkHandlers``
@@ -491,4 +503,5 @@ def cardano_chain_sync_header_checks(
             if pipelining is None
             else pipelining
         ),
+        chain_lock=chain_lock,
     )

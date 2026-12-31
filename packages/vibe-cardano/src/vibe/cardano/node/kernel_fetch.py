@@ -298,7 +298,8 @@ def init_cardano_block_fetch_kernel(
       ``chainSyncFutureCheck = realHeaderInFutureCheck defaultClockSkew
       systemTime`` (``Node.hs:591``, ``Node.hs:1143-1144``), the hard fork
       ``ledgerViewForecastAt`` and ``validateHeader cfg``, over the ChainDB's
-      ``getPastLedger``, ``getIsInvalidBlock`` and ``getCurrentChain``, with
+      ``getPastLedger``, ``getIsInvalidBlock``, ``getCurrentChain`` and its
+      ``cdbChain`` lock (``chain_lock``, ``readLedgerState``'s one-selection re-read), with
       ``checkPreferTheirsOverOurs``'s ``preferAnchoredCandidate``;
     * ``get_header``: ``getHeader`` of ``GetHeader (HardForkBlock xs)``
       (:func:`vibe.cardano.consensus.hardfork.cardano.chain_sel.get_header`,
@@ -341,6 +342,7 @@ def init_cardano_block_fetch_kernel(
             get_is_invalid_block=chain_db.get_is_invalid_block,
             get_current_chain=chain_db.get_current_chain,
             get_tip_point=chain_db.get_tip_point,
+            chain_lock=chain_db.chain_lock,
             prefer_theirs=_prefer_theirs_over_ours(bcfg),
             pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON,
         ),

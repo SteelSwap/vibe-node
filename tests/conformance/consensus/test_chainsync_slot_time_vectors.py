@@ -236,8 +236,8 @@ def _one_second_slots(_cfg: Any, _st: Any) -> Any:
 
 
 async def test_no_ledger_at_the_intersection_is_an_error() -> None:
-    """``getPastLedger`` giving ``Nothing`` on an unchanged chain is Haskell's ``error``
-    (C:1810-1819), not a wait: the re-check gives the same ``kis`` back.
+    """``getPastLedger`` giving ``Nothing`` again in the re-read (under the ``cdbChain``
+    lock, one selection) is Haskell's ``error`` (C:1810-1819), not a wait.
     """
     calls: list[Any] = []
 

@@ -236,6 +236,9 @@ class _PunishingChainDb:
     def get_tip_point(self, _tx: object = None) -> Any:
         return self.get_current_chain().head_point()
 
+    def chain_lock(self) -> Any:
+        return threading.RLock()
+
     def get_is_invalid_block(self) -> Any:
         from vibe.cardano.network.blockfetch.consensus_interface import initial_with_fingerprint
 
