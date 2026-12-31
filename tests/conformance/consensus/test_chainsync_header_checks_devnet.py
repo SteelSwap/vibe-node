@@ -543,3 +543,58 @@ async def test_a_bad_kes_signature_is_a_header_protocol_error(
     assert isinstance(err, HeaderProtocolError)
     assert isinstance(err.error, HardForkValidationErrFromEra)
     assert isinstance(err.error.error, P.InvalidKesSignatureOCERT)
+
+
+#: Haskell's golden Byron main header in its N2N wrapping (``CardanoNodeToNodeVersion2``),
+#: forged for ``kEpochSlots dummyK`` = 100 slots per epoch.
+BYRON_GOLDEN = (
+    REPO
+    / "vendor/ouroboros-consensus/ouroboros-consensus-cardano/golden/cardano"
+    / "CardanoNodeToNodeVersion2/Header_Byron_regular"
+)
+
+
+@pytest.fixture
+def byron_decoders(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Byron's N2N header decoder as the node registers it (node/run.py,
+    ``register_byron_codecs``), for this test only.
+    """
+    from vibe.cardano.consensus.byron import serialisation as bs
+    from vibe.cardano.consensus.hardfork.cardano.eras import (
+        BLOCK_TAG_BYRON_EBB,
+        BLOCK_TAG_BYRON_MAIN,
+        CardanoEra,
+    )
+    from vibe.cardano.serialization import cardano_block as cb
+
+    headers = dict(cb._HEADER_DECODERS)
+    headers[int(CardanoEra.BYRON)] = cb._DEFAULT_HEADER_DECODERS[int(CardanoEra.BYRON)]
+    blocks = dict(cb._BLOCK_DECODERS)
+    for tag in (BLOCK_TAG_BYRON_EBB, BLOCK_TAG_BYRON_MAIN):
+        blocks[tag] = cb._DEFAULT_BLOCK_DECODERS[tag]
+    monkeypatch.setattr(cb, "_HEADER_DECODERS", headers)
+    monkeypatch.setattr(cb, "_BLOCK_DECODERS", blocks)
+    bs.register_byron_codecs(bs.ByronCodecConfig(100))
+
+
+async def test_a_byron_header_after_conway_headers_is_a_header_error(
+    inputs: R.ReplayInputs, origin_ext: Any, byron_decoders: None
+) -> None:
+    """Blocks 0-5, then Haskell's golden Byron main header: ``validateEnvelope`` takes
+    Byron's ``getTipInfo`` (``TipInfoIsEBB``, Byron/Ledger/HeaderValidation.hs:29-32),
+    the HFC's ``expectedNextBlockNo`` across eras is ``succ 5`` (Block.hs:246-278), so
+    ``HeaderError (HeaderEnvelopeError (UnexpectedBlockNo 6 1))`` (C:1926-1932), traced
+    as ``TraceException``. Failed before the fix with an ``AttributeError`` (no Byron
+    ``get_tip_info``), outside ``HeaderError`` and untraced.
+    """
+    first = inputs.headers[:6]
+    node = Node(inputs, None, origin_ext)
+    script = [(h, wire_header(h)) for h in first] + [(first[5], BYRON_GOLDEN.read_bytes())]
+    traces: list[object] = []
+    with pytest.raises(csc.HeaderError) as info:
+        await run_client(node, script, traces=traces)
+    exc = info.value
+    assert exc.point.slot != first[5].slot  # the Byron header's point, not block 5's
+    assert isinstance(exc.error, HeaderEnvelopeFailure)
+    assert exc.error.error == UnexpectedBlockNo(expected=6, actual=1)
+    assert [ev for ev in traces if isinstance(ev, csc.TraceException)]

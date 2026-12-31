@@ -71,6 +71,7 @@ from vibe.cardano.consensus.header_validation import (
     HeaderError,
     HeaderState,
     HeaderWithTime,
+    TipInfoIsEBB,
     genesis_header_state,
     revalidate_header,
     tick_header_state,
@@ -659,18 +660,6 @@ _BFT = BftMock()
 # ---------------------------------------------------------------------------
 # Envelope (TB:684-735)
 # ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class TipInfoIsEBB:
-    """``TipInfoIsEBB (HeaderHash blk) IsEBB``, ``TipInfo TestBlock`` (TB:684-687)."""
-
-    hash: bytes
-    is_ebb: bool
-
-    def tip_info_hash(self) -> bytes:
-        """Haskell: ``tipInfoHash _ (TipInfoIsEBB h _) = h`` (TB:686)."""
-        return self.hash
 
 
 class UnexpectedEBBInSlot(Exception):

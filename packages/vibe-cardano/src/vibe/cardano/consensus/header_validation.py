@@ -39,8 +39,8 @@ class, so only those errors are wrapped and any other exception (a stub's
 
 ``TipInfo blk`` is the header hash for every Shelley-based block and
 ``OneEraTipInfo`` for the hard fork block
-(``vibe.cardano.consensus.hardfork.combinator.block``). ``TipInfoIsEBB`` exists
-only for Byron, which is DEFER-LOW. ``Except e a`` is "return ``a`` or raise
+(``vibe.cardano.consensus.hardfork.combinator.block``). :class:`TipInfoIsEBB` is
+Byron's (its ``getTipInfo``); Byron's ``BasicEnvelopeValidation`` is DEFER-LOW. ``Except e a`` is "return ``a`` or raise
 ``e``". In Haskell the type ``HeaderEnvelopeError`` and the ``HeaderError``
 constructor wrapping it share a name; in Python the exception hierarchy for
 envelope errors is :class:`HeaderEnvelopeError` and the ``HeaderError``
@@ -97,6 +97,7 @@ __all__ = [
     "HeaderWithTime",
     "OtherHeaderEnvelopeError",
     "TickedHeaderState",
+    "TipInfoIsEBB",
     "UnexpectedBlockNo",
     "UnexpectedPrevHash",
     "UnexpectedSlotNo",
@@ -157,6 +158,29 @@ class AnnTip[TipInfo = bytes]:
     ann_tip_slot_no: int
     ann_tip_block_no: int
     ann_tip_info: TipInfo
+
+
+@dataclass(frozen=True, slots=True)
+class TipInfoIsEBB:
+    """The ``TipInfo`` of a block with EBBs: its hash and whether it is an EBB.
+
+    Byron's ``TipInfo`` (ouroboros-consensus-cardano
+    ``src/byron/Ouroboros/Consensus/Byron/Ledger/HeaderValidation.hs:29-32``) and
+    the ChainDB TestBlock's.
+
+    Haskell: ``data TipInfoIsEBB blk = TipInfoIsEBB !(HeaderHash blk) !IsEBB`` (HV:577-587).
+
+    Attributes:
+        hash: The header hash.
+        is_ebb: ``IsEBB``.
+    """
+
+    hash: bytes
+    is_ebb: bool
+
+    def tip_info_hash(self) -> bytes:
+        """Haskell: ``tipInfoHash _ (TipInfoIsEBB h _) = h`` (Byron HeaderValidation.hs:31)."""
+        return self.hash
 
 
 def _tip_info_hash(info: object) -> bytes:
