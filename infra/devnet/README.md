@@ -2868,6 +2868,79 @@ summary for the tie and fork cases.
 Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 (every slot is in KES period 0).
 
+## Scheduled injector peers (M7.0.16b)
+
+`vibe.tools.devnet.scenario` (driven by `injector run-scenario`) serves
+several time-scheduled peers at once, each on its own port with its own chain,
+to one Haskell 11.2.4 victim booted in `ConsensusMode: GenesisMode`
+(VNODE-802). It exercises what one peer cannot reach: the Limit on Eagerness
+and the Genesis Density Disconnector, the Limit on Patience, ChainSync
+Jumping, the historicity check and the GSM. The model is upstream's point
+schedules (ouroboros-consensus 88ae3dbc, consensus-diffusion test
+`Test/Consensus/PointSchedule.hs`): each peer moves its advertised *tip*, the
+newest *header* and the newest *block* it may send at given seconds of a run
+clock shared by all peers (from the first handshake), and the servers answer
+as upstream's `PeerSimulator/Handlers.hs` do: a header point below the tip
+point is silence, so the victim waits in `StNext CanAwait` (10 s limit); at
+the tip, one `MsgAwaitReply`; on another branch, a rollback to where the
+branches meet. The module docstring has the details and the Haskell lines.
+
+Scenario files are TOML in `infra/devnet/scenarios/m7.0.16b/`. Each header
+gives the `block_chain.py` arguments that forge its chains and the Haskell
+source of every timing:
+
+| Scenario | Chains (`block_chain.py --out OUT --slots 2000 ...`) | Haskell's expected answer |
+|---|---|---|
+| `staller` | `--fork branch:1000:1:1000 --end-margin 30` | the staller dropped with `ExceededTimeLimit` (10 s in `StNext CanAwait`); the honest tip selected |
+| `slow_server` | `--end-margin 30` | the 1-header-per-8-s peer dropped with `EmptyBucket` about 200 s into Syncing (default bucket: 100 000 tokens, 500/s) |
+| `slow_server_tuned` | `--end-margin 30` | `EmptyBucket` about 8 s into Syncing (`BucketCapacity` 40, `BucketRate` 5) |
+| `sparse_fork` | `--fork sparse:1000:1:1000 --end-margin 30` | the sparse peer dropped with `DensityTooLow` (or `CandidateTooSparse`); the honest tip selected |
+| `csj` | `--end-margin 30` | three honest peers: a dynamo, accepted jumps (`CSJJumpSize` 100), each header downloaded about once |
+| `historicity` | `--system-start-ago 140000 --allow-historic` | the stale peer dropped with `HistoricityError` on its `MsgAwaitReply` |
+
+Forge the chains, then run one scenario, both in the toolbox image with no
+network (heavy jobs belong on the devnet host; take the devnet lock as for
+any run):
+
+```bash
+OUT=$PWD/scn-chains RUNS=$PWD/scn-runs; mkdir -p "$OUT" "$RUNS"
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$OUT:/out" \
+  vibe-devnet-init:11.2.4 python3 /scripts/block_chain.py --out /out \
+  --slots 2000 --fork branch:1000:1:1000 --end-margin 30
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONPATH=/src \
+  -v "$PWD/packages/vibe-tools/src:/src:ro" -v "$PWD/infra/devnet/scenarios:/scenarios:ro" \
+  -v "$OUT:/chains:ro" -v "$RUNS:/runs" \
+  vibe-devnet-init:11.2.4 python3 -m vibe.tools.devnet.injector run-scenario \
+  --chains /chains --scenario /scenarios/m7.0.16b/staller.toml --out /runs
+```
+
+`check-scenario --scenario FILE --chains DIR` prints the resolved schedule
+and the preflight (exit 2 when a premise fails, e.g. a fork that is not
+sparse enough or a tip not yet past the historicity cutoff) without starting
+anything. The peers listen on `--port` (default 3101) and up, the victim on
+the next port; its topology is one local-root group naming every peer port,
+`trustable`, with `hotValency` = `warmValency` = `valency` = the peer
+count, no public roots and `useLedgerAfterSlot: -1`; its configuration adds
+`ConsensusMode: GenesisMode`, the scenario's `LowLevelGenesisOptions`,
+`PeerSharing: false` (so a node whose peers are all trustable local roots
+counts as trusted) and Debug traces for `Consensus.GDD`, `Consensus.CSJ`,
+`ChainSync.Client` and `ChainDB.AddBlockEvent.ChainSelectionLoEDebug`, in
+the config file's own dialect.
+
+Output in `RUNS/<scenario>/`: `run.json` (ports, the run clock's start,
+the expected tip, the final `query tip`, each peer's counters and the
+disconnects the victim made), `peers/<peer>.events.jsonl` (every handshake,
+intersection, header, silence, `MsgAwaitReply`, rollback and fetch),
+`victim/` (config, topology, database), `victim.log` and `result.json`
+(per peer: expected and observed disconnect, the exception names the victim
+traced for it and in which namespaces; the GSM transitions, GDD
+disconnections, LoE debug count, CSJ checks and the final tip). Exit 0
+pass, 1 fail, 2 void (no handshake, the victim exited, a failed preflight, or
+a drop whose reason is not in the trace: where 11.2.4 traces each reason is
+to be measured). `judge-scenario --run RUNS/<scenario> --scenario FILE`
+re-judges a saved run offline.
+
 ## Node-to-client differential and sync measurement (M7.8.9)
 
 Two battery steps of the M7.8.9 live check (Plane VNODE-573), both in the
