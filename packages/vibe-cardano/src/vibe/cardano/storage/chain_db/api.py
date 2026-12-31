@@ -38,7 +38,6 @@ Implementation: plan modules 6.5 (followers, iterators), 6.6 (ChainSel,
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -188,26 +187,32 @@ class PeerSentAnInvalidBlockException(Exception):
 def mk_punish_this_thread() -> InvalidBlockPunishment:
     """A punishment that kills the calling (peer) thread.
 
-    The calling thread's id is taken now (``myThreadId``); enacting throws a
+    The calling thread is taken now (``myThreadId``); enacting throws a
     new :class:`PeerSentAnInvalidBlockException` to that thread
     (``throwTo``), whichever thread enacts it (the chain-selection thread).
     The throw is the resource registry's asynchronous exception
     (``vibe.core.resource_registry``, m7.8.16): it honours that module's
-    masks, a throw to a thread that has ended does nothing, and a throw to
-    the calling thread itself raises at once, as in GHC. The whole thread is
-    the target, as Haskell's peer threads are; a caller on an asyncio event
-    loop shared with other peers must therefore run its block fetch client in
-    a thread of its own.
+    masks, and a throw to the calling thread itself raises at once, as in
+    GHC. The handle pins the thread, not its OS ident
+    (``vibe.core.resource_registry.ThreadId``, M7.7.12f core-A): a throw
+    after the thread has ended does nothing, as GHC's ``throwTo`` to a
+    finished thread, even when CPython has given the ident to a new thread
+    by then (survey row 1). The caller must be a registry thread, as the
+    node's block fetch client is (``my_thread_id`` raises
+    ``AssertionError`` otherwise). The whole thread is the target, as
+    Haskell's peer threads are; a caller on an asyncio event loop shared
+    with other peers must therefore run its block fetch client in a thread
+    of its own.
 
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkPunishThisThread`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-53).
     """
-    tid = threading.get_ident()
+    # Lazy: a contract imports only the standard library and contracts at import time.
+    from vibe.core.resource_registry import my_thread_id
+
+    tid = my_thread_id()
 
     async def _enact(_invalidity: Invalidity) -> None:
-        # Lazy: a contract imports only the standard library and contracts at import time.
-        from vibe.core.resource_registry import _throw_to
-
-        _throw_to(tid, PeerSentAnInvalidBlockException())
+        tid.throw_to(PeerSentAnInvalidBlockException())
 
     return _Punishment(_enact)
 

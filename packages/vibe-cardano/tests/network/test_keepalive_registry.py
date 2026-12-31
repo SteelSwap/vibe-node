@@ -30,6 +30,7 @@ from vibe.cardano.network.keepalive_registry import (
     read_peer_gsvs,
 )
 from vibe.cardano.network.peer_gsv import DEFAULT_GSV, PICO, from_sample
+from vibe.core import resource_registry as rr
 from vibe.core.resource_registry import AsyncCancelled
 from vibe.core.stm import TMVar, atomically, put_tmvar
 
@@ -63,8 +64,11 @@ class _Runner:
         self.error: BaseException | None = None
         self.ident: int | None = None
         self._started = threading.Event()
-        self.thread = threading.Thread(target=self._run, args=(fn,), daemon=True)
-        self.thread.start()
+        # A thread of vibe.core.resource_registry, as the node's client apps
+        # run in (``my_thread_id`` names only those, M7.7.12f core-A).
+        self.os_thread = rr._OSThread("runner", lambda: self._run(fn))  # noqa: SLF001
+        self.thread = self.os_thread._thread  # noqa: SLF001
+        self.os_thread.start()
         self._started.wait(1)
 
     def _run(self, fn: Any) -> None:
@@ -233,7 +237,7 @@ def test_unregister_wait_is_uninterruptible() -> None:
     assert r.ident is not None
     from vibe.cardano.network.keepalive_registry import ThreadHandle
 
-    ThreadHandle(r.ident).throw(AsyncCancelled())
+    ThreadHandle(rr.thread_id(r.os_thread)).throw(AsyncCancelled())
     time.sleep(0.2)
     assert r.thread.is_alive()  # the throw did not end the wait
     assert _read(reg.dying_registry) == frozenset({"p"})
@@ -245,7 +249,15 @@ def test_unregister_wait_is_uninterruptible() -> None:
 
 
 def test_my_thread_id_is_the_calling_thread() -> None:
-    assert my_thread_id().ident == threading.get_ident()
+    """``myThreadId`` in a registry thread names that thread (M7.7.12f core-A: registry threads only)."""
+    seen: dict[str, Any] = {}
+
+    def body() -> None:
+        seen["handle"], seen["me"] = my_thread_id().ident, threading.get_ident()
+
+    with rr.with_registry() as reg:
+        reg.fork_thread("caller", body).wait_thread()
+    assert seen["handle"] == seen["me"]
 
 
 @pytest.mark.parametrize("delay_ms", [1, 37, 250, 1000])

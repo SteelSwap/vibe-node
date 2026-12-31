@@ -97,6 +97,7 @@ from vibe.cardano.storage.ledger_db.v2.backend import (
     TraceLedgerTablesHandleLeaked,
 )
 from vibe.cardano.storage.ledger_db.v2.locks import LockLevel, ordered
+from vibe.core.resource_registry import MaskedLock, masked
 
 __all__ = [
     "InMemoryArgs",
@@ -332,15 +333,22 @@ class InMemoryHandle[L]:
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.LedgerSeq.close`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/LedgerDB/V2/LedgerSeq.hs:89-90).
         """
-        with ordered(LockLevel.L3_LEAF, self._tables.lock):
-            was_closed = self._closed
-            self._closed = True
-            self._version = None
+        # One masked section from the close to the unregister (M7.7.12f row
+        # 6c): a throw that arrives meanwhile, in the leaf section included
+        # (raised as that section's own mask ends), is raised only once the
+        # closed handle is unregistered and its finaliser detached. The
+        # trace stays unmasked.
+        with masked():
+            with ordered(LockLevel.L3_LEAF, self._tables.lock):
+                was_closed = self._closed
+                self._closed = True
+                self._version = None
+            if not was_closed:
+                self._finalizer.detach()
+                self._res._unregister(self)
         if was_closed:
             self._res._trace(HandleAlreadyClosed(self.handle_id))
         else:
-            self._finalizer.detach()
-            self._res._unregister(self)
             self._res._trace(TraceLedgerTablesHandleClose(self.handle_id))
 
     def duplicate(self) -> InMemoryHandle[L]:
@@ -509,7 +517,9 @@ class InMemoryResources:
         self._open: weakref.WeakValueDictionary[int, InMemoryHandle[Any]] = (
             weakref.WeakValueDictionary()
         )
-        self._open_lock = threading.Lock()
+        # ``withMVar`` (M7.7.12f row 6c): taken and given back masked, so a
+        # throw into ``_register`` / ``_unregister`` cannot leave it held.
+        self._open_lock = MaskedLock()
         # Handle ids queued by finalizers: ``deque.append`` takes no lock.
         self._leaked: collections.deque[int] = collections.deque()
         self.released = False

@@ -62,7 +62,8 @@ from vibe.cardano.network.keepalive_registry import (
     bracket_keep_alive_client,
     new_keep_alive_registry,
 )
-from vibe.core.resource_registry import AsyncCancelled, general_bracket
+from vibe.core import resource_registry as rr
+from vibe.core.resource_registry import AsyncCancelled, general_bracket, thread_id
 from vibe.core.stm import BLOCKING, TVar, atomically, check
 
 pytestmark = pytest.mark.unit
@@ -150,13 +151,16 @@ class _Async:
             finally:
                 self.done.set()
 
-        self.thread = threading.Thread(target=run, name=label, daemon=True)
-        self.thread.start()
+        # A thread of vibe.core.resource_registry, as the node's client apps
+        # run in (``my_thread_id`` names only those, M7.7.12f core-A).
+        self._os_thread = rr._OSThread(label, run)  # noqa: SLF001
+        self.thread = self._os_thread._thread  # noqa: SLF001
+        self._os_thread.start()
         ready.wait(1)
 
     def cancel(self) -> None:
         assert self.ident is not None
-        ThreadHandle(self.ident).throw(AsyncCancelled())
+        ThreadHandle(thread_id(self._os_thread)).throw(AsyncCancelled())
 
     def wait(self, bound: float) -> None:
         assert self.done.wait(bound), f"{self.thread.name} did not finish"
