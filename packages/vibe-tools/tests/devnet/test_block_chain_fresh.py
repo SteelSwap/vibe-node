@@ -72,7 +72,9 @@ def _configs() -> list[Path]:
         for p in sorted(VECTORS.rglob("configuration.yaml"))
         if "ByronGenesisHash" in p.read_text(errors="replace")
     ]
-    return found + [p for p in OFFICIAL_CONFIGS if p.exists()]
+    # The official configurations are committed: the tests read them, and a
+    # missing one fails there.
+    return found + OFFICIAL_CONFIGS
 
 
 CONFIGS = _configs()
@@ -472,6 +474,8 @@ class FakeBinaries:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, ...]] = []
+        #: Every block forged so far, by hash: a resumed ChainDB's bytes.
+        self.forged: dict[str, bytes] = {}
 
     def __call__(self, *argv: str) -> str:
         self.calls.append(argv)
@@ -493,25 +497,16 @@ class FakeBinaries:
             shutil.copytree(RESIGN / "keys" / f"pool{i}", env / "pools-keys" / f"pool{i}")
         return ""
 
-    @staticmethod
-    def synth(argv: tuple[str, ...]) -> str:
+    def synth(self, argv: tuple[str, ...]) -> str:
         db = Path(argv[argv.index("--db") + 1])
         n = int(argv[argv.index("--slots") + 1])
         creds = json.loads(Path(argv[argv.index("--bulk-credentials-file") + 1]).read_text())
         issuers = [c[0]["cborHex"] for c in creds]
         if db.exists() and "-a" not in argv:
             raise RuntimeError("already exists. Use -f to overwrite or -a to append.")
-        chain = bc.chain_of(db) if db.exists() else []
-        raws: list[bytes] = []
-        for d, pattern in ((db / "immutable", "*.chunk"), (db / "volatile", "*.dat")):
-            for f in sorted(d.glob(pattern)) if d.is_dir() else []:
-                data, off = f.read_bytes(), 0
-                while off < len(data):
-                    end = bc._cbor_skip(data, off)
-                    raws.append(data[off:end])
-                    off = end
-        by_hash = {bc.disk_blocks(r)[0].hash: r for r in raws}
-        raws = [by_hash[b.hash] for b in chain]
+        # A ChainDB not created yet reads as the empty chain (no chunk, no file).
+        chain = bc.chain_of(db)
+        raws = [self.forged[b.hash] for b in chain]
         start = chain[-1].slot + 1 if chain else 0
         prev = chain[-1].hash if chain else None
         block_no = chain[-1].block_no + 1 if chain else 0
@@ -524,6 +519,7 @@ class FakeBinaries:
             raw = _block(slot, block_no, prev, issuer)
             raws.append(raw)
             prev, block_no, forged = bc.disk_blocks(raw)[0].hash, block_no + 1, forged + 1
+            self.forged[prev] = raw
         shutil.rmtree(db, ignore_errors=True)
         (db / "immutable").mkdir(parents=True)
         (db / "volatile").mkdir()
