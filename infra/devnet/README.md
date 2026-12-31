@@ -2671,6 +2671,125 @@ with a long tail), and the first live run timed out waiting for one. A target
 that would go out later than the case timeout less 30 s is refused at the
 start, and the case is void, instead of running into the timeout.
 
+### Fresh chains and forks (M7.0.16b)
+
+The live cases forge a chain whose slots lie ahead. The scheduled injector
+(M7.0.16b, VNODE-802) needs the opposite: chains, and forks of them, whose
+last slot ends just *before* the run starts serving. A victim in Genesis mode
+then sees no header older than the ChainSync historicity cutoff (133,200 s,
+`gcHistoricityCutoff`, ouroboros-consensus-diffusion
+`Ouroboros/Consensus/Node/Genesis.hs:148-151`; it applies to a
+`MsgAwaitReply` on an old candidate tip and to a `MsgRollBackward` past an old
+header, `ChainSync/Client/HistoricityCheck.hs:46-89`) and none past the 2 s
+clock skew (`defaultClockSkew`, `InFutureCheck.hs:203-207`).
+
+**Why a chain cannot be moved in time.** Editing the `systemStart` of a frozen
+chain does not shift it: the Praos initial nonce is the Shelley genesis
+file's Blake2b-256 (`genesisHashToPraosNonce`, cardano-node
+`cardano-node/src/Cardano/Node/Protocol/Cardano.hs:188-189` and
+`Protocol/Shelley.hs:99-100`; db-synthesizer's `mkInitialNonce`,
+`Cardano/Tools/Config.hs:154-158`), so a new start time is a new nonce and
+every VRF leader check of the old blocks fails. So the script re-forges:
+
+1. `cardano-testnet create-env` with the `conway` profile, as for every
+   chain. It stamps now + 15 s (`startTimeOffsetSeconds`,
+   `cardano-testnet/src/Testnet/Components/Configuration.hs:82-95,
+   159-175`). The script first checks that the `ByronGenesisHash` and
+   `ShelleyGenesisHash` create-env recorded equal its own hashes of the files.
+2. Both start times move to `now - ago`, in whole seconds: the Byron
+   `startTime` (canonical-JSON integer seconds, cardano-ledger
+   `Cardano/Chain/Genesis/Data.hs:95`) and the Shelley `systemStart`. They
+   must stay equal, because the hard-fork combinator takes one `SystemStart`
+   for all eras (`getSameConfigValue`,
+   `HardFork/Combinator/Node.hs:35-56`; Byron's `getSystemStart` is
+   `gdStartTime`, `Byron/Node.hs:292-295`). `ShelleyGenesisHash` is
+   recomputed over the file bytes and `ByronGenesisHash` over the canonical
+   JSON rendering (`readGenesisData`, `Genesis/Data.hs:164-181`); the Alonzo
+   and Conway genesis carry no time and keep theirs. Nothing else in any file
+   changes. With `--end-margin M`, `ago` is the longest chain's slot count
+   times the slot length plus M, so the last slot ends at most M seconds
+   before the stamp and less than one second earlier than that (the start is
+   rounded down); `--system-start-ago S` sets `ago` directly. A chain whose
+   last slot would start after the stamp, or whose slot 0 would already be
+   past the cutoff (without `--allow-historic`), is refused.
+3. `db-synthesizer` forges the honest chain with all three pools, in segments
+   that stop at each fork slot. A fork `NAME:AT_SLOT:POOLS:SLOTS` is a copy
+   of the honest ChainDB after slots `0 .. AT_SLOT-1`, appended to (`-a`,
+   which resumes at the tip's slot + 1, `Cardano/Tools/DBSynthesizer/Run.hs:207-215`)
+   for slots up to `AT_SLOT + SLOTS - 1` with the pools POOLS only. No
+   ImmutableDB is truncated: each fork's prefix is the honest chain's own
+   ChainDB at that point. `AT_SLOT` 0 forges from Origin. A sparse fork
+   names fewer pools than the honest chain. Because a pool set leads its own
+   slots, the fork can share blocks past `AT_SLOT` (where the first leader
+   after it is one of its pools), so the manifest records the actual fork
+   point, the last shared block.
+4. Each chain's tip is read back from Haskell (an append of zero slots
+   prints the next slot and forges nothing) and its ImmutableDB listing from
+   `db-analyser --show-slot-block-no`; both must equal what the script reads
+   from the files.
+
+```bash
+OUT=$(mktemp -d)
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$OUT:/out" \
+    vibe-devnet-init:11.2.4 python3 /scripts/block_chain.py --out /out \
+    --slots 6000 --end-margin 10 \
+    --fork sparse:3000:3:3000 \
+    --fork rival:4500:1,2:1800 \
+    --image-id "$(docker image inspect --format '{{.Id}}' vibe-devnet-init:11.2.4)"
+```
+
+That is three chains at 0.1 s slots: `honest` (slots 0-5999, all pools),
+`sparse` (pool 3 alone from slot 3000 to 5999) and `rival` (pools 1 and 2
+from slot 4500 to 6299, so it ends 30 s after the honest chain); the start is
+moved so slot 6299 ends 10 s before the stamp. `--keep-keys` keeps the pools'
+keys in `keys/` as in the other mode. No ledger snapshot is taken.
+
+Output in `--out`: `env/` (the one genesis and configuration), and per chain
+`<name>/env/` (a copy of it), `<name>/immutable/` and `<name>/volatile/`, as
+db-synthesizer left them, so `injector.live_case_file` reads each chain
+directory unchanged. The ChainDB copies a block to the ImmutableDB only once
+k blocks follow it, in the background, so the last blocks of every chain are
+in `volatile/`, which `live_case_file` does not read; a fork with no block of
+its own in the ImmutableDB is reported on stderr.
+
+`chains.json`, the manifest:
+
+* `chains`: per chain its `name`, `parent` (`null` for `honest`), `pools`
+  and `pool_ids`, `slots` (first and last asked), `tip` (slot, block number,
+  hash) and `blocks` over the selected chain (ImmutableDB plus VolatileDB),
+  `immutable` (`blocks`, `tip` and `sha256` of the chunk files concatenated
+  in chunk order) and `volatile_blocks`; a fork also has `fork`:
+  `requested_slot`, `point` (the last block shared with the parent, `null`
+  for Origin), `shared_blocks`, `diverges` and `immutable_diverges`.
+* `system_start` (both genesis forms, and create-env's), `timing` (slot
+  length, `chain_end_slot`, the margin or `ago`, `stamped_at`,
+  `last_slot_onset`, `last_slot_end`, `historicity_budget_s`: the seconds
+  from the stamp until slot 0 passes the cutoff), `genesis` (every genesis
+  file's recorded and computed hash, now and as create-env wrote them, and
+  the magic, epoch length, f and k).
+* `stake`: the genesis pools as create-env wrote them (`staking` and
+  `initialFunds`, and the embedded `extraConfig` injection,
+  cardano-ledger `Shelley/Genesis.hs:213-260, 796-803`), each with its pool
+  number (its cold key's Blake2b-224 is the pool ID), parameters, delegators
+  and delegated lovelace.
+* `steps`: every `db-synthesizer` run in order (chain, create or append,
+  pools, first slot, slots, blocks forged).
+* `argv`, `image_id` (from `--image-id`), and `binaries`: each tool's path,
+  SHA-256 and version output (db-synthesizer has no version option, so only
+  its hash).
+
+**Rebuilding.** A fresh chain is defined by a public commit, the pinned
+toolbox image and the manifest. Running the same commit's script in the image
+with the manifest's `image_id` and the same `argv` gives an equivalent set of
+chains (same profile, pools, slot ranges, fork structure and margin), not
+the same bytes: create-env draws new keys and the stamp is a new time. For the
+same bytes, keep the keys (`--keep-keys`) with `env/`, and replay the
+manifest's `steps` with `db-synthesizer` in that image: build each
+`--bulk-credentials-file` from `keys/pool<i>/{opcert.cert,vrf.skey,kes.skey}`,
+copy the honest ChainDB after each segment that ends at a fork's
+`requested_slot`, and compare each ImmutableDB's SHA-256 with `chains.json`.
+
 ### Running it
 
 It is a battery step, under the step interface of the battery runner
