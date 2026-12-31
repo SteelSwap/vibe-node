@@ -77,8 +77,8 @@ def _open_chunk_file[H](has_fs: HasFS[H], path: FsPath) -> bytes | mmap.mmap:
         size = has_fs.h_get_size(h)
         raw = h.handle_raw
         if isinstance(raw, HandleOS) and size > 0:
-            with raw.fd("mmap") as fd:
-                return mmap.mmap(fd, size, access=mmap.ACCESS_READ, trackfd=False)
+            with raw.lock:
+                return mmap.mmap(raw.open_fd("mmap"), size, access=mmap.ACCESS_READ, trackfd=False)
         return h_get_all(has_fs, h)
 
 

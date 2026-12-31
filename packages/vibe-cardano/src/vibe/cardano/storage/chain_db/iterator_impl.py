@@ -46,7 +46,6 @@ Python shape:
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -89,6 +88,7 @@ from vibe.cardano.storage.immutable_db.api import (
 from vibe.cardano.storage.immutable_db.api import Iterator as ImmIterator
 from vibe.cardano.storage.immutable_db.api import IteratorResult as ImmIteratorResult
 from vibe.cardano.storage.volatile_db.api import VolatileDB
+from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
     "CLOSED",
@@ -246,7 +246,13 @@ class IteratorEnv[Blk]:
 
     ``iterators`` maps each registered iterator's key to its closer
     (``cdbIterators``); ``next_iterator_key`` is ``cdbNextIteratorKey``;
-    ``lock`` makes the ``atomically`` sections over them atomic.
+    ``lock`` makes the ``atomically`` sections over them atomic. It is a
+    :class:`~vibe.core.resource_registry.MaskedLock` (M7.7.12f, survey row
+    6b, which lists this module's sections): a ``throwTo`` into a section (a
+    teardown cancel of a block-fetch server streaming from the ChainDB) can
+    never leave it held for ``closeDB``'s :func:`close_all_iterators` to wait
+    on. Haskell has no lock here: ``itIterators`` and ``itNextIteratorKey``
+    are ``StrictTVar``\\ s.
 
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.Iterator.IteratorEnv`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Iterator.hs:214-225).
     """
@@ -256,7 +262,7 @@ class IteratorEnv[Blk]:
     tracer: Callable[[TraceIteratorEvent], None] = _no_trace
     iterators: dict[IteratorKey, Callable[[], None]] = field(default_factory=dict)
     next_iterator_key: int = 0
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    lock: MaskedLock = field(default_factory=MaskedLock)
 
 
 # ---------------------------------------------------------------------------
@@ -650,7 +656,10 @@ def _impl_iterator_close(
 
     Haskell: ``implIteratorClose`` (Iterator.hs:506-520).
     """
-    with env.lock:
+    # One masked section, as the ``atomically`` it stands for: a throw cannot
+    # leave the iterator dropped from the map with its state still open
+    # (M7.7.12f row 6b).
+    with env.lock.masked():
         env.iterators.pop(key, None)
         imm_it = _iterator_state_immutable_it(it._state)
         it._state = CLOSED

@@ -442,7 +442,8 @@ def _close_failing(refs: list[weakref.ref[_Sentinel]]) -> None:
 def test_a_failure_of_the_close_frees_the_caller() -> None:
     """``withRegistry`` (RR:733-737): a release failure of the close is raised on exit."""
     entries, context, freed = _raise_and_drop(_close_failing, Stop)
-    _assert_raised_at(entries, "__exit__", "raise close_exc")
+    # M7.7.12f row 19: with_registry's exit runs masked in _exit_masked, which raises it.
+    _assert_raised_at(entries, "_exit_masked", "raise outcome")
     assert freed
 
 
@@ -464,7 +465,8 @@ def test_a_swallowed_linked_failure_raised_on_exit_frees_the_caller() -> None:
     (vibe-only re-raise; recorded in docs/specs/gaps/block_production.md.)
     """
     entries, context, freed = _raise_and_drop(_swallowed_linked_failure, ExceptionInLinkedThread)
-    _assert_raised_at(entries, "__exit__", "raise failure")
+    # M7.7.12f row 19: with_registry's exit runs masked in _exit_masked, which raises it.
+    _assert_raised_at(entries, "_exit_masked", "raise outcome")
     assert freed
 
 

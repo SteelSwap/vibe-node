@@ -573,6 +573,8 @@ LEGACY_SERIALIZATION_IMPORTERS: dict[str, frozenset[str]] = {
     ),
     "packages/vibe-cardano/tests/node/test_forge_loop_hotkey.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/node/test_node.py": frozenset({"legacy_cbor"}),
+    # Row 21 of the M7.7.12f locks survey: legacy_cbor's own deep-stack lock.
+    "packages/vibe-cardano/tests/node/test_throw_safe_runtime.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/serialization/test_conway_header_decode.py": frozenset({"block"}),
     "packages/vibe-cardano/tests/serialization/test_legacy_cbor.py": frozenset({"legacy_cbor"}),
     "packages/vibe-cardano/tests/serialization/test_legacy_cbor_deep_encode.py": frozenset(
