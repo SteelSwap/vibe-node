@@ -83,19 +83,20 @@ def test_findings_per_session_match_plan():
     # BHFC-1 closes with m7.1.14 (S1, the network path) after m7.2.13 (S2)
     # closed its decode and storage half, 2026-12-25. RUN-19 (S3b, m7.3.19)
     # and NET-15 (S7, m7.7.18) moved from NEW to repair with Genesis mode,
-    # 2026-12-29.
+    # 2026-12-29. CPH-19 closes with m7.7.13 (S7, the ChainSync client's
+    # checkTime), not m7.3.17 (S3b), 2026-12-29.
     expected = {
         "S0a": 2,
         "S0b": 12,
         "S1": 26,
         "S2": 25,
         "S3a": 28,
-        "S3b": 21,
+        "S3b": 20,
         "S4a": 23,
         "S4b": 20,
         "S5": 17,
         "S6": 36,
-        "S7": 28,
+        "S7": 29,
         "S8a": 26,
         "S8b": 29,
     }
