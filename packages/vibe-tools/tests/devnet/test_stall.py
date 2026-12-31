@@ -233,3 +233,31 @@ def test_combine_and_compact_round_trip(tmp_path: Path) -> None:
     assert out["blocks"] == 3 + len(range(5, 3000, 40)) + len(range(25, 3000, 40))
     assert out["prediction"]["halts_per_hour"] == pytest.approx(0.0424, rel=0.01)
     assert out["leader_gaps"]["100"]["predicted_nominal"] > 0
+
+
+def test_analyze_takes_the_runs_devnet_json(tmp_path: Path) -> None:
+    """A conway-k10 log is analysed with its own k and f, never the conway defaults."""
+    log = tmp_path / "events-s1.jsonl.gz"
+    with gzip.open(log, "wt") as gz:
+        lines = simulate({"haskell-node-1": {10, 120}, "haskell-node-2": {50}}, 1800, P2)
+        for node, ev in _events(lines):
+            gz.write(json.dumps({"n": node, **ev}) + "\n")
+    meta = tmp_path / "devnet.json"
+    meta.write_text(
+        json.dumps(
+            {
+                "slot_length": 0.1,
+                "active_slots_coeff": 0.1,
+                "security_param": 10,
+                "epoch_length": 500,
+                "profile": "conway-k10",
+            }
+        )  # fmt: skip
+    )
+    out = tmp_path / "out.json"
+    assert stall.main(["analyze", str(log), "--devnet-json", str(meta), "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["combined"]["params"] == P2.to_json()
+    assert stall.main(["analyze", str(log), "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["combined"]["params"] == CURRENT.to_json()
+    with pytest.raises(SystemExit, match="--devnet-json with k: give one or the other"):
+        stall.main(["analyze", str(log), "--devnet-json", str(meta), "--k", "5"])

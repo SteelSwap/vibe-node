@@ -83,11 +83,13 @@ compose read; `devnet.json` records it).
 | `testnet-default` | none | 12.0 (Dijkstra) | informational: what the next upgrade needs |
 | `conway-k10` (P2, M7.0.6d) | the `conway` patches, on create-env `--epoch-length 500 --slot-length 0.1 --active-slots-coeff 0.1` with k = 10 in both genesis files (both hashes recomputed, as `--security-param`) | 11.6 | long devnet runs that must not halt (see "Stall-rate soak") |
 
-`conway` stays the default and byte for byte what it was: the frozen vectors
-(`tests/conformance/vectors/ledger/devnet-conway/`) and every fixture built on
-it depend on it. `conway-k10` fixes its four values: `DEVNET_INIT_ARGS` may
-repeat them but `init_env.py` refuses a different k, f, epoch or slot length
-with it (use `conway` and the knobs for another candidate).
+`conway` stays the default, and its genesis and configuration files are byte
+for byte what they were (`devnet.json` only gains the `byron_security_param`
+key): the frozen vectors (`tests/conformance/vectors/ledger/devnet-conway/`)
+and every fixture built on it depend on them. `conway-k10` fixes its four
+values: `DEVNET_INIT_ARGS` may repeat them but `init_env.py` refuses a
+different k, f, epoch or slot length with it (use `conway` and the knobs for
+another candidate).
 
 With k = 5 the Praos windows fit inside the 500-slot epoch at every useful
 active slot coefficient: the randomness stabilisation window is 4k/f slots in
@@ -173,7 +175,7 @@ DEVNET_INIT_ARGS='--security-param 20 --active-slots-coeff 0.2'
 ### Era triggers (`--era-trigger ERA=EPOCH`)
 
 `cardano-testnet` forks every era at epoch 0. `init_env.py --era-trigger
-ERA=EPOCH` (repeatable, `conway` and `conway-experimental` profiles only)
+ERA=EPOCH` (repeatable; `conway`, `conway-experimental` and `conway-k10` only)
 rewrites the `TestXHardForkAtEpoch` keys of the configuration's `Testing`
 section for Shelley through Conway, so the devnet starts in an earlier era and
 forks into each later one at the given epoch. Pass it through
@@ -2909,7 +2911,9 @@ halts per hour with an exact Poisson interval, the halt rate fitted from p̂
 (Wilson interval), and the gap counts against the model at the nominal and
 the fitted p. Output is under `$DEVNET_LOG_DIR/$PROJECT.stall/` (see the
 script header). `python3 -m vibe.tools.devnet.stall analyze LOG...` runs the
-same analysis over a kept compose log.
+same analysis over a kept compose log, with the `conway` values unless it is
+given the run's `--devnet-json` (or `--k`, `--f`, `--slot-length`,
+`--epoch-length`): a `conway-k10` log needs one or the other.
 
 **Measured (2026-12-30, commit `d48239d3`; `results/m7.0.6d/`).** Two 2.83 h
 holds per profile, the two Haskell producers only. The horizon comes from

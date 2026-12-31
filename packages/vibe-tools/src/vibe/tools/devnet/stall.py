@@ -997,10 +997,22 @@ def soak(args: argparse.Namespace) -> int:
     return 0
 
 
+#: ``analyze``'s parameters without ``--devnet-json``: the conway profile's.
+ANALYZE_DEFAULTS = {"slot_length": 0.1, "f": 0.05, "k": 5, "epoch_length": 500}
+
+
 def analyze(args: argparse.Namespace) -> int:
-    params = Params(
-        slot_length=args.slot_length, f=args.f, k=args.k, epoch_length=args.epoch_length
-    )
+    given = {n: getattr(args, n) for n in ANALYZE_DEFAULTS if getattr(args, n) is not None}
+    if args.devnet_json:
+        if given:
+            raise SystemExit(
+                f"stall analyze: --devnet-json with {', '.join(given)}: give one or the other"
+            )
+        # The run's own values (init_env's devnet.json), so a conway-k10 log is
+        # never analysed with the conway defaults.
+        params = Params.from_meta(json.loads(Path(args.devnet_json).read_text()))
+    else:
+        params = Params(**{**ANALYZE_DEFAULTS, **given})
     segs = []
     for path in args.logs:
         segs.append(
@@ -1037,10 +1049,15 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=soak)
     a = sub.add_parser("analyze", help="analyze logs or compact event files")
     a.add_argument("logs", nargs="+")
-    a.add_argument("--slot-length", type=float, default=0.1)
-    a.add_argument("--f", type=float, default=0.05)
-    a.add_argument("--k", type=int, default=5)
-    a.add_argument("--epoch-length", type=int, default=500)
+    a.add_argument(
+        "--devnet-json",
+        help="take slot length, f, k and epoch length from the run's devnet.json "
+        "(instead of the four options below, whose defaults are the conway profile's)",
+    )
+    a.add_argument("--slot-length", type=float)
+    a.add_argument("--f", type=float)
+    a.add_argument("--k", type=int)
+    a.add_argument("--epoch-length", type=int)
     a.add_argument("--producers", default=",".join(PRODUCERS))
     a.add_argument("--out")
     a.set_defaults(func=analyze)
