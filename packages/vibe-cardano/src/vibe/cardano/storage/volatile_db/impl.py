@@ -185,16 +185,18 @@ class VolatileDBImpl[H, Blk]:
         Haskell: ``closeDBImpl`` (Impl.hs:245-257).
         """
         env = self._env
-        with env.lock.write():
+
+        def mark_closed() -> OpenState | None:
             with env.mutex:
                 st = env.state
                 if isinstance(st, DbClosed):
                     if st.poison is not None:
                         raise ClosedDBError(st.poison)
-                    closed = None
-                else:
-                    env.state = DbClosed(None)
-                    closed = st
+                    return None
+                env.state = DbClosed(None)
+                return st
+
+        closed = env.lock.with_write_access(mark_closed)
         if closed is None:
             env.trace(DBAlreadyClosed())
             return

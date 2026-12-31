@@ -1,0 +1,102 @@
+{
+ "end": "2026-12-31T20:41:49.992Z",
+ "expect_tip": {
+  "block_no": 1061,
+  "hash": "b9973ba71e3df9d5e0c2552f8ee59587834510ff1b91e9968dacedb5d73aa84d",
+  "slot": 19952
+ },
+ "notes": [
+  "oldest idle tip: honest1 #1061, 287 s old at the run's end (cutoff 133200 s)"
+ ],
+ "peers": {
+  "honest1": {
+   "blocks_fetched": 1062,
+   "connections": 1,
+   "connects": [
+    {
+     "conn": 1,
+     "rt": null
+    }
+   ],
+   "counts": {
+    "await": 1,
+    "backward": 0,
+    "find_intersect": 1,
+    "forward": 1062,
+    "no_blocks": 0,
+    "request_next": 1064,
+    "silent": 0
+   },
+   "disconnects": [],
+   "handshakes": 1,
+   "headers_sent": 1062,
+   "refused": 0
+  },
+  "honest2": {
+   "blocks_fetched": 0,
+   "connections": 1,
+   "connects": [
+    {
+     "conn": 1,
+     "rt": null
+    }
+   ],
+   "counts": {
+    "await": 1,
+    "backward": 0,
+    "find_intersect": 211,
+    "forward": 3,
+    "no_blocks": 0,
+    "request_next": 5,
+    "silent": 0
+   },
+   "disconnects": [],
+   "handshakes": 1,
+   "headers_sent": 3,
+   "refused": 0
+  },
+  "honest3": {
+   "blocks_fetched": 0,
+   "connections": 1,
+   "connects": [
+    {
+     "conn": 1,
+     "rt": null
+    }
+   ],
+   "counts": {
+    "await": 1,
+    "backward": 0,
+    "find_intersect": 211,
+    "forward": 3,
+    "no_blocks": 0,
+    "request_next": 5,
+    "silent": 0
+   },
+   "disconnects": [],
+   "handshakes": 1,
+   "headers_sent": 3,
+   "refused": 0
+  }
+ },
+ "ports": {
+  "honest1": 3101,
+  "honest2": 3102,
+  "honest3": 3103
+ },
+ "start": "2026-12-31T20:37:48.849Z",
+ "t0_wall": 1798749469.3055117,
+ "tip": {
+  "block": 1061,
+  "epoch": 39,
+  "era": "Conway",
+  "hash": "b9973ba71e3df9d5e0c2552f8ee59587834510ff1b91e9968dacedb5d73aa84d",
+  "slot": 19952,
+  "slotInEpoch": 452,
+  "slotsToEpochEnd": 48,
+  "syncProgress": "100.00"
+ },
+ "tip_slot": 19952,
+ "victim_exit": null,
+ "victim_port": 3104
+}

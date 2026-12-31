@@ -167,6 +167,7 @@ from vibe.cardano.storage.ledger_db.api import (
 )
 from vibe.cardano.storage.ledger_db.v2.locks import LockLevel, ordered
 from vibe.cardano.storage.volatile_db.api import get_is_member, get_known_block_component
+from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
     "ChainSelConfig",
@@ -1181,7 +1182,7 @@ class _NoFollowers:
     __slots__ = ("lock", "tentative_header")
 
     def __init__(self) -> None:
-        self.lock = threading.RLock()
+        self.lock = MaskedLock(reentrant=True)
         self.tentative_header: Any = None
 
     def write_tentative_header(self, hdr: Any) -> None:

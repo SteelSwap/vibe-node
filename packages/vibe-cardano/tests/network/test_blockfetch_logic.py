@@ -128,7 +128,8 @@ from vibe.cardano.network.keepalive_registry import (
     new_keep_alive_registry,
 )
 from vibe.cardano.network.peer_gsv import DEFAULT_GSV, PICO
-from vibe.core.resource_registry import AsyncCancelled
+from vibe.core import resource_registry as rr
+from vibe.core.resource_registry import AsyncCancelled, thread_id
 from vibe.core.stm import Transaction, TVar, atomically
 
 pytestmark = pytest.mark.unit
@@ -424,8 +425,11 @@ class _Thread:
             except BaseException as exc:  # AsyncCancelled is a SystemExit
                 self.error = exc
 
-        self.thread = threading.Thread(target=run, name=label, daemon=True)
-        self.thread.start()
+        # A thread of vibe.core.resource_registry, as the node's client apps
+        # run in (``my_thread_id`` names only those, M7.7.12f core-A).
+        self.os_thread = rr._OSThread(label, run)  # noqa: SLF001
+        self.thread = self.os_thread._thread  # noqa: SLF001
+        self.os_thread.start()
         ready.wait(1)
 
     def join(self, bound: float) -> None:
@@ -582,7 +586,7 @@ def run_example(
             atomically(lambda tx: tx.write(control, ControlMessage.TERMINATE))
         # Kill the fetch logic before the peer threads (E:113-115, E:233-234).
         assert logic.ident is not None
-        ThreadHandle(logic.ident).throw(AsyncCancelled())
+        ThreadHandle(thread_id(logic.os_thread)).throw(AsyncCancelled())
         logic.join(5)
         assert isinstance(logic.error, AsyncCancelled), f"logic ended with {logic.error!r}"
         if terminate_after is None:

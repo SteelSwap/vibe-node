@@ -406,7 +406,11 @@ class ChainDbEnv[Blk, Hdr]:
         if follower_tracer is not None:
             follower_kw["tracer"] = follower_tracer
         self.follower_env: FollowerEnv[Blk, Hdr] = FollowerEnv(
-            immutable_db, volatile_db, unnest=unnest, lock=threading.RLock(), **follower_kw
+            immutable_db,
+            volatile_db,
+            unnest=unnest,
+            lock=MaskedLock(reentrant=True),
+            **follower_kw,
         )
         self.cdb_chain: ChainVar[Hdr] = ChainVar(self.follower_env, chain)
         iterator_kw: dict[str, Any] = {}

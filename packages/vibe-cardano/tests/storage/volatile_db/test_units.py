@@ -149,21 +149,23 @@ def test_blocks_per_file_and_defaults() -> None:
 def test_raw_lock_append_runs_with_readers_writer_excludes() -> None:
     lock = RAWLock()
     log: list[str] = []
-    with lock.read():
-        with lock.append():  # an appender does not wait for readers
-            log.append("append")
-        done = threading.Event()
+    done = threading.Event()
 
-        def writer() -> None:
-            with lock.write():
-                log.append("write")
-            done.set()
+    def writer() -> None:
+        lock.with_write_access(lambda: log.append("write"))
+        done.set()
 
+    def reader() -> threading.Thread:
+        # an appender does not wait for readers
+        lock.with_append_access(lambda: log.append("append"))
         t = threading.Thread(target=writer)
         t.start()
         time.sleep(0.05)
         assert not done.is_set()  # the writer waits for the reader
         log.append("read-done")
+        return t
+
+    t = lock.with_read_access(reader)
     t.join(5)
     assert log == ["append", "read-done", "write"]
 

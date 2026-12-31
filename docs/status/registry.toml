@@ -287,6 +287,22 @@ findings = []
 labels = ["genesis"]
 
 [[module]]
+id = "m7.0.16c"
+slug = "genesis-oracle-csj-loe"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
+id = "m7.0.16b"
+slug = "scheduled-injector"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
 id = "m7.1.0"
 slug = "contracts"
 session = "S1"
@@ -1392,6 +1408,14 @@ labels = ["cutover"]
 [[module]]
 id = "m7.7.12e"
 slug = "close-at-once-keepalive-done"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
+id = "m7.7.12f"
+slug = "throw-safe-locks-core"
 session = "S7"
 kind = "repair"
 findings = []

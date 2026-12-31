@@ -164,6 +164,7 @@ from vibe.cardano.ledger.state_store.rows import (
 )
 from vibe.cardano.ledger.state_store.store import ReaderLease, StateStore
 from vibe.cardano.ledger.state_store.views import SqliteStateMap, SqliteStateSet
+from vibe.core.resource_registry import masked
 
 if TYPE_CHECKING:
     from vibe.cardano.binary.decoder import VersionedDecoder
@@ -668,7 +669,16 @@ def _read_parallel(store: StateStore, queries: list[tuple[str, tuple[Any, ...]]]
 
         if len(queries) == 1:
             return [one(dbs[0], *queries[0])]
-        with ThreadPoolExecutor(len(queries)) as ex:
+        # The pool runs masked from its first ``submit`` to its shutdown (M7.7.12f row 15): a
+        # throw that landed in ``submit`` left ``concurrent.futures``' process-wide
+        # ``_global_shutdown_lock`` held (every later ``submit`` and ``asyncio.to_thread``
+        # then blocked), and one that landed in a ``result`` wait left the future's
+        # ``Condition`` held by this thread, so the worker's ``set_result`` and the
+        # pool's ``shutdown(wait=True)`` deadlocked. Masked, a throw is raised once the pool
+        # has shut down. That costs no cancel latency: the statements cannot be interrupted
+        # and the shutdown joins the workers either way (Haskell: ``mapConcurrently``'s
+        # ``withAsync``s cancel their children and wait for them, ``uninterruptibleCancel``).
+        with masked(), ThreadPoolExecutor(len(queries)) as ex:
             futs = [ex.submit(one, db, q, a) for db, (q, a) in zip(dbs, queries, strict=True)]
             return [f.result() for f in futs]
     finally:
