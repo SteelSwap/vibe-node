@@ -512,7 +512,7 @@ read are also checked against the Dockerfiles' pins.
   same snapshot gets the same check.
 
 **There is no arm64 e8 pin**
-(`vibe.tools.oracle.ledger.LOE_SESSION_PIN_ARCHES`): an arm64 machine's
+(`vibe.tools.oracle.ledger.LOE_SESSION_PIN_ARCHES`): on arm64 the
 newest pin is e7, which lacks the LoE ops, so the LoE recorder refuses to
 start there and the oracle test that needs the ops skips, naming the missing
 pin. The e8 pin (amd64, classic store, with its base) is in the table above

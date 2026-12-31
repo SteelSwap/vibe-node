@@ -13,7 +13,7 @@ files.
 scenarios (``loe-scenarios.jsonl``, M7.0.16c) with
 ``vibe.tools.oracle.chaindb_loe_vectors.compute``. Their ops
 (``chaindb_set_loe``, ``chaindb_trigger_reprocess``, ``chaindb_restart``) are
-first in e8, which is pinned for amd64 only: on an arm64 machine, whose pinned
+first in e8, which is pinned for amd64 only: on arm64, whose pinned
 image lacks them, it skips and says so; on amd64 an image without them fails
 the test (a stale tag must not hide the comparison), unless no image is built.
 """

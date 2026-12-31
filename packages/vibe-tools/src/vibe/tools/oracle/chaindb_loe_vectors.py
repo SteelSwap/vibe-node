@@ -102,7 +102,7 @@ NO_LOE_OPS = (
     "the image has no LoE session ops ({ops}; the e8 image has them). e8 is pinned for "
     "{arches} only: there is no arm64 e8 pin"
 ).format(ops=", ".join(LOE_OPS), arches=", ".join(LOE_SESSION_PIN_ARCHES))
-"""Why an LoE run cannot start on an image without the ops (an arm64 machine's pins end at e7)."""
+"""Why an LoE run cannot start on an image without the ops (the arm64 pins end at e7)."""
 
 
 # ---------------------------------------------------------------------------

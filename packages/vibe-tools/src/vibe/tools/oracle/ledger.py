@@ -217,7 +217,7 @@ sessions: ``chaindb_open``'s ``loe`` flag, ``chaindb_set_loe``,
 built twice on the devnet host's classic store on top of the pinned deps image
 (:data:`LOE_SESSION_BASE_DEPS_IMAGE_ID`) by ``infra/ledger-oracle/scripts/build_e8.sh``,
 so its reproducibility is shown on that base, not from the toolchain up (VNODE-813).
-There is no arm64 e8 pin (:data:`LOE_SESSION_PIN_ARCHES`), so on an arm64 machine the
+There is no arm64 e8 pin (:data:`LOE_SESSION_PIN_ARCHES`), so on arm64 the
 LoE oracle test skips and the LoE vectors are frozen and checked on amd64.
 Each later build answers every earlier frozen vector identically, re-checked with it.
 
@@ -229,7 +229,7 @@ records the same IDs and the build command.
 LOE_SESSION_PIN_ARCHES: tuple[str, ...] = ("amd64",)
 """The architectures with a pinned image that has the LoE session ops (e8, M7.0.16c).
 
-There is no arm64 e8 pin: an arm64 machine's pinned image (e7 at most) lacks
+There is no arm64 e8 pin: the newest arm64 pin (e7) lacks
 ``chaindb_set_loe``, ``chaindb_trigger_reprocess`` and ``chaindb_restart``, and
 the oracle test that needs them skips, naming this. On an architecture listed
 here a missing op is a failure instead (a stale image tag must not hide the
