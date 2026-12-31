@@ -1,4 +1,4 @@
-"""The node's N2N client tracers: chain-sync, the fetch decision, the fetch clients.
+"""The node's N2N client tracers: chain-sync, the fetch decision, the fetch clients, tx-submission.
 
 The node hands these to the client apps (:func:`vibe.cardano.node.n2n_apps.mk_initiator_apps`)
 and to the ``NodeKernel.blockFetchLogic`` thread
@@ -6,8 +6,9 @@ and to the ``NodeKernel.blockFetchLogic`` thread
 one line per event, under the namespace the Haskell node traces it at
 (``mkCardanoTracer`` in cardano-node
 ``cardano-node/src/Cardano/Node/Tracing/Documentation.hs``):
-``ChainSync.Client.<event>``, ``BlockFetch.Decision.<event>`` and
-``BlockFetch.Client.<event>``, then a compact JSON body. Points are
+``ChainSync.Client.<event>``, ``BlockFetch.Decision.<event>``,
+``BlockFetch.Client.<event>`` and ``TxSubmission.TxOutbound.<event>``, then a
+compact JSON body. Points are
 ``[slot, hash hex]``, ``null`` for genesis; peers are the ``ConnectionId``
 (``local-remote``) the registries key them by.
 
@@ -24,7 +25,11 @@ each batch ended (``CompletedFetchBatch``, ``RejectedFetchBatch``): the
 evidence that a block is requested from one peer at a time and that a
 refused range goes to another peer. ``PeersFetch``, the decision of every
 loop iteration, is ``DEBUG`` as in Haskell. The fetch metrics
-(``reportFetch`` of ``ReportPeerMetrics``) are ``DEBUG``.
+(``reportFetch`` of ``ReportPeerMetrics``) are ``DEBUG``. The tx-submission
+outbound's three events are ``Info`` in Haskell (ouroboros-network
+``tracing/Ouroboros/Network/Tracing/TxSubmission/Outbound.hs:34-47``) and
+``INFO`` here: one line per request the peer makes, with the txids (as
+Haskell's detailed form) and the number of transactions sent, not their bytes.
 
 vibe-only in form (the Haskell node writes its own JSON objects through
 trace-dispatcher); gap entry "the node's N2N client traces are vibe's log
@@ -60,24 +65,33 @@ from vibe.cardano.network.chainsync_client import (
     TraceRolledBack,
     TraceTermination,
 )
+from vibe.cardano.network.txsubmission.outbound import (
+    TraceControlMessage,
+    TraceTxSubmissionOutboundRecvMsgRequestTxs,
+    TraceTxSubmissionOutboundSendMsgReplyTxs,
+)
 
 __all__ = [
     "BLOCK_FETCH_CLIENT_LOGGER",
     "BLOCK_FETCH_DECISION_LOGGER",
     "CHAIN_SYNC_CLIENT_LOGGER",
+    "TX_OUTBOUND_LOGGER",
     "chain_sync_tracer",
     "client_state_tracer",
     "decision_tracer",
     "fetch_metrics_tracer",
+    "tx_outbound_tracer",
 ]
 
 CHAIN_SYNC_CLIENT_LOGGER = "vibe.cardano.node.n2n_trace.chain_sync_client"
 BLOCK_FETCH_DECISION_LOGGER = "vibe.cardano.node.n2n_trace.block_fetch_decision"
 BLOCK_FETCH_CLIENT_LOGGER = "vibe.cardano.node.n2n_trace.block_fetch_client"
+TX_OUTBOUND_LOGGER = "vibe.cardano.node.n2n_trace.tx_outbound"
 
 _cs_logger = logging.getLogger(CHAIN_SYNC_CLIENT_LOGGER)
 _decision_logger = logging.getLogger(BLOCK_FETCH_DECISION_LOGGER)
 _client_logger = logging.getLogger(BLOCK_FETCH_CLIENT_LOGGER)
+_tx_outbound_logger = logging.getLogger(TX_OUTBOUND_LOGGER)
 
 
 def _point(p: Any) -> list[Any] | None:
@@ -295,3 +309,52 @@ def fetch_metrics_tracer(peer: Any, size: int, slot: int, t: float) -> None:
         "BlockFetch.Client.FetchedBlock",
         {"peer": str(peer), "size": size, "slot": slot, "time": t},
     )
+
+
+def _txid(txid: Any) -> str:
+    """A ``GenTxId`` as its hash in hex (``tx_id``, a ``TransactionId`` over its ``payload``), else its ``repr``."""
+    raw = getattr(txid, "tx_id", txid)
+    raw = getattr(raw, "payload", raw)
+    return raw.hex() if isinstance(raw, bytes | bytearray) else repr(txid)
+
+
+def tx_outbound_tracer(labelled: object) -> None:
+    """``txOutboundTracer``: a ``TraceLabelPeer peer (TraceTxSubmissionOutbound txid tx)`` (``INFO``).
+
+    ``labelled`` is ``(peer, event)``, as the tx-submission app labels its
+    client's events. Namespaces ``TxSubmission.TxOutbound.RecvMsgRequest``,
+    ``.SendMsgReply`` and ``.ControlMessage`` (ouroboros-network
+    ``tracing/Ouroboros/Network/Tracing/TxSubmission/Outbound.hs:35-49``, the
+    ``MetaTrace`` instance). The fields are vibe's: the peer, the hex txids and
+    the number of transactions sent.
+    """
+    peer, ev = labelled  # type: ignore[misc]
+    label = str(peer)
+    if isinstance(ev, TraceTxSubmissionOutboundRecvMsgRequestTxs):
+        _emit(
+            _tx_outbound_logger,
+            logging.INFO,
+            "TxSubmission.TxOutbound.RecvMsgRequest",
+            {"peer": label, "txIds": [_txid(t) for t in ev.txids]},
+        )
+    elif isinstance(ev, TraceTxSubmissionOutboundSendMsgReplyTxs):
+        _emit(
+            _tx_outbound_logger,
+            logging.INFO,
+            "TxSubmission.TxOutbound.SendMsgReply",
+            {"peer": label, "txs": len(ev.txs)},
+        )
+    elif isinstance(ev, TraceControlMessage):
+        _emit(
+            _tx_outbound_logger,
+            logging.INFO,
+            "TxSubmission.TxOutbound.ControlMessage",
+            {"peer": label, "kind": f"TraceControlMessage{ev.control_message.value}"},
+        )
+    else:
+        _emit(
+            _tx_outbound_logger,
+            logging.DEBUG,
+            f"TxSubmission.TxOutbound.{type(ev).__name__}",
+            {"peer": label, "event": repr(ev)},
+        )

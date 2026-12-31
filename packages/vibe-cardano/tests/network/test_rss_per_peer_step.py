@@ -69,6 +69,7 @@ def _named(peers: int, *, apps: int = 1, readable: bool = True) -> dict[str, int
         "chain_sync": peers * apps,
         "block_fetch": peers,
         "keep_alive": peers,
+        "tx_submission": peers,
     }
 
 
@@ -84,7 +85,7 @@ def _phase(
     absent: list[str] | None = None,
     peer_addrs: dict[str, list[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    th = threads if threads is not None else 20 + 4 * peers
+    th = threads if threads is not None else 20 + 5 * peers
     absent = (["haskell-node-2"] if peers == 1 else []) if absent is None else absent
     addrs = ADDRS if peer_addrs is None else peer_addrs
     if tcp == "topology":  # one established connection to each peer it reaches
@@ -142,7 +143,7 @@ def test_limit_is_harness_plus_watermark_plus_arena():
     from vibe.cardano.network.blockfetch_decision import MIN_LOW_WATER_MARK
 
     assert R.MIN_HIGH_WATERMARK_KIB * 1024 == 2 * MIN_LOW_WATER_MARK
-    assert R.RSS_LIMIT_KIB == 290 + 384 + 1024
+    assert R.RSS_LIMIT_KIB == 544 + 384 + 1024
 
 
 def test_harness_numbers_pass():
@@ -152,9 +153,9 @@ def test_harness_numbers_pass():
     assert d["rss"]["repeated"] is True
     assert d["rss"]["drift_kib"] == 100
     assert d["rss"]["noise_kib"] == 100
-    assert d["threads"]["delta_per_peer"] == [4, 4, 4, 4]
+    assert d["threads"]["delta_per_peer"] == [5, 5, 5, 5]
     assert d["threads"]["names_readable"] is True
-    assert [p["app_threads"] for p in d["phases"]] == [6, 3, 6, 3]
+    assert [p["app_threads"] for p in d["phases"]] == [8, 4, 8, 4]
     one = d["phases"][1]
     assert one["absent"] == ["haskell-node-2"]
     assert one["tcp_to_peer"]["haskell-node-2"] == {"min": 0, "max": 0}
@@ -176,7 +177,7 @@ def test_rss_straddling_the_limit_is_inconclusive():
 
 def test_one_peer_restart_noise_counts():
     # The one-peer restarts differ by 1000 KiB: that is the noise, so a
-    # 1500 KiB delta can no longer pass (1500 + 1000 > 1698).
+    # 1500 KiB delta can no longer pass (1500 + 1000 > 1952).
     d = R.judge(_abab(401_500, 400_000, 401_500, 400_000))
     assert d["verdict"] == "pass", d["reason"]
     d = R.judge(_abab(402_000, 400_000, 402_000, 401_000))
@@ -217,10 +218,10 @@ def test_delta_below_minus_noise_is_void():
 def test_noisy_phase_spread_counts_as_noise():
     d = R.judge(_abab(400_300, 400_000, 400_300, 400_000, jitter=900))
     assert d["rss"]["spread_kib"] == 900
-    assert d["verdict"] == "pass"  # 300 + 900 <= 1698
-    d = R.judge(_abab(400_300, 400_000, 400_300, 400_000, jitter=1500))
-    assert d["rss"]["noise_kib"] == 1500
-    assert d["verdict"] == "void"  # 300 + 1500 > 1698 >= 300 - 1500
+    assert d["verdict"] == "pass"  # 300 + 900 <= 1952
+    d = R.judge(_abab(400_300, 400_000, 400_300, 400_000, jitter=1800))
+    assert d["rss"]["noise_kib"] == 1800
+    assert d["verdict"] == "void"  # 300 + 1800 > 1952 >= 300 - 1800
 
 
 def test_missing_app_thread_fails():
@@ -230,12 +231,12 @@ def test_missing_app_thread_fails():
             r["named"] = _named(2) | {"block_fetch": 1}
     d = R.judge(recs)
     assert d["verdict"] == "fail"
-    assert "5 app threads" in d["reason"]
+    assert "7 app threads" in d["reason"]
 
 
 def test_thread_delta_out_of_tolerance_fails():
-    recs = _phase("two", 2, [400_300] * 12, threads=34) + _phase(
-        "one", 1, [400_000] * 12, threads=24
+    recs = _phase("two", 2, [400_300] * 12, threads=35) + _phase(
+        "one", 1, [400_000] * 12, threads=25
     )
     d = R.judge(recs)
     assert d["verdict"] == "fail"
@@ -244,10 +245,10 @@ def test_thread_delta_out_of_tolerance_fails():
 
 def test_one_extra_worker_thread_is_tolerated():
     recs = (
-        _phase("two", 2, [400_300] * 12, threads=29)
-        + _phase("one", 1, [400_000] * 12, threads=24)
-        + _phase("two-b", 2, [400_300] * 12, threads=29)
-        + _phase("one-b", 1, [400_000] * 12, threads=24)
+        _phase("two", 2, [400_300] * 12, threads=31)
+        + _phase("one", 1, [400_000] * 12, threads=25)
+        + _phase("two-b", 2, [400_300] * 12, threads=31)
+        + _phase("one-b", 1, [400_000] * 12, threads=25)
     )
     assert R.judge(recs)["verdict"] == "pass"
 
@@ -619,7 +620,13 @@ def _proc_tree(root: Path, pid: int, comms: list[str]) -> tuple[Path, Path]:
 def test_reader_counts_threads_by_name(tmp_path):
     comms = ["python", "vibe-receive", "vibe-serve", "vibe-forge"]
     for n in (1, 2):
-        comms += [f"Connection {n}", "ChainSyncClient", "BlockFetchClien", "KeepAliveClient"]
+        comms += [
+            f"Connection {n}",
+            "ChainSyncClient",
+            "BlockFetchClien",
+            "KeepAliveClient",
+            "TxSubmissionCli",
+        ]
     proc, cg = _proc_tree(tmp_path, 4242, comms)
     docker = tmp_path / "docker"
     docker.write_text("#!/bin/sh\necho 4242\n")
@@ -634,6 +641,7 @@ def test_reader_counts_threads_by_name(tmp_path):
         "connection": 2,
         "keep_alive": 2,
         "receive": 1,
+        "tx_submission": 2,
     }
     if sys.byteorder == "little":
         assert row["tcp"] == {"192.0.2.11": 1, "192.0.2.12": 2, "fd00::3": 1}
@@ -725,9 +733,10 @@ def fake_make_reader(*_args):
             raise RuntimeError("container cid1 is not running")
         reach = [p for p in addrs if p not in absent or mode == "leak"]
         return {"ts": time.time(), "pid": 8 if mode == "stopped" and n[0] > 2 else 7,
-                "vmrss_kb": 400000 + 300 * peers, "threads": 20 + 4 * peers,
+                "vmrss_kb": 400000 + 300 * peers, "threads": 20 + 5 * peers,
                 "named": {"receive": 1, "connection": peers, "chain_sync": peers,
-                          "block_fetch": peers, "keep_alive": peers},
+                          "block_fetch": peers, "keep_alive": peers,
+                          "tx_submission": peers},
                 "tcp": {addrs[p][0]: 1 for p in reach}}
 
     return read
