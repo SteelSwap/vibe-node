@@ -36,13 +36,13 @@ import pytest
 
 from vibe.cardano.network import blockfetch_protocol as bfp
 from vibe.cardano.network import chainsync_protocol as csp
-from vibe.cardano.network import txsubmission_protocol as tsp
 from vibe.cardano.network.blockfetch_protocol import BlockFetchState
 from vibe.cardano.network.blockfetch_server import run_block_fetch_server
+from vibe.cardano.network.chainsync_client import continue_forever
 from vibe.cardano.network.chainsync_protocol import ChainSyncStateToken
 from vibe.cardano.network.chainsync_server import run_chain_sync_headers_server
 from vibe.cardano.network.txsubmission import codec as tsc
-from vibe.cardano.network.txsubmission import inbound_v1
+from vibe.cardano.network.txsubmission import inbound_v1, outbound, simple_mempool
 from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
 from vibe.cardano.network.txsubmission.codec import TxSubmissionStateToken
 from vibe.cardano.network.txsubmission.null_mempool import (
@@ -346,8 +346,17 @@ class NoChain:
         raise AssertionError
 
 
-async def _noop(*_a) -> None:
-    pass
+def _tx_outbound(feed: Feed):
+    """The node's tx-submission client (``aTxSubmission2Client``) over a mempool with no transactions."""
+    client = outbound.tx_submission_outbound(
+        lambda _ev: None,
+        10,
+        simple_mempool.get_reader(lambda tx: tx, lambda _tx: 0, simple_mempool.empty()),
+        None,
+        continue_forever,
+        registry=None,
+    )
+    return outbound.run_tx_submission_outbound(feed, client, codec=cardano_codec_tx_submission2())
 
 
 def _tx_inbound(feed: Feed):
@@ -406,7 +415,7 @@ async def test_tx_submission_server_bad_key_in_blocking_txids_fails_at_once() ->
 async def test_tx_submission_client_bad_key_in_idle_fails_at_once() -> None:
     """StIdle is waitForever (TxSubmission2/Codec.hs:87)."""
     with pytest.raises(DecoderFailure) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_client(Feed(BAD_KEY), _noop, _noop), 2)
+        await asyncio.wait_for(_tx_outbound(Feed(BAD_KEY)), 2)
     assert info.value.state is TxSubmissionStateToken.StIdle
 
 

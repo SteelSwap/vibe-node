@@ -41,7 +41,6 @@ from hypothesis import strategies as st
 from vibe.cardano.core_types import TxId
 from vibe.cardano.network import blockfetch_protocol as bfp
 from vibe.cardano.network import chainsync_protocol as csp
-from vibe.cardano.network import txsubmission_protocol as tsp
 from vibe.cardano.network.block import HeaderFields, encode_tip
 from vibe.cardano.network.blockfetch.codec import (
     encode_batch_done,
@@ -57,6 +56,7 @@ from vibe.cardano.network.chainsync import (
     encode_await_reply,
     encode_intersect_found,
 )
+from vibe.cardano.network.chainsync_client import continue_forever
 from vibe.cardano.network.chainsync_protocol import (
     ChainSyncProtocol,
     ChainSyncState,
@@ -66,7 +66,7 @@ from vibe.cardano.network.chainsync_protocol import (
 )
 from vibe.cardano.network.chainsync_server import run_chain_sync_headers_server
 from vibe.cardano.network.txsubmission import codec as tsc
-from vibe.cardano.network.txsubmission import inbound_v1
+from vibe.cardano.network.txsubmission import inbound_v1, outbound, simple_mempool
 from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
 from vibe.cardano.network.txsubmission.codec import TxSubmissionStateToken
 from vibe.cardano.network.txsubmission.null_mempool import (
@@ -371,10 +371,6 @@ def oversize(make, limit: int) -> bytes:
 TIP = Tip(point=Point(slot=10, hash=b"\x11" * 32), block_number=5)
 
 
-async def _noop(*_a) -> None:
-    pass
-
-
 TS_CODEC = cardano_codec_tx_submission2()
 
 
@@ -385,6 +381,19 @@ def encode_init() -> bytes:
 def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
     """``MsgReplyTxIds`` of Conway ``GenTxId``s with these hashes."""
     return TS_CODEC.encode(tsc.MsgReplyTxIds(tuple((GenTxId(6, TxId(h)), n) for h, n in txids)))
+
+
+def _tx_outbound(feed: Feed):
+    """The node's tx-submission client (``aTxSubmission2Client``) over a mempool with no transactions."""
+    client = outbound.tx_submission_outbound(
+        lambda _ev: None,
+        10,
+        simple_mempool.get_reader(lambda tx: tx, lambda _tx: 0, simple_mempool.empty()),
+        None,
+        continue_forever,
+        registry=None,
+    )
+    return outbound.run_tx_submission_outbound(feed, client, codec=TS_CODEC)
 
 
 def _tx_inbound(feed: Feed):
@@ -696,7 +705,7 @@ async def test_tx_submission_server_txs_short_wait(monkeypatch) -> None:
 async def test_tx_submission_client_byte_limit_in_idle() -> None:
     feed = Feed(oversize(ts_idle, SMALL_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_client(feed, _noop, _noop), 5)
+        await asyncio.wait_for(_tx_outbound(feed), 5)
     assert info.value.state is TxSubmissionStateToken.StIdle
 
 

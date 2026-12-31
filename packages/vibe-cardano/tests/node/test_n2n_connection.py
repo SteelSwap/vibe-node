@@ -57,6 +57,7 @@ from vibe.cardano.network.node_to_node import (
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
     CHAIN_SYNC_MINI_PROTOCOL_NUM,
     KEEP_ALIVE_MINI_PROTOCOL_NUM,
+    TX_SUBMISSION_MINI_PROTOCOL_NUM,
 )
 from vibe.cardano.node import n2n_apps
 from vibe.cardano.node.kernel_fetch import CandidatePeerTip, max_candidate_head_block_no
@@ -84,10 +85,11 @@ N2N_GOLDEN = (
 CONN = ConnectionId(
     SockAddrInet(3001, bytes([192, 0, 2, 1])), SockAddrInet(3001, bytes([192, 0, 2, 2]))
 )
-CS, BF, KA = (
+CS, BF, KA, TX = (
     CHAIN_SYNC_MINI_PROTOCOL_NUM,
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
     KEEP_ALIVE_MINI_PROTOCOL_NUM,
+    TX_SUBMISSION_MINI_PROTOCOL_NUM,
 )
 
 
@@ -140,12 +142,26 @@ def _forever() -> None:
         time.sleep(0.01)
 
 
+def _tx_until_terminate(ctx: Any) -> None:
+    """The tx-submission client's default body: it returns once it reads ``Terminate``.
+
+    ``txSubmissionOutbound`` answers a blocking ``MsgRequestTxIds`` with
+    ``MsgDone`` after ``Terminate`` (Outbound.hs:164-172) and returns
+    ``NoInitiatorResult``; a Haskell inbound keeps one such request pending.
+    """
+    _until(ctx, ControlMessage.TERMINATE)
+
+
 class FakeApps:
-    """Each app records its context and channel and runs the given body."""
+    """Each app records its context and channel and runs the given body.
+
+    ``tx`` (the tx-submission client, M7.7.11b) defaults to
+    :func:`_tx_until_terminate`; the other bodies must be given.
+    """
 
     def __init__(self, **bodies: Any) -> None:
         self.calls: dict[str, tuple[Any, Any, Any]] = {}
-        self.bodies = bodies
+        self.bodies = {"tx": _tx_until_terminate, **bodies}
 
     def _call(self, name: str, version: Any, ctx: Any, channel: Any) -> Any:
         self.calls[name] = (version, ctx, channel)
@@ -159,6 +175,9 @@ class FakeApps:
 
     def a_keep_alive_client(self, version: Any, ctx: Any, channel: Any) -> Any:
         return self._call("ka", version, ctx, channel)
+
+    def a_tx_submission_client(self, version: Any, ctx: Any, channel: Any) -> Any:
+        return self._call("tx", version, ctx, channel)
 
 
 class Running:
@@ -203,8 +222,9 @@ def running() -> Any:
 
 def test_apps_get_the_temperature_contexts_and_their_channels(running: Any) -> None:
     """``startProtocols`` (PSA:1149-1196): each app gets its temperature's ``mkInitiatorContext``
-    (the hot variable for chain-sync and block fetch, the established one for keep-alive) and a
-    ``LoopChannel`` over its own mux channel; the owned mux has exactly the three channels.
+    (the hot variable for chain-sync, block fetch and tx-submission, the established one for
+    keep-alive) and a ``LoopChannel`` over its own mux channel; the owned mux has exactly the
+    four channels.
     """
     apps = FakeApps(
         cs=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
@@ -223,12 +243,13 @@ def test_apps_get_the_temperature_contexts_and_their_channels(running: Any) -> N
         peer_trustable=True,
     )
     r = running(conn)
-    wait_until(lambda: len(apps.calls) == 3, 5, "the three apps start")
-    assert sorted(mux.added) == sorted([CS, BF, KA])
+    wait_until(lambda: len(apps.calls) == 4, 5, "the four apps start")
+    assert sorted(mux.added) == sorted([CS, BF, KA, TX])
     for name, var, num in (
         ("cs", bundle.hot, CS),
         ("bf", bundle.hot, BF),
         ("ka", bundle.established, KA),
+        ("tx", bundle.hot, TX),
     ):
         version, ctx, channel = apps.calls[name]
         assert version == "v14"
@@ -242,6 +263,7 @@ def test_apps_get_the_temperature_contexts_and_their_channels(running: Any) -> N
         "ChainSyncClient",
         "BlockFetchClient",
         "KeepAliveClient",
+        "TxSubmissionClient",
         MUX,
     }
     assert all(o.error is None for o in r.result.values())
@@ -343,38 +365,48 @@ def test_the_apps_are_cancelled_oldest_first_before_the_mux_closes(running: Any)
     boom = ValueError("peer misbehaved")
 
     def fail(_ctx: Any) -> None:
-        wait_until(lambda: {"bf", "ka"} <= set(apps.calls), 5, "the other apps start")
+        wait_until(lambda: {"bf", "ka", "tx"} <= set(apps.calls), 5, "the other apps start")
         raise boom
 
-    apps = FakeApps(cs=fail, bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    apps = FakeApps(
+        cs=fail, bf=lambda _c: _forever(), ka=lambda _c: _forever(), tx=lambda _c: _forever()
+    )
     mux = _SnapshotMux()
     conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
     mux.conn = conn
     r = running(conn)
     assert r.done.wait(5)
     assert mux.at_close is not None
-    assert list(mux.at_close) == ["ChainSyncClient", "KeepAliveClient", "BlockFetchClient"], (
-        mux.at_close
-    )
+    assert list(mux.at_close) == [
+        "ChainSyncClient",
+        "KeepAliveClient",
+        "BlockFetchClient",
+        "TxSubmissionClient",
+    ], mux.at_close
     assert mux.at_close["ChainSyncClient"].error is boom
-    assert isinstance(mux.at_close["KeepAliveClient"].error, AsyncCancelled)
-    assert isinstance(mux.at_close["BlockFetchClient"].error, AsyncCancelled)
+    for label in ("KeepAliveClient", "BlockFetchClient", "TxSubmissionClient"):
+        assert isinstance(mux.at_close[label].error, AsyncCancelled), label
 
 
 def test_the_mux_ending_ends_the_apps(running: Any) -> None:
     """The bearer closing ends ``Mx.run`` and with it the connection's protocols."""
-    apps = FakeApps(cs=lambda _c: _forever(), bf=lambda _c: _forever(), ka=lambda _c: _forever())
+    apps = FakeApps(
+        cs=lambda _c: _forever(),
+        bf=lambda _c: _forever(),
+        ka=lambda _c: _forever(),
+        tx=lambda _c: _forever(),
+    )
     mux = FakeMux()
     conn = InitiatorConnection(apps, None, CONN, mux)  # type: ignore[arg-type]
     r = running(conn)
-    wait_until(lambda: len(apps.calls) == 3, 5, "the apps start")
+    wait_until(lambda: len(apps.calls) == 4, 5, "the apps start")
     assert conn._mux_loop is not None
     mux.end_from_peer(conn._mux_loop)
     assert r.done.wait(5)
     assert r.result is not None and MUX in r.result
     assert all(
         isinstance(r.result[k].error, AsyncCancelled)
-        for k in ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient")
+        for k in ("ChainSyncClient", "BlockFetchClient", "KeepAliveClient", "TxSubmissionClient")
     )
 
 
@@ -529,7 +561,7 @@ def test_a_mux_running_elsewhere(running: Any) -> None:
     t.start()
     try:
         mux = FakeMux()
-        channels = {CS: "cs-ch", BF: "bf-ch", KA: "ka-ch"}
+        channels = {CS: "cs-ch", BF: "bf-ch", KA: "ka-ch", TX: "tx-ch"}
         apps = FakeApps(
             cs=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
             bf=lambda ctx: _until(ctx, ControlMessage.TERMINATE),
@@ -627,7 +659,7 @@ def test_a_warm_connection_is_repromoted_after_the_return_policy_delay(
     r = running(conn)
     wait_until(lambda: len(runs) == 2, 5, "chain-sync runs again")
     assert len(seen) == 1
-    assert set(seen[0]) == {"ChainSyncClient", "BlockFetchClient"}
+    assert set(seen[0]) == {"ChainSyncClient", "BlockFetchClient", "TxSubmissionClient"}
     assert node_to_node_return_policy(seen[0]) == delay
     assert runs[1] - runs[0] >= delay / 1000
     wait_until(lambda: conn.peer_status is PeerStatus.HOT, 5, "PeerHot")

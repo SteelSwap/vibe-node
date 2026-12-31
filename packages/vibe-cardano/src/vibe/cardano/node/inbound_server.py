@@ -324,7 +324,8 @@ async def run_n2n_server(
                 failed=failed,
             )
 
-            # Launch initiator bundle (keep-alive client, tx-submission client).
+            # Launch initiator bundle (the keep-alive client; tx-submission
+            # runs on the connections vibe dials, M7.7.11b).
             # Provides initiator-direction traffic so Haskell's inbound governor
             # keeps the connection warm instead of demoting to Cold after 5s.
             # An initiator-only remote runs no responders, so on an agreed

@@ -51,7 +51,8 @@ mux do:
 Here each app's thread is a linked thread of a registry private to the
 connection, and reaches the mux loop through a
 :class:`~vibe.core.multiplexer.thread_channel.LoopChannel` (the thread model
-Elder decided, 2026-12-26: three OS threads per upstream peer). The monitor
+Elder decided, 2026-12-26: one OS thread per app; with M7.7.11b's
+tx-submission client, four per upstream peer, Elder, 2026-12-29). The monitor
 waits in STM on the apps' results, on start requests and on the two
 timeouts (``registerDelay`` variables, :func:`vibe.core.timer.register_delay`),
 with no polling. The
@@ -65,10 +66,9 @@ network-mux never fails because the mux stops (``recv`` retries on an
 empty ingress queue, Mux.hs:902-916), so a thread the teardown reaches
 blocked in ``recv`` ends with the cancel, not with this mux's
 ``MuxClosedError`` (m7.7.12d; ``docs/specs/gaps/networking.md``). Once
-every started app has returned, the runner closes the mux too. The
-initiator-side tx-submission client is m7.7.11b's and peer sharing runs in
-the responder bundle, so the hot set here is chain-sync and block-fetch and
-the established set keep-alive.
+every started app has returned, the runner closes the mux too. Peer sharing
+runs in the responder bundle, so the hot set here is chain-sync, block-fetch
+and tx-submission (since M7.7.11b) and the established set keep-alive.
 
 m7.7.12d built this as a library. Since the m7.7.12c cutover
 :class:`~vibe.cardano.node.static_peers.StaticPeerConnector` runs one per
@@ -101,6 +101,7 @@ from vibe.cardano.network.node_to_node import (
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
     CHAIN_SYNC_MINI_PROTOCOL_NUM,
     KEEP_ALIVE_MINI_PROTOCOL_NUM,
+    TX_SUBMISSION_MINI_PROTOCOL_NUM,
 )
 from vibe.cardano.node.n2n_apps import ExpandedInitiatorContext, N2NInitiatorApps
 from vibe.core.multiplexer.thread_channel import LoopChannel
@@ -205,7 +206,7 @@ def mk_initiator_context(
 
 #: The initiators this runner starts, by temperature: ``(label, mini-protocol
 #: number, app)`` (``nodeToNodeProtocols``, ``Cardano/Network/NodeToNode.hs:259-334``, less
-#: tx-submission and peer sharing; see the module docstring).
+#: peer sharing; see the module docstring). The labels are ``labelThisThread``'s.
 INITIATOR_PROTOCOLS: dict[ProtocolTemperature, tuple[tuple[str, int, str], ...]] = {
     ProtocolTemperature.ESTABLISHED: (
         ("KeepAliveClient", KEEP_ALIVE_MINI_PROTOCOL_NUM, "a_keep_alive_client"),
@@ -214,6 +215,7 @@ INITIATOR_PROTOCOLS: dict[ProtocolTemperature, tuple[tuple[str, int, str], ...]]
     ProtocolTemperature.HOT: (
         ("ChainSyncClient", CHAIN_SYNC_MINI_PROTOCOL_NUM, "a_chain_sync_client"),
         ("BlockFetchClient", BLOCK_FETCH_MINI_PROTOCOL_NUM, "a_block_fetch_client"),
+        ("TxSubmissionClient", TX_SUBMISSION_MINI_PROTOCOL_NUM, "a_tx_submission_client"),
     ),
 }
 

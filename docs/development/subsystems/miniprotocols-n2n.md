@@ -632,7 +632,6 @@ connection to a Haskell peer (findings NET-3, TXSUB-ACK).
 | `network/txsubmission/cardano_codec.py` | `cTxSubmission2Codec`: the hard-fork `GenTxId`/`GenTx` `encodeNodeToNode`/`decodeNodeToNode` at `CardanoNodeToNodeVersion2`, over `serialization/gentx.py` since M7.8.7d (the Byron `GenTx` envelope decoded here until M7.4.27) |
 | `network/txsubmission/inbound_v1.py` | `TxSubmission.Inbound.V1.txSubmissionInbound` under `txSubmissionServerPeerPipelined` |
 | `network/txsubmission/null_mempool.py` | an empty reader and a discarding writer, for tests of the inbound alone |
-| `network/txsubmission_protocol.py` | the stub loop the node still runs until M7.7.11b (announces no transactions) |
 
 What the build changed:
 
@@ -716,20 +715,48 @@ The CDDL lanes validate the messages against `tx-submission2.cddl`. The
 gaps still open are in
 [the N2N mini-protocol gaps](../../specs/gaps/miniprotocols_n2n.md).
 
-## Tx-submission outbound (M7.7.11a)
+## Tx-submission outbound (M7.7.11a, live since M7.7.11b)
 
 The outbound side is the one that offers our mempool's transactions to a
 peer. It only answers: the peer's inbound asks for txids, then for the
 transactions it wants. M7.7.11a ports Haskell's
 `TxSubmission.Outbound.txSubmissionOutbound` and its driver
 `TxSubmission2.Client.txSubmissionClientPeer` (ouroboros-network f4bf3dd0 =
-2.1.1.0) as a library. Nothing in the node calls it yet: the inbound side's initiator
-bundle still runs the stub loop of
-`network/txsubmission_protocol.py`, which announces nothing, and since the
-m7.7.12c cutover the outbound connections run no tx-submission initiator at all
-(Haskell's responder starts on demand, so nothing is lost). M7.7.11b swaps
-it in, inside the C2 train after M7.8.9, so the node never relays a
-transaction it has not validated (finding NET-11).
+2.1.1.0) as a library. M7.7.11b makes it the node's: every outbound
+connection runs `aTxSubmission2Client` (`N2NInitiatorApps.a_tx_submission_client`,
+`node/n2n_apps.py`) as its fourth initiator thread (Elder, 2026-12-29), hot
+beside chain-sync and block-fetch. It runs `tx_submission_outbound` with
+`maxUnacknowledgedTxIds = 10` over `node_tx_submission_reader`, Haskell's
+`mapTxSubmissionMempoolReader txForgetValidated $ getMempoolReader getMempool`
+(`NodeToNode.hs:336-347`) of the M7.8.9 mempool, so the node relays only
+transactions its ledger accepted (finding NET-11). The stub loop
+`network/txsubmission_protocol.py` is deleted, and the inbound side's
+initiator bundle runs no tx-submission client: Haskell runs initiators on an
+inbound connection only once its governor promotes the peer, and vibe dials
+its peers on connections of its own (gap entry "vibe relays transactions only
+on the connections it dials").
+
+The client waits for a blocking `MsgRequestTxIds` in its own thread, in one
+STM transaction over the mempool and the connection's hot `ControlMessageVar`
+(read in the transaction, so a `Terminate` wakes it at once and it answers
+`MsgDone`, as `timeoutWithControlMessage` does). The connection's teardown
+cancels it like the other apps.
+
+```mermaid
+sequenceDiagram
+    participant H as Haskell inbound (peer)
+    participant C as aTxSubmission2Client (vibe thread)
+    participant M as vibe mempool (M7.8.9)
+    C->>H: MsgInit
+    H->>C: MsgRequestTxIds blocking ack=0 req=n
+    C->>M: wait in STM: txs after lastIdx, or Terminate
+    M-->>C: (txid, ticket, size) after a tx is added
+    C->>H: MsgReplyTxIds
+    H->>C: MsgRequestTxs [txid]
+    C->>M: mempoolLookupTx
+    C->>H: MsgReplyTxs [GenTx]
+    Note over C,H: Terminate on the hot variable: MsgDone after the next blocking request
+```
 
 | vibe module | Haskell |
 |---|---|
@@ -1764,7 +1791,8 @@ sequenceDiagram
     DB-->>BL: new selection (read through the ChainDB view)
 ```
 
-- **One OS thread per app.** Each of a peer's three initiator apps runs in
+- **One OS thread per app.** Each of a peer's initiator apps (three, four
+  since M7.7.11b's tx-submission client) runs in
   an OS thread of its own, its protocol on a private asyncio loop under
   `resource_registry.asyncio_run`. The registries' brackets block the
   calling thread in STM and `throwTo` it, and `mkPunishThisThread` kills
@@ -1774,9 +1802,10 @@ sequenceDiagram
   the exception is raised when it returns. This thread model was decided
   by Elder (2026-12-26), as built, over one shared receive loop with the
   punishment and `throwTo` retargeted to asyncio tasks. It costs 3 threads
-  and about 290 KiB of peak RSS per peer (measured locally) plus one
-  cross-thread hop per message; the m7.7.12c devnet run re-checks the RSS
-  per peer against the memory gate.
+  and about 290 KiB of peak RSS per peer (measured locally at m7.7.12b; 4
+  threads and about 544 KiB with M7.7.11b, below) plus one cross-thread hop
+  per message; the devnet battery's `rss_per_peer.sh` re-checks the RSS per
+  peer against its limit.
 - **The mux stays where it is.** The connection's `Multiplexer` keeps its
   own loop; an app reaches its channel through `LoopChannel`, which runs
   each `send` and `recv` on the mux loop (`run_coroutine_threadsafe`) and
@@ -2033,6 +2062,22 @@ thread. About 340 KiB of peak RSS per added peer from 1 to 10 peers.
 In the node, the connection thread is the one that runs the connection
 today, and the mux thread is needed only when the runner owns the mux.
 
+With M7.7.11b's tx-submission client (2026-12-29, the same harness, the
+median of 7 runs each): seven threads per connected peer (the four apps plus
+the same three), against six with the three apps of M7.7.12c the same day,
+and about 544 KiB of peak RSS per added peer against 450 KiB: the fourth
+thread costs about 94 KiB per upstream peer here. In the node a peer costs
+its four app threads and its `Connection` thread; the devnet battery's
+`rss_per_peer.sh` measures the live node against a limit of 1952 KiB per
+peer (544 KiB, plus the 384 KiB minimum in-flight high watermark, plus one
+1 MiB pymalloc arena).
+
+On the devnet the live node measured well under the harness figure: the C2
+follow-up battery's `rss_per_peer.sh` step (2026-12-30, vibe at 5e0d886d,
+two Haskell 11.2.4 upstream peers) found 303 ± 149 KiB of VmRSS per
+upstream peer and 6 threads per peer, of them the 4 app threads, against
+the harness's 544 KiB and the 1952 KiB limit.
+
 ## The N2N diffusion cutover (m7.7.12c, VNODE-567)
 
 The fourth part of m7.7.12 makes the three libraries above the running node's
@@ -2109,7 +2154,8 @@ What changes on the running node:
   client is idling, then the highest candidate head. The forge loop's
   `block_received_event` is kept but nothing sets it any more.
 - **No outbound tx-submission initiator** until M7.7.11b; Haskell's responder
-  starts on demand, so a Haskell peer sees no error.
+  starts on demand, so a Haskell peer saw no error. Since M7.7.11b each
+  outbound connection runs it as its fourth app thread.
 
 Recorded in the gap documents: no governor and no outbound bind (the
 [static-peers entry](../../specs/gaps/networking.md#networking-no-peer-selection-governor-connection-manager-or-inbound-governor-static-peers-only)),
@@ -2143,9 +2189,9 @@ Deleted, the checklist of the 7.7.12b and 7.7.12d parts ticked off:
 
 The cutover gate, `packages/vibe-cardano/tests/network/test_n2n_cutover_manifest.py`,
 scans the product code with the ChainDB cutover's scanner and fails if any of
-these comes back. A pending scan keeps the legacy tx-submission client
-(`network/txsubmission_protocol.py`) to the inbound bundle until M7.7.11b
-deletes it.
+these comes back. Since M7.7.11b it also fails if the legacy tx-submission
+client (`network/txsubmission_protocol.py`) comes back, and checks that the
+runner starts the tx-submission client with the hot protocols.
 
 Tests: `packages/vibe-cardano/tests/node/test_kernel_cardano.py` (the Cardano
 kernel over Haskell's devnet ImmutableDB, the HFC chain comparison against the

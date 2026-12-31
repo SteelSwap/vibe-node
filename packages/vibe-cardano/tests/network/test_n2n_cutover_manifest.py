@@ -124,6 +124,8 @@ RUN_WIRING = frozenset(
         "static_peers",
         "CandidatePeerTip",
         "register_block_decoders",
+        # M7.7.11b: aTxSubmission2Client's reader over the node's mempool
+        "node_tx_submission_reader",
     }
 )
 
@@ -467,58 +469,78 @@ def test_gate_run_wires_the_kernel_and_the_static_peers() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pending for M7.7.11b: the tx-submission outbound stub
+# M7.7.11b: the tx-submission outbound stub is gone
 # ---------------------------------------------------------------------------
 
-#: The legacy tx-submission client, which announces nothing. M7.7.11b replaces
-#: it with ``tx_submission_outbound`` (Haskell's ``txSubmissionOutbound``,
-#: ``Ouroboros/Network/TxSubmission/Outbound.hs:85-94``, run by
-#: ``aTxSubmission2Client``, ``Ouroboros/Consensus/Network/NodeToNode.hs:935-956``)
-#: and deletes the module; then this pending scan becomes a gate.
-PENDING_M7_7_11B_MODULE = "vibe.cardano.network.txsubmission_protocol"
-#: Its remaining users: the inbound side's ``launch_initiator_bundle``, and the
-#: run shell's ``_WORKER_LAZY_MODULES``, which imports it on the main thread
-#: before the node threads start because the bundle imports it lazily
-#: (M7.7.12f row 22). The run shell only imports it; M7.7.11b drops it from
-#: that list when it deletes the module.
-PENDING_M7_7_11B_USERS = frozenset(
-    {"vibe.cardano.node.miniprotocol_bundle", "vibe.cardano.node.run"}
-)
+#: The legacy tx-submission client, which announced nothing, deleted by
+#: M7.7.11b. The node's client is ``tx_submission_outbound`` (Haskell's
+#: ``txSubmissionOutbound``, ``Ouroboros/Network/TxSubmission/Outbound.hs:85-94``),
+#: run by ``N2NInitiatorApps.a_tx_submission_client`` (``aTxSubmission2Client``,
+#: ``Ouroboros/Consensus/Network/NodeToNode.hs:935-956``).
+TX_SUBMISSION_STUB_MODULE = "vibe.cardano.network.txsubmission_protocol"
+
+#: The hot initiators of an outbound connection, by ``labelThisThread`` label
+#: (``nodeToNodeProtocols``, ``cardano-diffusion/lib/Cardano/Network/NodeToNode.hs:259-334``).
+HOT_INITIATORS = frozenset({"ChainSyncClient", "BlockFetchClient", "TxSubmissionClient"})
 
 
-def _pending_users(root: Path) -> list[str]:
-    legacy = C2.Legacy(frozenset({PENDING_M7_7_11B_MODULE}), frozenset(), frozenset())
+def _stub_uses(root: Path) -> list[str]:
+    legacy = C2.Legacy(frozenset({TX_SUBMISSION_STUB_MODULE}), frozenset(), frozenset())
     uses, errors = C2.scan(root, legacy)
-    return errors + [
-        f"{u.user}: {u.value}" for u in sorted(uses) if u.user not in PENDING_M7_7_11B_USERS
-    ]
+    out = errors + [f"{u.user}: {u.value}" for u in sorted(uses)]
+    if _module_path(root, TX_SUBMISSION_STUB_MODULE):
+        out.append(f"{TX_SUBMISSION_STUB_MODULE} still exists")
+    return out
 
 
-def test_pending_scan_sees_a_new_user(tmp_path: Path) -> None:
+def test_stub_scan_sees_the_module_and_a_lazy_user(tmp_path: Path) -> None:
     _tree(tmp_path)
-    _write(tmp_path, f"{VC}/network/txsubmission_protocol.py", "async def run(): ...\n")
-    _write(
-        tmp_path,
-        f"{VC}/node/miniprotocol_bundle.py",
-        "from vibe.cardano.network.txsubmission_protocol import run\n",
-    )
-    assert _pending_users(tmp_path) == []
+    assert _stub_uses(tmp_path) == []
     _write(
         tmp_path,
         f"{VC}/node/static_peers.py",
         "def f():\n    from ..network import txsubmission_protocol\n",
     )
-    assert _pending_users(tmp_path) == [
+    assert _stub_uses(tmp_path) == [
         "vibe.cardano.node.static_peers: vibe.cardano.network.txsubmission_protocol"
     ]
+    _write(tmp_path, f"{VC}/network/txsubmission_protocol.py", "async def run(): ...\n")
+    assert f"{TX_SUBMISSION_STUB_MODULE} still exists" in _stub_uses(tmp_path)
 
 
-def test_pending_m7_7_11b_tx_submission_stub_gains_no_user() -> None:
-    """The legacy tx-submission client stays where it is until M7.7.11b deletes it.
+def test_gate_no_tx_submission_stub() -> None:
+    """The stub client is deleted and nothing imports it (M7.7.11b).
 
-    Enforced, not closed: the module may still exist and the inbound bundle may
-    still run it, but nothing else may come to use it, so M7.7.11b's swap is the
-    bundle and the per-peer app alone.
+    Every outbound connection runs ``aTxSubmission2Client`` over the node's
+    mempool; the inbound bundle runs no tx-submission client.
     """
-    assert _module_path(ROOT, PENDING_M7_7_11B_MODULE) is not None
-    assert not _pending_users(ROOT), "\n".join(_pending_users(ROOT))
+    remaining = _stub_uses(ROOT)
+    assert not remaining, "\n".join(remaining)
+
+
+def test_gate_tx_submission_client_is_a_hot_initiator() -> None:
+    """The connection runner starts the tx-submission client with the hot protocols.
+
+    Haskell's ``nodeToNodeProtocols`` runs ``txSubmissionProtocol`` hot, beside
+    chain-sync and block-fetch; ``N2NInitiatorApps`` defines its app.
+    """
+    conn = _module_path(ROOT, "vibe.cardano.node.n2n_connection")
+    apps = _module_path(ROOT, "vibe.cardano.node.n2n_apps")
+    assert conn is not None and apps is not None
+    tree = ast.parse(conn.read_text())
+    hot: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values, strict=True):
+                if (
+                    isinstance(key, ast.Attribute)
+                    and key.attr == "HOT"
+                    and isinstance(value, ast.Tuple)
+                ):
+                    for entry in value.elts:
+                        if isinstance(entry, ast.Tuple) and isinstance(
+                            entry.elts[0], ast.Constant
+                        ):
+                            hot.add(entry.elts[0].value)
+    assert hot == HOT_INITIATORS, hot
+    assert "a_tx_submission_client" in apps.read_text()

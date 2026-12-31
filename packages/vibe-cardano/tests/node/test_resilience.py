@@ -100,7 +100,7 @@ class _FakeMux:
     """``run`` until ``close`` (or ``after`` seconds, then ``error``); the channels close with it."""
 
     def __init__(self, error: BaseException | None = None, after: float | None = None) -> None:
-        self.channels = {n: _FakeChannel() for n in (2, 3, 8)}
+        self.channels = {n: _FakeChannel() for n in (2, 3, 4, 8)}
         self.error = error
         self.after = after
         self._stop = asyncio.Event()

@@ -92,7 +92,7 @@ def serve(ctx: Any, channel: Any) -> None:
 
 
 class ConnectorApps:
-    """``N2NInitiatorApps``' three apps; each records its call and runs its body (``serve``)."""
+    """``N2NInitiatorApps``' four apps; each records its call and runs its body (``serve``)."""
 
     def __init__(self, **bodies: Callable[[Any, Any], Any]) -> None:
         self.bodies = bodies
@@ -112,6 +112,9 @@ class ConnectorApps:
 
     def a_keep_alive_client(self, version: Any, ctx: Any, channel: Any) -> Any:
         return self._call("ka", version, ctx, channel)
+
+    def a_tx_submission_client(self, version: Any, ctx: Any, channel: Any) -> Any:
+        return self._call("tx", version, ctx, channel)
 
     def count(self, name: str) -> int:
         with self._lock:
