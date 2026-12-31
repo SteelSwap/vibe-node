@@ -131,7 +131,7 @@ class HardForkLedgerErrorWrongEra(HardForkLedgerError):
     """The block is from a different era than the (ticked) ledger state.
 
     Haskell: ``HardForkLedgerErrorWrongEra (MismatchEraInfo xs)`` (Ledger.hs:128-129),
-    raised by ``applyBlockLedgerResultWithValidation`` (Ledger.hs:256-265).
+    raised by ``applyBlockLedgerResultWithValidation`` (Ledger.hs:251-267).
     """
 
     def __init__(self, mismatch: MismatchEraInfo) -> None:
@@ -176,7 +176,8 @@ class TickedHardForkLedgerState:
     """A ledger state ticked to a slot, with what it knows about the next transition.
 
     ``transition`` is derived from the *extended* unticked state
-    (``mostRecentTransitionInfo``), as Haskell does (Ledger.hs:177-205).
+    (``mostRecentTransitionInfo``), as Haskell's ``applyChainTickLedgerResult`` does
+    (Ledger.hs:168-207).
 
     Haskell: ``TickedHardForkLedgerState { tickedHardForkLedgerStateTransition,
     tickedHardForkLedgerStatePerEra }`` (Ledger.hs:156-161).

@@ -349,12 +349,8 @@ def test_utxo_results_from_the_tx_golden_outputs(name: str) -> None:
         sq.GetUTxOByAddress(frozenset()),
     ):
         data = _encode(era, query, utxo)
-        if tx_out_era in (TxOutEra.ALLEGRA, TxOutEra.MARY, TxOutEra.ALONZO):
-            # The CBOR TxOut decoder of these eras is M7.1.15's.
-            with pytest.raises(NotImplementedError, match="M7.1.15"):
-                _decode(era, query, data)
-        else:
-            assert _decode(era, query, data) == utxo
+        # Every era decodes, Allegra to Alonzo by M7.1.15's CBOR TxOut decoders.
+        assert _decode(era, query, data) == utxo
 
 
 def test_tx_golden_outputs_cover_the_compact_forms() -> None:

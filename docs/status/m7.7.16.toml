@@ -1,0 +1,17 @@
+module = "m7.7.16"
+vnode = "VNODE-796"
+state = "merged"
+closes = []
+summary = "Genesis block fetch, part a only (M7.7.16a, VNODE-796): the Genesis fetch decision as a library. network/blockfetch_decision_genesis.py ports ouroboros-network f4bf3dd0 Decision/Genesis.hs:157-619 (fetchDecisionsGenesisM with checkLastChainSelStarvation (the 10 s grace period, PeerStarvedUs, demoteCSJDynamo, the starved peer to the back), alignPeersOrderWithActualPeers and setCurrentPeer; the pure fetchDecisionsGenesis with selectTheCandidate, dropAlreadyFetched, selectThePeer (ConcurrencyLimit GenesisFetchMode 1 for the later peers), makeFetchRequest (fetchRequestDecision in bulk sync with 0 concurrent peers, the bypass) and dropAlreadyInFlightWithPeer). The loop's GenesisFetchMode branch (State.hs:254-263) now calls it instead of raising, with the loop's clock as getMonotonicTime, and the loop sleeps the 40 ms Genesis interval. FetchDeclineConcurrencyLimit carries a FetchMode. Nothing in the node selects GenesisFetchMode yet: part b (M7.7.16b, VNODE-797) keys the fetch mode on the LoE/GDD flag and binds a synchronous rotateDynamo (the node's hook is async today and the decision refuses it). Evidence: hand-traced unit tests citing DG lines; network's own Genesis example properties (prop_blockFetchStatic*Genesis, prop_terminateGenesis) with the real fetch clients; the replay of Haskell's fetchDecisionsGenesisM on the M7.0.16 T8 export (fetch-genesis, 200 rows) agrees on every row. Stays 'merged' until 16b lands (docs/development/genesis-mode.md)."
+
+[[evidence]]
+label = "hand-traced unit tests of the Genesis decision (Decision/Genesis.hs line citations)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_blockfetch_decision_genesis.py"
+
+[[evidence]]
+label = "network's Genesis blockFetchExample properties with the real fetch clients"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_blockfetch_logic.py"
+
+[[evidence]]
+label = "replay of Haskell's fetchDecisionsGenesisM on the M7.0.16 fetch-genesis vectors (200 rows)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/network/test_fetch_decision_genesis_vectors.py"

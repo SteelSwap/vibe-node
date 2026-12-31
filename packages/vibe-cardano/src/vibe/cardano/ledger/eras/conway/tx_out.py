@@ -85,7 +85,7 @@ def decode_tx_out_bytes(raw: bytes, version: int, offset: int = 0) -> TxOut:
     """Decode the encoded output ``raw`` (exactly one CBOR item) at ``version``.
 
     The fork's ``TransactionOutput.from_cbor`` at the protocol version: from 7 the map
-    or array form of ``decodeBabbageTxOut fromCborBothAddr`` (B:521-523, 555-616),
+    or array form of ``decCBOR = decodeBabbageTxOut fromCborBothAddr`` (B:521-523, 555-616),
     below 7 the array of ``AlonzoTxOut`` (5, 6) or ``ShelleyTxOut`` (2 to 4). The
     output keeps ``raw`` as its original bytes.
 
@@ -121,7 +121,8 @@ def check_native_script_ref(d: Decoder) -> None:
     """Consume one output at ``d``; run ``dec_timelock`` over its native reference script.
 
     The fork has already judged the output; this adds the one verdict it gets wrong.
-    A map-form output's key 3 is ``decodeCIC "Script"`` of ``Script era`` (B:618-676):
+    A map-form output's key 3 is ``decodeCIC "Script"`` of ``Script era`` (``decodeTxOut``,
+    B:618-676):
     tag 24 around the script's bytes, decoded in full as ``AlonzoScript``, whose
     summand 0 is ``NativeScript`` (``Summands "AlonzoScript" decodeScript``,
     eras/alonzo/impl/src/Cardano/Ledger/Alonzo/Scripts.hs:728-744), the Allegra

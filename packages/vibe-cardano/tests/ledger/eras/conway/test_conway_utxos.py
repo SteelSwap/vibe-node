@@ -79,6 +79,20 @@ def test_tag_mismatch_descriptions() -> None:
         alonzo.FailedUnexpectedly(())
 
 
+def test_repr_does_not_force_a_held_failure_message() -> None:
+    """The block path formats the whole failure (``HardForkLedgerErrorFromEra``'s message):
+    a held message (``show (pretty pwcArgs)``, M7.8.10) must not turn Haskell's block
+    rejection (Babbage/Rules/Utxos.hs:139-155) into an exception (m7.0.11g).
+    """
+
+    def held() -> str:
+        raise NotImplementedError("held")
+
+    pf = alonzo.PlutusFailure(held, b"QUJD")
+    assert repr(pf) == "PlutusFailure(<held: show (pretty pwcArgs), M7.8.10>, b'QUJD')"
+    assert repr(alonzo.PlutusFailure("boom", b"QUJD")) == "PlutusFailure('boom', b'QUJD')"
+
+
 def test_validation_tag_mismatch_is_tag_0_with_a_bool() -> None:
     for cls in (alonzo.ValidationTagMismatch, conway.ValidationTagMismatch):
         assert _cbor(cls(False, alonzo.PassedUnexpectedly())) == "8300f48100"

@@ -16,3 +16,7 @@ url = "https://github.com/SteelSwap/vibe-node/tree/main/tests/conformance/tipmon
 [[evidence]]
 label = "Acceptance pass on the devnet (2026-12-28, main 738b5770): smoke and the 2.5 h run, every phase summary, acceptance.json and the followed samples, with the image IDs in meta.json (infra/devnet/results/m7.0.7b); test_tipmon_acceptance.py replays them and mutates the control"
 url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.7b"
+
+[[evidence]]
+label = "M7.0.7d (EVID-4): the tip-monitor recordings' record names the pinned Haskell image of its three devnet-runs, each file compared byte for byte with its run's output (tests/conformance/tipmon/recorded/meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/tipmon/recorded/meta.json"

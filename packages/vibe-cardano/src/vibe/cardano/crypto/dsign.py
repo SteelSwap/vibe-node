@@ -82,7 +82,8 @@ class DSIGNSizeError(ValueError):
     """A key, seed or signature of the wrong size reached a DSIGN primitive.
 
     Haskell's fixed-size types make this unrepresentable (``PinnedSizedBytes``); the
-    decoder layer rejects wrong sizes with ``decodeFixedSized`` (Ed25519.hs:356-375).
+    decoder layer rejects wrong sizes in the ``FromCBOR`` instances, ``fromCBOR =
+    decodeFixedSized`` (Ed25519.hs:356-375).
     Here it is a programming error at the call site, never a verification verdict.
     """
 
@@ -131,8 +132,8 @@ def raw_deserialise_sign_key_dsign(raw: bytes) -> SignKeyDSIGN | None:
     """``None`` unless ``raw`` is exactly 32 bytes (the seed).
 
     Haskell: ``rawDeserialiseSignKeyDSIGN = rawDecodeFixedSized`` (Class.hs:219-220), whose
-    Ed25519 instance is ``guardFixedSized bs $ pure . genKeyDSIGN $ mkSeedFromBytes bs``
-    (Ed25519.hs:346); cardano-base's regression test rejects 33 NUL bytes
+    Ed25519 instance is ``rawDecodeFixedSized bs = guardFixedSized bs $ pure . genKeyDSIGN $
+    mkSeedFromBytes bs`` (Ed25519.hs:346); cardano-base's regression test rejects 33 NUL bytes
     (testlib/Test/Crypto/Regressions.hs).
     """
     raw = bytes(raw)
@@ -157,9 +158,9 @@ def gen_key_dsign(seed: bytes) -> SignKeyDSIGN:
 def ed25519_derive_vk(sk: SignKeyDSIGN) -> VerKeyDSIGN:
     """The verification key of a seed.
 
-    Haskell: ``deriveVerKeyDSIGN`` for ``Ed25519DSIGN``, via
-    ``crypto_sign_ed25519_seed_keypair`` / ``crypto_sign_ed25519_sk_to_pk``
-    (Class.hs:157; Ed25519.hs:171-177, 215-224).
+    Haskell: ``deriveVerKeyDSIGN`` for ``Ed25519DSIGN`` (Class.hs:157; Ed25519.hs:171-177),
+    via ``crypto_sign_ed25519_sk_to_pk``; the seed was expanded by
+    ``crypto_sign_ed25519_seed_keypair`` in ``genKeyDSIGN`` (Ed25519.hs:215-224).
 
     Raises:
         DSIGNSizeError: if ``sk`` is not 32 bytes.
@@ -212,7 +213,7 @@ def ed25519_verify(vk: VerKeyDSIGN, msg: bytes, sig: SigDSIGN) -> bool:
 
 
 ED25519_VERIFICATION_FAILED = "Verification failed"
-"""The ``Left`` message of Ed25519's ``verifyDSIGN`` (Ed25519.hs:208-210)."""
+"""The ``Left`` message of Ed25519's ``verifyDSIGN`` (Ed25519.hs:198-210)."""
 
 
 def verify_dsign(vk: VerKeyDSIGN, msg: bytes, sig: SigDSIGN) -> str | None:

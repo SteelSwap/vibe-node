@@ -48,8 +48,10 @@ def test_registry_matches_plan_totals():
     report = hook.load()
     repair = [m for m in report.modules if m.kind == "repair"]
     defer = [m for m in report.modules if m.kind == "defer-low"]
-    # 286 at the plan, plus NET-19 (m7.7.6), found after the review (2026-12-24).
-    assert sum(len(m.findings) for m in repair) == 287
+    # 286 at the plan, plus NET-19 (m7.7.6), found after the review (2026-12-24),
+    # plus RUN-19 (m7.3.19) and NET-15 (m7.7.18), moved from NEW to repair when
+    # Elder chose Genesis mode (2026-12-29, VNODE-783).
+    assert sum(len(m.findings) for m in repair) == 289
     assert sum(len(m.findings) for m in defer) == 4
     all_ids = [f for m in report.modules for f in m.findings]
     assert len(all_ids) == len(set(all_ids)), "a finding is mapped to two modules"
@@ -79,19 +81,21 @@ def test_findings_per_session_match_plan():
     # decode at the decode site), not m7.5.2 (S5). NET-19, found after the review
     # by the m7.7.3 limits differential, closes with m7.7.6 (S7), 2026-12-24.
     # BHFC-1 closes with m7.1.14 (S1, the network path) after m7.2.13 (S2)
-    # closed its decode and storage half, 2026-12-25.
+    # closed its decode and storage half, 2026-12-25. RUN-19 (S3b, m7.3.19)
+    # and NET-15 (S7, m7.7.18) moved from NEW to repair with Genesis mode,
+    # 2026-12-29.
     expected = {
         "S0a": 2,
         "S0b": 12,
         "S1": 26,
         "S2": 25,
         "S3a": 28,
-        "S3b": 20,
+        "S3b": 21,
         "S4a": 23,
         "S4b": 20,
         "S5": 17,
         "S6": 36,
-        "S7": 27,
+        "S7": 28,
         "S8a": 26,
         "S8b": 29,
     }
@@ -115,7 +119,7 @@ def test_status_file_counts(status_dir: Path):
     )
     report = hook.load(status_dir)
     summary = hook.render_summary(report)
-    assert "| m7.0 Conformance | 1 / 24 | 1 | 1 / 14 |" in summary
+    assert "| m7.0 Conformance | 1 / 31 | 1 | 1 / 14 |" in summary
     table = hook.render_modules(report)
     assert "[#7](https://github.com/SteelSwap/vibe-node/pull/7)" in table
 

@@ -1,7 +1,7 @@
 """Freeze Haskell's ``RealPoint`` CBOR for the Cardano block (VNODE-637, m7.3.0a follow-up).
 
 Three ledger-oracle ops (``LedgerOracle.RealPoint``; infra/ledger-oracle/README.md,
-"RealPoint endpoints"), in no pinned image yet:
+"RealPoint endpoints"), first in the pinned e4 image:
 
 * ``encode_real_point``: ``encodeRealPoint encode`` for ``CardanoBlock
   StandardCrypto`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Block/RealPoint.hs:78-86),
@@ -16,7 +16,9 @@ Three ledger-oracle ops (``LedgerOracle.RealPoint``; infra/ledger-oracle/README.
 The hash codec is the Cardano block's ``Serialise (HeaderHash blk)``
 (``OneEraHash``, i.e. ``ShortByteString``'s), the one the LedgerDB passes.
 The bytes asked about are spelled out here; no vibe encoder makes them.
-Usage (needs a pinned oracle image with the three ops)::
+Usage (needs a pinned oracle image with the three ops; on the devnet host,
+``RP_FREEZE=1 infra/ledger-oracle/scripts/oracle_checks_devnet.sh`` through
+``infra/devnet/devnet-run``)::
 
     python -m vibe.tools.oracle.real_point_vectors          # write the vectors
     python -m vibe.tools.oracle.real_point_vectors --check  # compare with the oracle

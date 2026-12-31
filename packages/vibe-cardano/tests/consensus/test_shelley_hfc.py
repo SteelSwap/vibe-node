@@ -20,8 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from vibe.cardano.binary.decoding import DecoderError, Version
-from vibe.cardano.binary.encoder import Encoder, serialize_encoding
+from vibe.cardano.binary.decoding import DecoderError
 from vibe.cardano.consensus.blockchain_time import SlotLength
 from vibe.cardano.consensus.byron.ledger import (
     ByronLedgerNotDecoded,
@@ -52,8 +51,6 @@ from vibe.cardano.consensus.shelley.ledger import (
     shelley_transition,
 )
 from vibe.cardano.ledger.core.base_types import ProtVer
-from vibe.cardano.ledger.eras.conway.pparams import ConwayPParams
-from vibe.cardano.ledger.eras.shelley import ledger_state_codec as nes_codec
 from vibe.cardano.node.cardano_config import build_node_configuration
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -229,29 +226,15 @@ def test_byron_has_no_shelley_ledger_state() -> None:
 
 def _with_definite_update(st: ShelleyLedgerState, major: int) -> ShelleyLedgerState:
     """The golden state with ``cgsFuturePParams = DefinitePParamsUpdate pp``, ``pp`` at ``major``."""
-    from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.ledger.core.state.governance import DefinitePParamsUpdate
+    from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
 
     gov = st.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    assert isinstance(gov, nes_codec.UndecodedGovState)
-    d = VersionedDecoder(gov.raw, 9)
-    assert d.decode_list_len() == 7
-    terms = []
-    for _ in range(7):
-        _, raw = d.with_slice(lambda d: d.skip_term())
-        terms.append(bytes(raw))
-    cur = ConwayPParams.from_cbor(terms[3], 9)
-    pp = dataclasses.replace(cur, cpp_protocol_version=ProtVer(major, 0))
-
-    def definite_update(e: Encoder) -> None:  # Sum tag 1: DefinitePParamsUpdate
-        e.encode_list_len(2)
-        e.encode_word(1)
-        pp.enc_cbor(e)
-
-    terms[5] = serialize_encoding(Version(9), definite_update)
-    raw = serialize_encoding(Version(9), lambda e: e.encode_list_len(7)) + b"".join(terms)
+    assert isinstance(gov, ConwayGovState)  # typed at load (M7.4.3b)
+    pp = dataclasses.replace(gov.cgs_cur_pparams, cpp_protocol_version=ProtVer(major, 0))
     utxo = dataclasses.replace(
         st.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state,
-        utxos_gov_state=nes_codec.UndecodedGovState(gov.owner, raw),
+        utxos_gov_state=dataclasses.replace(gov, cgs_future_pparams=DefinitePParamsUpdate(pp)),
     )
     ls = dataclasses.replace(st.shelley_ledger_state.nes_es.es_l_state, ls_utxo_state=utxo)
     es = dataclasses.replace(st.shelley_ledger_state.nes_es, es_l_state=ls)

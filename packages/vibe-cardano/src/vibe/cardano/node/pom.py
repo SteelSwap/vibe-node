@@ -14,12 +14,17 @@ one, so they are kept as two separate keys.
 * :data:`DEFAULT_PARTIAL` is ``defaultPartialNodeConfiguration`` (POM.hs:764-846).
 * :func:`cli_partial` is ``nodeRunParser``'s record (Parsers.hs:91-167).
 * :func:`make_node_configuration` is ``makeNodeConfiguration`` (POM.hs:854-1049).
+* :func:`genesis_config_flags` is ``instance FromJSON GenesisConfigFlags``
+  (cardano-node ``Cardano/Node/Orphans.hs:49-59``), the ``LowLevelGenesisOptions``
+  object (M7.3.19a).
 """
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
+from fractions import Fraction
 from typing import Any
 
 from vibe.cardano.node.configuration import (
@@ -48,6 +53,11 @@ from vibe.cardano.node.configuration import (
     V2InMemory,
     has_protocol_file,
 )
+from vibe.cardano.node.genesis_config import (
+    DEFAULT_GENESIS_CONFIG_FLAGS,
+    GenesisConfigFlags,
+    mk_genesis_config,
+)
 from vibe.cardano.node.parsers import RunArgs
 
 __all__ = [
@@ -56,6 +66,7 @@ __all__ = [
     "ConfigParseError",
     "cli_partial",
     "deadline_targets",
+    "genesis_config_flags",
     "make_node_configuration",
     "parse_partial",
     "sane_peer_selection_targets",
@@ -146,7 +157,7 @@ DEFAULT_PARTIAL: Partial = {
     },
     "min_big_ledger_peers_for_trusted_state": 5,
     "consensus_mode": ConsensusMode.PRAOS_MODE,
-    "genesis_config_flags": {},
+    "genesis_config_flags": DEFAULT_GENESIS_CONFIG_FLAGS,
     "responder_core_affinity_policy": ResponderCoreAffinityPolicy.NO_RESPONDER_CORE_AFFINITY,
     "tx_submission_logic_version": "TxSubmissionLogicV1",
     "tx_submission_init_delay": 60.0,  # TxSubmission/Inbound/V2/Types.hs:856-857
@@ -232,6 +243,78 @@ def _tx_submission_logic_version(_key: str, v: Any) -> str:
     if v not in ("TxSubmissionLogicV1", "TxSubmissionLogicV2"):
         raise ConfigParseError("Invalid JSON for TxSubmissionLogicVersion")
     return v
+
+
+def _integer(key: str, v: Any) -> int:
+    """The ``FromJSON Integer`` of aeson: any integral JSON number, negative ones included."""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if isinstance(v, bool) or not isinstance(v, int):
+        raise ConfigParseError(f"{key}: expected an integer, but encountered {v!r}")
+    return v
+
+
+def _diff_time(key: str, v: Any) -> int:
+    """The ``FromJSON DiffTime`` of aeson: a JSON number of seconds, as picoseconds.
+
+    ``realToFrac`` into ``DiffTime``'s ``Pico`` floors to whole picoseconds. A
+    JSON fraction reaches Python as a ``float``; its shortest ``repr`` is the
+    decimal written in the file (for up to 15 significant digits), and that
+    decimal is converted exactly. ``Infinity`` and ``NaN`` (which Python's
+    ``json`` and YAML's ``.inf``/``.nan`` produce) are no ``Scientific``, so
+    they fail the parse as any other non-number does.
+    """
+    if (
+        isinstance(v, bool)
+        or not isinstance(v, int | float)
+        or (isinstance(v, float) and not math.isfinite(v))
+    ):
+        raise ConfigParseError(f"{key}: expected a number of seconds, but encountered {v!r}")
+    seconds = Fraction(v) if isinstance(v, int) else Fraction(repr(v))
+    return (seconds * 10**12).__floor__()
+
+
+def genesis_config_flags(key: str, v: Any) -> GenesisConfigFlags:
+    """The ``LowLevelGenesisOptions`` object, every key optional.
+
+    Haskell: ``instance FromJSON GenesisConfigFlags`` (cardano-node
+    ``cardano-node/src/Cardano/Node/Orphans.hs:49-59``): ``EnableCSJ``,
+    ``EnableLoEAndGDD`` and ``EnableLoP`` are ``.:? ... .!= True`` (a missing key
+    and ``null`` are ``True``); ``BlockFetchGracePeriod`` and ``GDDRateLimit``
+    are ``DiffTime`` seconds, ``BucketCapacity`` and ``BucketRate`` are
+    ``Integer``, ``CSJJumpSize`` is ``SlotNo`` (a ``Word64``). Unknown keys are
+    ignored, as aeson's ``withObject`` does.
+
+    The envelope dialect reaches the same type through cardano-config's own
+    decoder and ``fromCfgGenesisFlags`` (``CardanoConfigAdapter.hs:282-295``).
+    cardano-config is not vendored, so :mod:`vibe.cardano.node.cardano_config`
+    applies this parser there too: open question Q7 on the Genesis design page
+    (``docs/development/genesis-mode.md``) measures the 11.2.4 binary to confirm it.
+    """
+    if not isinstance(v, dict):
+        raise ConfigParseError(
+            f"{key}: parsing GenesisConfigFlags failed, expected Object, but encountered "
+            f"{type(v).__name__}"
+        )
+
+    def flag(name: str) -> bool:
+        x = _opt(v, name)
+        return True if x is None else _bool(f"{key}.{name}", x)
+
+    def opt[T](name: str, reader: Any) -> T | None:
+        x = _opt(v, name)
+        return None if x is None else reader(f"{key}.{name}", x)
+
+    return GenesisConfigFlags(
+        enable_csj=flag("EnableCSJ"),
+        enable_loe_and_gdd=flag("EnableLoEAndGDD"),
+        enable_lop=flag("EnableLoP"),
+        block_fetch_grace_period=opt("BlockFetchGracePeriod", _diff_time),
+        bucket_capacity=opt("BucketCapacity", _integer),
+        bucket_rate=opt("BucketRate", _integer),
+        csj_jump_size=opt("CSJJumpSize", lambda k, x: _int(k, x, 0, 2**64 - 1)),
+        gdd_rate_limit=opt("GDDRateLimit", _diff_time),
+    )
 
 
 def _renamed_flag(o: Mapping[str, Any], key: str, old: str) -> bool | None:
@@ -595,7 +678,9 @@ def parse_partial(o: Any, config_file: str) -> Partial:
     put("mempool_timeout_hard", "MempoolTimeoutHard", _seconds)
     put("mempool_timeout_capacity", "MempoolTimeoutCapacity", _seconds)
     put("peer_sharing", "PeerSharing", _bool)
-    put("genesis_config_flags", "LowLevelGenesisOptions", lambda _k, v: v)
+    # Parsed (and so checked) in every mode, as POM.hs:409-410 is; only
+    # makeNodeConfiguration drops it in PraosMode.
+    put("genesis_config_flags", "LowLevelGenesisOptions", genesis_config_flags)
     # ``Last a <> Last b``: the deprecated ForkPolicy wins when both are set.
     put(
         "responder_core_affinity_policy",
@@ -785,9 +870,11 @@ def make_node_configuration(pnc: Partial) -> NodeConfiguration:
     if peer_sharing is None:
         peer_sharing = not producer
 
-    genesis_config: Any = None
+    # POM.hs:957-963: the flags count only in GenesisMode.
+    m_genesis_config_flags: GenesisConfigFlags | None = None
     if consensus_mode is ConsensusMode.GENESIS_MODE:
-        genesis_config = need("genesis_config_flags", "Missing GenesisConfigFlags")
+        m_genesis_config_flags = need("genesis_config_flags", "Missing GenesisConfigFlags")
+    genesis_config = mk_genesis_config(m_genesis_config_flags)
 
     affinity = need("responder_core_affinity_policy", "Missing ResponderCoreAffinityPolicy")
     tx_logic = need("tx_submission_logic_version", "Missing TxSubmissionLogicVersion")

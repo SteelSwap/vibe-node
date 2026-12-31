@@ -50,8 +50,10 @@ from vibe.cardano.consensus.shelley.ledger import GovStateNotDecoded
 from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core.state_codec import enc_pool_distr
 from vibe.cardano.ledger.core.tx_out import CompactTxOut, TxOutEra
-from vibe.cardano.ledger.eras.conway.governance.state import ConwayGovState
-from vibe.cardano.ledger.eras.shelley.ledger_state_codec import UndecodedGovState
+from vibe.cardano.ledger.eras.conway.governance.state import (
+    ConwayGovState,
+    encode_conway_gov_state,
+)
 
 pytestmark = pytest.mark.golden
 
@@ -97,9 +99,10 @@ def test_state_file_decodes_and_re_encodes_byte_for_byte(name: str) -> None:
     )
     # EmptyMK: the UTxO is in the tables file (A2).
     assert not shelley.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_utxo.un_utxo
+    # typed at load, decoded in place (M7.4.3b; Shelley LedgerState/Types.hs:268-284)
     assert isinstance(
         shelley.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state,
-        UndecodedGovState,
+        ConwayGovState,
     )
     assert ext.peras_state == bytes.fromhex("828301808080")  # defaultPerasState
     assert sc.encode_snapshot_state(ext) == state
@@ -195,7 +198,9 @@ def test_snapshot_equals_the_haskell_oracle_digests() -> None:
     praos = ext.header_state.header_state_chain_dep.current.current_state
     assert encode_praos_state(praos).hex() == want["praos_state_cbor"]
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
-    assert hashlib.sha256(gov.raw).hexdigest() == want["gov_state_sha256"]
+    gov_bytes = encode_conway_gov_state(gov)
+    assert state.count(gov_bytes) == 1  # Haskell's bytes, in the file
+    assert hashlib.sha256(gov_bytes).hexdigest() == want["gov_state_sha256"]
 
 
 def test_typed_gov_state_equals_the_haskell_oracle() -> None:
@@ -212,8 +217,6 @@ def test_typed_gov_state_equals_the_haskell_oracle() -> None:
     gov = nes.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
     assert isinstance(gov, ConwayGovState)
     assert gov.cgs_cur_pparams.to_cbor().hex() == want["pparams_cbor"]
-    from vibe.cardano.ledger.eras.conway.governance.state import encode_conway_gov_state
-
     assert hashlib.sha256(encode_conway_gov_state(gov)).hexdigest() == want["gov_state_sha256"]
     assert sc.encode_snapshot_state(ext) == state
 
@@ -421,22 +424,29 @@ def test_a_malformed_peras_state_is_refused() -> None:
         sc.decode_snapshot_state(state[: -len(peras)] + b"\x81\x00")
 
 
-def test_typed_gov_refuses_a_malformed_gov_state() -> None:
-    """With ``typed_gov=True`` a ``GovState`` that is not a ``ConwayGovState`` record fails.
+@pytest.mark.parametrize("typed_gov", [False, True])
+def test_a_malformed_gov_state_is_refused_at_its_file_offset(typed_gov: bool) -> None:
+    """A ``GovState`` that is not a ``ConwayGovState`` record fails, on the default decode
+    too, at its offset in the file.
 
     ``DecShareCBOR (ConwayGovState era)`` opens with ``decodeRecordNamedT "ConwayGovState" (const 7)``
-    (cardano-ledger 8af7a3a9 Conway/Governance.hs:341-356);
-    a bare ``0`` is refused, as Haskell refuses it. The default (undecoded) path
-    accepts any well-formed term there (docs/specs/gaps/storage.md).
+    (cardano-ledger 8af7a3a9 Conway/Governance.hs:341-356), run in place inside
+    ``DecShareCBOR UTxOState`` (Shelley LedgerState/Types.hs:268-284); a bare ``0`` is
+    refused, as Haskell refuses it. The codec decodes the gov state on the file's
+    decoder (M7.4.3b), so the failure names the ``0``'s offset in the file (where the
+    gov state starts), as cborg names a token of the wrong type;
+    ``typed_gov=True`` changes nothing for Conway.
     """
     state, _ = _files("devnet-1349")
     nes = sc.current_shelley_ledger_state(sc.decode_snapshot_state(state).ledger_state)
-    gov = nes.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state.raw
+    gov = encode_conway_gov_state(
+        nes.shelley_ledger_state.nes_es.es_l_state.ls_utxo_state.utxos_gov_state
+    )
     assert state.count(gov) == 1
     i = state.index(gov)
     bad = state[:i] + b"\x00" + state[i + len(gov) :]
-    with pytest.raises(DecoderErrorDeserialiseFailure):
-        sc.decode_snapshot_state(bad, typed_gov=True)
+    with pytest.raises(DecoderErrorDeserialiseFailure, match=f"DeserialiseFailure {i} "):
+        sc.decode_snapshot_state(bad, typed_gov=typed_gov)
 
 
 # ---------------------------------------------------------------------------

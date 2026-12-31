@@ -1,0 +1,17 @@
+module = "m7.0.16"
+vnode = "VNODE-801"
+state = "merged"
+closes = []
+summary = "The genesis-traces exporter image (infra/ledger-oracle/genesis-traces/), built, pinned and frozen (2026-12-30). The image (config, leaky-bucket, gsm, gdd, outbound-state, fetch-genesis, peer-sim and tasty subcommands over the cardano-node 11.2.4 build plan, compiling the consensus-diffusion-test modules and the leaky bucket's tests with five checked export-list edits) was built twice on the devnet host with the same ID, sha256:9aca8e80..., pinned in genesis_traces.PINNED_IMAGES (amd64, classic store only: no containerd manifest digest, and is_pinned refuses an empty ID); its base is the deps image sha256:414a8371..., not the 3989755b ID Mempool traces records, which the README expects. Haskell's own Genesis, GSM and LeakyBucket tasty trees pass in it (43 tests). Every family is frozen under tests/conformance/vectors/genesis/ (41 files: config 41 rows, leaky-bucket-run 15 and -gen 200, gsm-run 7 and -gen 300, gdd-run 15 and -static 150, outbound-state 1200, fetch-genesis 200, peer-sim 21 keys and 210 cases, all holds); a second run with --check gave identical bytes for every file and meta. The consumer reads every file directly and checks the metas, the pin, the source hashes, the inputs and the exact answer keys. The lane replays (M7.3.19a, M7.3.19b, M7.3.20a, M7.7.14a, M7.7.16a, M7.7.17a) agree with Haskell on every computed field of every row; the only difference is the text of the 8 configuration refusals (aeson's messages), one strict xfail per row owned by M7.2.10c. Stays 'merged': T1(e) (the CSJ governor's Jumping operation sequences, for M7.7.15a) and T3 (the ChainDB LoE session, for M7.6.10) are not exported, and part b (M7.0.16b, the scheduled injector, VNODE-802) is not built."
+
+[[evidence]]
+label = "frozen Genesis vectors and their formats (README)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/vectors/genesis/README.md"
+
+[[evidence]]
+label = "consumer of every frozen family (metas, pin, inputs, answer keys)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/genesis/test_genesis_traces_vectors.py"
+
+[[evidence]]
+label = "pinned build, --version and freeze steps (ledger-oracle README, Genesis traces)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/ledger-oracle/README.md"

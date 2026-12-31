@@ -2012,6 +2012,151 @@ each batch with a `.meta.json` (image ID, linked package versions, source
 hashes, the generation rule, file hashes and the coverage of every decline
 and stage).
 
+## Genesis traces (M7.0.16)
+
+The `genesis-traces` image runs **Haskell's own Genesis code and Genesis
+tests** from the cardano-node 11.2.4 build plan (ouroboros-consensus
+5.5.0.0, ouroboros-network 2.1.1.0, cardano-diffusion 1.4.1.0). It is the
+evidence source for the Genesis libraries
+(`docs/development/genesis-mode.md`; Elder's Q6 decision: one image for the
+pure-function vectors, the peer-simulator scenarios and the configuration).
+The vector formats are in `tests/conformance/vectors/genesis/README.md`.
+
+**Status: built and pinned (amd64, classic store).** Two builds on the
+devnet host (the second with `gt-build` uncached) gave the same image ID, and
+Haskell's own Genesis, GSM and leaky-bucket tasty trees passed in the image
+(43 tests). The IDs are under "Pinned build" below and in
+`vibe.tools.oracle.genesis_traces.PINNED_IMAGES`.
+
+Design:
+
+- **Its own image.** `genesis-traces/` has its own Dockerfile, cabal file and
+  project file. It builds `FROM` the cached
+  `vibe-node/ledger-oracle-deps:11.2.4-m7010` image, like the fetch-decision
+  and storage-model exporters. `genesis-traces.project` imports
+  `cabal.project` and `cabal.project.freeze` and pins quickcheck-dynamic
+  4.0.1, the one library the GSM test needs that the 11.2.4 freeze does not
+  pin. No other image changes.
+- **The release tarballs, fetched and checked by the build.** `cabal update`
+  fetches only the package index, and the deps stage may build against a
+  cache mount that already holds the store, so cabal need not have kept the
+  ouroboros-consensus 5.5.0.0, ouroboros-network 2.1.1.0 and
+  cardano-diffusion 1.4.1.0 tarballs. The `gt-build` stage reads each
+  tarball's SHA-256 from CHaP's signed index (`01-index.tar`, verified by
+  `cabal update`), requires it to equal the Dockerfile's pin, uses the
+  tarball cabal kept or downloads it from CHaP, and checks its bytes. Any
+  failure stops the build with a message naming the package.
+- **Haskell's tests, compiled with five checked edits.** `vendor_upstream.sh`
+  takes those unpacked tarballs and checks by SHA-256 the 51 test modules
+  it copies (`upstream-copy.sha256`: the whole
+  consensus-diffusion-test module set and the leaky bucket's
+  `LeakyBucket/Tests.hs`) and the 20 library modules whose behaviour the
+  vectors record (`upstream-check.sha256`). It then makes five export-list
+  edits:
+    - `GSM.hs` and `LeakyBucket/Tests.hs` export everything;
+    - `DensityDisconnect.hs` drops its export list;
+    - `Setup.hs` also exports `runGenesisTest`;
+    - `TestSuite.hs` also exports `TestSuiteData (..)`.
+
+  It checks every result against `upstream-edited.sha256`. The same source
+  hashes are `vibe.tools.oracle.genesis_traces.haskell_sources()`, checked
+  against `vendor/` by `packages/vibe-tools/tests/oracle/test_genesis_traces.py`,
+  which also runs the script on `vendor/`. The build then runs the
+  three upstream trees (Genesis, GSM, leaky bucket) with 10 base QuickCheck
+  tests on replay seed 20261229.
+- **What the exporter adds** (`app/GenesisTraces/*.hs`, each function citing
+  its Haskell counterpart):
+    - `config`: cardano-node's `FromJSON GenesisConfigFlags`
+      (`Orphans.hs:49-59`), copied verbatim because cardano-node is not on
+      CHaP, then POM.hs's `ConsensusMode` steps and `mkGenesisConfig`;
+    - `leaky-bucket`: the bucket in IOSim, with the state after every
+      action prefix and every `onEmpty` time;
+    - `gsm`: the GSM in IOSim, driven by the GSM test's own `GsmView`,
+      model, generator and `perform`;
+    - `gdd`: `sharedCandidatePrefix` and `densityDisconnect`;
+    - `outbound-state`: `readAssociationMode` and
+      `outboundConnectionsState`;
+    - `fetch-genesis`: `fetchDecisionsGenesisM` in IOSim, on the
+      fetch-decision exporter's header type and case form, copied;
+    - `peer-sim`: each Genesis `TestSuite` scenario through `runGenesisTest`,
+      the test's own verdict (`holds`, `discarded` or `fails`; a draw the
+      scenario's generator discards is recorded as discarded, as QuickCheck
+      counts it), and the CSJ roles and events of the run;
+    - `tasty`: the upstream trees.
+
+```bash
+# On the devnet host only (heavy): builds twice, the second time with gt-build
+# uncached, and compares the image IDs.
+infra/devnet/devnet-run --slot long --purpose 'M7.0.16 genesis-traces image build' \
+    --duration 4h -- infra/ledger-oracle/scripts/build_genesis_traces.sh
+
+# The build the script runs, from the repository root:
+docker buildx build --provenance=false --build-arg SOURCE_DATE_EPOCH=1797288911 \
+  -f infra/ledger-oracle/genesis-traces/Dockerfile \
+  --output type=image,name=vibe-node/genesis-traces:11.2.4-m7016,rewrite-timestamp=true \
+  infra/ledger-oracle
+```
+
+### Pinned build
+
+| Arch | Image ID (containerd store: manifest digest) | Image ID (classic store: config digest) |
+|------|-----------------------------------------------|------------------------------------------|
+| amd64 | none (built on the classic store only) | `sha256:9aca8e8099e7124d50c4b7a4a622301dcd478a43fe8f946f76f9e382b3f83b73` |
+| Base `vibe-node/ledger-oracle-deps:11.2.4-m7010` (classic store) | `sha256:414a83719408ee94749e869bd8e2edb9ffd9ca98a10aca147c995b9e52423592` | |
+
+The deps image the build ran on is not the
+`sha256:3989755b…` that "Mempool traces" records: that is the expected case
+(a deps stage built from today's Dockerfile differs in that layer;
+`build_genesis_traces.sh` warns and does not fail). The genesis-traces
+answers do not depend on it, and `--check` is the test.
+
+`genesis-traces --version` of the pinned image:
+
+```json
+{"compiler":"ghc 9.6.7","exporter":"genesis-traces","linked":{"QuickCheck":"2.18.0.0","aeson":"2.2.5.1","base":"4.18.3.0","cardano-diffusion":"1.4.1.0","cardano-ledger-core":"1.23.0.0","io-classes":"1.8.0.1","io-sim":"1.8.0.1","ouroboros-consensus":"5.5.0.0","ouroboros-network":"2.1.1.0","quickcheck-dynamic":"4.0.1","random":"1.3.1","tasty":"1.5.4"}}
+```
+
+Then, to freeze the vectors:
+
+1. Record the two IDs, the containerd manifest digest and the classic config
+   digest, in `genesis_traces.PINNED_IMAGES` and in a table here.
+2. Run `python -m vibe.tools.oracle.genesis_traces` (pinned image only) and
+   then `--check` (regenerate and compare byte for byte).
+3. In the consumer test, replace the `require_frozen` calls with direct
+   reads.
+
+Done 2026-12-30 for the build above (the classic config digest only; this
+build has no containerd manifest digest): run 1 wrote every family, run 2
+(`--check`) found every file and meta identical, and the consumer reads the
+files directly. The vectors and the lane replays' results are in
+`tests/conformance/vectors/genesis/README.md`.
+
+As for the other exporters, the containerd store may end a build with the
+`rewrite-timestamp` / `unpack` error after the image is named. Compare the
+image ID.
+
+`build_genesis_traces.sh` prints the ID of the deps image it builds on and
+warns, without failing, when that is not the ID recorded for
+`vibe-node/ledger-oracle-deps:11.2.4-m7010` under "Mempool traces" above
+(`sha256:3989755b…`). Record the deps ID next to the genesis-traces IDs.
+
+Known limits:
+
+- **Other stages still assume cabal kept the tarballs.** The first devnet
+  build of this image failed because the deps stage's store came from the
+  BuildKit cache mount, so `/root/.cabal/packages` held the indexes but none
+  of the three tarballs. `gt-build` now fetches and checks
+  the tarballs itself. The ledger oracle's `storage-traces-build` stage
+  (`Dockerfile`, `CONSENSUS_TARBALL` at line 235) makes the same
+  assumption, as do `consensus-traces-build` in the same file and the
+  blockfetch-client, fetch-decision, mempool, peer-hash, tx-submission
+  outbound and ChainDB state-machine (`storage-traces/chaindb-sm`)
+  exporters, which read `CONSENSUS_TARBALL` / `NETWORK_TARBALL`
+  straight from `/root/.cabal/packages` with no fallback (the
+  `hfc-history-build`, `gen-header-build` and N2N server stages already
+  fetch and check). They are unchanged here; a deps image built against a
+  warm cache mount would make them fail the same way.
+
 ## Peer-hash traces (m7.7.12d)
 
 The `peer-hash-traces` image writes **Haskell's hash and order of the
@@ -2561,7 +2706,9 @@ Both pipes are buffered (`bufsize=-1`, m7.0.11c): an answer is read in
 pipe-sized chunks. The client used `bufsize=0` before, whose `readline()`
 makes one system call per byte (measured: a 4 MB answer line took 1.47 s that
 way and 0.017 s buffered), so a preview `nes_cbor` of over a gigabyte of hex
-was out of reach. The change touches no request or answer: the frozen devnet
+was out of reach (M7.0.11c's preview re-freeze then read 51 preview
+`nes_cbor` answers through it on the devnet host, `preview_replay_devnet.sh`).
+The change touches no request or answer: the frozen devnet
 replays (`replay_vectors --check` of `devnet-replay` and `tx-chain-replay`
 with e5), `block_vectors --check` (both chains, e5) and `chaindb_vectors
 --check` (e6) agree through it.
@@ -2772,9 +2919,12 @@ without the op.
 ## RealPoint endpoints (VNODE-637)
 
 The ops are in `src/LedgerOracle/RealPoint.hs`, dispatched from `Rpc.hs`,
-and first built in the e4 image ("Pinned image"). Their vectors are not
-recorded yet: they are held off (`docs/development/milestones.md`, "Held off,
-with owner and tracking", S0/S4) until the next S3a PR.
+and first built in the e4 image ("Pinned image"). Their vectors were frozen on
+2026-12-28 (M7.3.0a): `packages/vibe-cardano/tests/consensus/golden/real_point.oracle.jsonl`,
+198 rows, written on the devnet host by the pinned amd64 e7 build
+(`sha256:b6c7702c…`, which carries e4's ops) through
+`RP_FREEZE=1 scripts/oracle_checks_devnet.sh`, whose `--check` step then agreed.
+`test_real_point.py` reads them directly; vibe agrees on every row.
 
 `LedgerOracle.RealPoint` answers the Cardano block's `RealPoint` codec with the
 11.2.4 libraries (ouroboros-consensus 88ae3dbc). The block is `CardanoBlock

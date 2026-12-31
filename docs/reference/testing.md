@@ -124,6 +124,51 @@ nothing to ask one. The reason is required, and a divergence-registry entry
 for such a test fails the run (`divergence-registry`), so no entry can count
 it as divergent, or as passing once the entry is deleted.
 
+## Simulated time (M7.2.14)
+
+The Haskell consensus tests run the code under test in io-sim's `IOSim`, whose
+clock moves only when every thread is blocked. Timeouts there fire at their
+deadline exactly, however slow the machine is. The Genesis components (the
+GSM's 20-minute hold, the LoP leaky bucket, the GDD rate limit; see
+[Genesis mode](../development/genesis-mode.md)) are tested the same way in vibe:
+
+- **`vibe.core.timer`** takes an optional `clock`. `register_delay`,
+  `thread_delay`, `timeout`, `get_monotonic_time_ns`, `get_current_time_ns` and
+  `atomically_with_monotonic_time` use `REAL_CLOCK` (the operating system's
+  clocks and the one timer thread) when none is given, which is exactly the
+  behaviour from before M7.2.14. Haskell: the `IOLike m` class
+  (`Ouroboros/Consensus/Util/IOLike.hs:86-114`), with `m = IO` in the node.
+- **`vibe.core.sim_clock.SimClock`** is the `IOSim` role. Time is a counter of
+  nanoseconds. `fork` starts a tracked thread, `run_until_quiescent` waits until
+  every tracked thread is blocked (in `thread_delay` or in an STM `retry`), and
+  `advance(d)` fires each timer at its deadline, letting the threads settle after
+  each one. `run(main)` advances by itself until `main` returns, as `runSim`
+  does, and raises `SimDeadlock` when nothing can run and no timer is pending.
+  The STM learns about blocked threads through `vibe.core.stm.set_retry_observer`.
+  No observer is installed outside a `SimClock`, so `atomically` runs as before.
+
+```mermaid
+sequenceDiagram
+    participant D as test driver
+    participant C as SimClock
+    participant T as tracked thread
+    D->>C: fork(body)
+    T->>C: register_delay(20 min) / thread_delay(d)
+    T-->>C: blocked (retry or sleep)
+    D->>C: advance(d)
+    C->>C: run_until_quiescent
+    C->>T: at each deadline: write the delay TVar, release the sleeper
+    T-->>C: blocked again (or done)
+    C-->>D: time = target
+```
+
+What is not simulated: which of two threads runnable at the same simulated
+instant runs first is the operating system's choice, so a test that depends on
+that order must fix it itself (the Haskell GSM test does that with `boringDur`).
+A tracked thread that blocks on anything else (a lock, a socket, `time.sleep`)
+looks runnable, and `run_until_quiescent` raises `SimStuck` after its real-time
+limit. The tests are `packages/vibe-core/tests/test_sim_clock.py`.
+
 ## CI
 
 CI is three workflows: `lint`, `tests` and `docs`. `tests.yml` runs the whole
@@ -401,6 +446,22 @@ repositories about 0.6 s. The plugin's extra checks add no measurable time;
 the unit job (about 17 minutes today) grows by about two seconds at
 `-n auto`.
 
+### Oracle tests CI skips, and their frozen counterparts (M7.0.11f)
+
+The gate lets an `oracle`-marked test skip: it asks the Haskell oracle image (or
+data outside the repository) live, and CI has neither. The 2026-12-29
+conformance audit named six whose evidence is cited for a row. Each, why it
+skips, and whether a frozen-answer variant can run in CI without Docker:
+
+| Test | Why it skips in CI | Frozen counterpart in CI |
+|---|---|---|
+| `tests/conformance/differential/tx/test_integrity_preview.py::test_vibe_integrity_hashes_on_preview` | needs the preview ChainDB and snapshots A and B (`VIBE_PREVIEW_*`), not in the repository | partly: the always-on tests check the frozen rows (908 txs, Haskell's on-chain hash equal to the frozen vibe hash), but nothing re-runs vibe's `mk_script_integrity_tx`. A CI variant needs each transaction, its resolved reference inputs and the two epochs' parameters committed, which is new data from the preview inputs, not an answer already committed |
+| `tests/conformance/test_cardano_era_index_oracle.py` | asks the oracle image live (`decode_detailed`) | partly: `packages/vibe-cardano/tests/serialization/test_cardano_envelopes.py` compares vibe's era index on 201 frozen envelope answers (`golden/envelopes.oracle.jsonl`), goldens and tag mutations included. The 0..255 tag and `NS` index sweeps and the `WrongEra` names have no frozen answers: held off (needs an oracle run to freeze them) |
+| `packages/vibe-cardano/tests/consensus/test_hfc_match_tx.py::test_the_frozen_verdicts_are_the_live_oracle_s` | needs the pinned e4 image | no: the `CONWAY_VERDICTS` / `BABBAGE_VERDICTS` tables CI checks vibe against are transcribed from the Haskell sources; no oracle answer is committed. Held off (needs an oracle run to freeze the `decode` answers) |
+| `packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v1v2.py` and `test_txinfo_v3.py` `::test_context_error_oracle_answers_as_frozen` | re-asks the oracle image | yes, already: `test_context_error_live` in both modules compares vibe with the frozen `applyTx` answers (`context_error_cases.py`) in CI; the oracle test only re-checks the freeze |
+| `tests/conformance/differential/block/test_e7_ops_oracle_live.py` | needs the e7 image's ops | no for `scripts_needed` of the hand-built transaction and the 16 tx-chain transactions (no answers committed; held off, needs an e7 run to freeze them; the 908 preview and 840 corpus questions are frozen and run in CI through `test_scripts_needed_haskell.py`). `block_txids` and `digests_ext` check the image against Haskell evidence, Haskell against Haskell, with no vibe half |
+| `tests/conformance/consensus/test_envelope_oracle.py` | needs the e3+ image's `envelope_checks` and `verify_header_integrity` ops | no answers committed today; freezing them is the audit's G17 (M7.3.8) |
+
 ### The tcp lane (M7.0.15b)
 
 `addopts` deselects `tcp` (real localhost sockets, timing-sensitive in a
@@ -526,6 +587,12 @@ tests of the lock are in `tests/conformance/devnet_lock/`.
 ```bash
 # Acceptance smoke check: both Haskell nodes forge and agree, header PV per profile
 infra/devnet/devnet-run --purpose "smoke" --duration 25m --profile conway
+
+# The M7.0.6 smoke: the smoke battery, led by vibe-follows (vibe-relay must sync to
+# a Haskell tip and log no undecodable block); it exits 1 by design (deliberate-fail),
+# so read each step's verdict against the header of batteries/smoke.toml
+infra/devnet/devnet-run --purpose "M7.0.6 smoke" --duration 1h \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/smoke.toml
 
 # The same in the short slot, next to a long run
 infra/devnet/devnet-run --slot short --purpose "quick smoke" --duration 10m \
@@ -1222,6 +1289,7 @@ repository as `golden` vectors, each with the command that regenerates it:
 |---|---|---|---|
 | `packages/vibe-cardano/tests/binary/golden/primitive_decoders.oracle.jsonl`: the oracle's `decodeFullDecoder` verdict on every (case, version) row of the m7.1.1 primitive corpus (769 when m7.0.10 froze it, 904 now; re-checked on the pinned `e7` image) | `decode_primitive` | `packages/vibe-cardano/tests/binary/test_decoder_oracle.py`: the corpus's own expectations and vibe's decoder both equal it | `python -m vibe.tools.oracle.primitive_table` (`--check` to compare) |
 | `tests/conformance/vectors/oracle-decode/` (`goldens.jsonl`, `cli_mutations.jsonl.gz`, `meta.json`): the oracle's own acceptance run (m7.0.8). Its answer to each of the 82 decode questions of `test_ledger_oracle_decode.py` (every consensus golden of the decode kinds, each era's `tx.cbor`, the Conway header list-length variants at decoder versions 9 to 12), and, on the Conway golden tx, its 17 short-signature-class and 1,000 seeded byte mutations, the oracle's `tx` decode next to `cardano-cli 11.7.0.0 conway transaction txid` (the CLI of the 11.2.4 release), equal on all 1,018. Each input has its SHA-256 | the pinned oracle image `11.2.4-e7` (`sha256:47a3d1a8…`) and the pinned toolbox (`sha256:66690566…`); nothing is frozen unless oracle and cardano-cli agree on every case | `tests/conformance/test_ledger_oracle_decode_vectors.py` (pins, the questions and their SHA-256s against `vendor/`, the mutation corpus from its seed, and every acceptance claim on the frozen answers; the era indices are vibe's `ERA_NAMES`) | `python -m vibe.tools.oracle.decode_vectors` (`--check` re-runs and compares) |
+| `tests/conformance/vectors/oracle-decode/edges/` (`cases.jsonl.gz`, `manifest.json`, and Haskell's `answers.jsonl.gz` with its `meta.json`): the decode-edge probes (m7.0.8c, coverage-audit gap G3) in both directions. The redeemer record lengths in both encodings (wire-113), every address header byte in an output and a withdrawal and every network nibble in four other account fields (wire-104), duplicate metadata keys at the top level and nested at depths 1 to 8 in the three auxiliary-data forms (wire-109), the IsValid segment under tag 258, 259 and 30 (blocks-body-12), the generic structural edits of the audit's section 4.1 (delete, duplicate or swap a map entry or list element, definite/indefinite flip, widened head, byte string length +/-1, drop or swap tags 24/258/259/30, tag 258 added, record arity +1, an unknown map key) on one case of each of the 100 corpus kinds Haskell accepted (gate corpus v3), capped at 96 per kind and stratified by edit, and the body edits again re-signed (92 kinds whose keys are the generator's), and the `GenTx` envelope under every era index. 15,640 cases, 30,553 decode requests (every transaction as `tx` and as `n2c-gentx`). No answer is in the inputs | inputs: `vibe.tools.oracle.decode_edge_vectors` from the committed M7.4.21 corpus and the vendored goldens; answers: the pinned oracle image `11.2.4-e7`, op `decode`, frozen on the devnet host (2026-12-30, again over gate corpus v3; 8,323 accepted, 22,230 rejected, no exception), `meta.json` names the image ID | `tests/conformance/test_decode_edge_vectors.py` checks the inputs rebuild byte for byte, the manifest, the re-signing and each probe's shape. It then runs vibe's production decoders: the node's LocalTxSubmission codec on the `MsgSubmitTx` frame, Conway's registered `GenTx` payload decoder, and the strict block decoder that block-fetch and the ChainDB register. Against Haskell, per group and per kind, it compares the verdict both ways and the TxId on all 30,553 requests, the failure offset on every refused `GenTx`, and the whole text of every envelope or block refusal. vibe agrees on all of them. A transaction's own failure text is the pycardano fork's, so `test_transaction_failure_text_is_haskells` is 16 strict xfails (VNODE-686): 10,807 `tx` and 7,435 `n2c-gentx` rows differ, 3,876 agree | `python -m vibe.tools.oracle.decode_edge_vectors --write` (inputs), `--freeze` (answers; `--check` re-asks and compares) |
 | `tests/conformance/vectors/ledger/apply_tx.jsonl` + `apply_tx.meta.json` + `devnet-conway/`: 500 devnet transactions, each accepted (with its TxId) or rejected (with the `ApplyTxErr` text and N2C CBOR, or the decoder failure), from a real 11.2.4 ledger snapshot ticked to `S + 1` | `load_snapshot`, `tick`, `apply_tx` in order, and a live cardano-node 11.2.4 answering `cardano-cli transaction submit` at the same tip; nothing is frozen unless the two agree on every transaction | `tests/conformance/test_ledger_apply_tx_vectors.py` | `infra/ledger-oracle/README.md`, "Ledger-rule vectors" |
 | `tests/conformance/vectors/ledger/n2c_submit.jsonl` + `n2c_submit.meta.json` + `devnet-conway-n2c/`: the short-signature case over raw N2C. The seven 63-byte-signature corpus transactions and five controls, sent as `MsgSubmitTx` to a live 11.2.4 node: its answer (connection closed by a codec failure, `MsgAcceptTx`, or `MsgRejectTx` with reason bytes), trace lines, mempool and tip | a live cardano-node 11.2.4 (`infra/ledger-oracle/scripts/n2c_submit.py`) and the oracle's `n2c-gentx`, `apply_tx` and `n2c-apply-tx-err`; frozen only because they agree on all 12 steps | `tests/conformance/test_ledger_n2c_submit_vectors.py` (the node's N2C codec, `node_codec_local_tx_submission`: strict xfail, N2C-SUBMIT-CODEC, until the m7.1.13 `GenTx` decoder); `packages/vibe-cardano/tests/network/n2c/test_n2c_server_cutover.py` sends all 12 frames to the running listener (no reply, EOF, nothing admitted) | `infra/ledger-oracle/README.md`, "Raw N2C submission" |
 | `tests/conformance/differential/tx/vectors/mutations.jsonl.gz` + `mutations.meta.json`: the tx differential's mutation corpus, 444 seeded edits (37 kinds, 12 each) of the transactions Haskell accepted in the m7.0.10 corpus, each with Haskell's verdict (accepted with its TxId, rejected with the `ApplyTxErr` CBOR and constructor classes, or undecodable) and the N2C GenTx codec's answer | the pinned oracle image `11.2.4-e3` (`sha256:04ad95cf…`): `load_snapshot`, `tick`, the corpus threaded, then `apply_tx` of each mutation against the state before its base, `decode` (`tx`, `n2c-gentx`) | `tests/conformance/differential/tx/test_tx_differential.py` (pin, counts, seed reproducibility, the short-signature class; vibe's four sinks are strict xfails) | `python -m vibe.tools.conformance.txdiff --freeze` (`--check` replays and compares) |
@@ -1573,8 +1641,21 @@ flowchart LR
   differs from the valid block's or that repeat a stored one: a body
   mutation keeps its header's hash, and what a ChainDB does with a second
   block of a known hash is part b's question (ChainDB session ops on the
-  oracle). Verdicts agree when both accept, or both reject with the same
-  first two constructors of the error path (`compare_verdicts`).
+  oracle). Verdicts agree (`compare_verdicts`) when both accept, or both
+  reject with the same error. Since M7.0.11f that comparison is strict: vibe's
+  error path is Haskell's whole path down to its leaf (every wrapper, the era
+  and the error constructor, no fewer and no more; `HASKELL_WRAPPERS` names the
+  wrapper constructors with their Haskell sources), every
+  `BlockTransitionError` failure is Haskell's down to its leaf, all of them in
+  Haskell's order, and every error's arguments are Haskell's: the hashes, byte
+  strings, numbers, redeemer purposes, `Network`s and credential constructors
+  (`KeyHashObj`/`ScriptHashObj`) of the oracle's `Show` text, in order
+  (`haskell_atoms`), against the same atoms of vibe's error (`vibe_atoms`). So
+  a `Mismatch`'s supplied and expected values, `UnexpectedBlockNo`'s block
+  numbers, `UnexpectedPrevHash`'s hashes, a Praos error's counters, KES periods,
+  VRF output and proof are all compared. Before, a vibe failure spine that was
+  a prefix of Haskell's (one constructor long, at worst) passed, and no
+  argument was compared outside `test_bbody_cases.py`.
 * **Today.** ~~The legacy ChainDB agrees on the valid chain and on duplicates
   and adopts every flipped-KES block (EVID-MISS-1, owned by m7.6.9).~~ The
   legacy ChainDB is deleted (M7.6.9d); `ChainSelSink`, the node's own
@@ -1654,7 +1735,7 @@ flowchart LR
     B --> S["scenarios<br/>linear, reverse, duplicate, pair,<br/>tie, interleaved, invalid_*"]
     S --> H["fresh ChainDB session (e6)<br/>chaindb_add_block per block,<br/>chaindb_tip, chaindb_reopen"]
     H --> O["scenarios.jsonl<br/>+ control"]
-    O --> V["vibe chain sink<br/>(ChainDB tip per block)"]
+    O --> V["vibe chain sink<br/>(ChainDB tip per block,<br/>then closeDB/openDB)"]
 ```
 
 * **The forks.** `infra/devnet/scripts/fork_chains.py` runs the 11.2.4
@@ -1678,6 +1759,23 @@ flowchart LR
   written, `getIsValid`, its invalid-set entry and the chain-selection trace
   events. After the last: the fragment, its anchor and every invalid block;
   the same after `closeDB` and `openDB` (initial chain selection).
+* **What is compared** (`run_vibe`). The tip after the setup and after every
+  block, and the final invalid set. Since M7.0.11f also, after every block, the
+  chain-selection trace events, in order, and the `written` flag
+  (`step_trace_difference`): vibe's `TraceAddBlockEvent` payloads named as the
+  oracle's `eventJson` names Haskell's (`vibe_event_names`: the `Ignore...`
+  events, `TryAddToCurrentChain`, `TrySwitchToAFork`, `StoreButDontChange`,
+  `AddedToCurrentChain`, `SwitchedToAFork`, and `InvalidBlock` with its error's
+  first three constructors and `ValidCandidate` from `AddBlockValidation`), and
+  `blockWrittenToDisk` against Haskell's `written`. The tip alone cannot tell
+  an ignored block from a re-processed one, so this is what pins
+  `IgnoreBlockOlderThanImmTip` (`written` false) and
+  `IgnoreBlockAlreadyInVolatileDB`. Both sinks, every kind of all three
+  scenario sets (`scenarios`, `live-scenarios`, `resign-scenarios`) agree.
+  `IgnoreInvalidBlock` appears in no frozen scenario (a known-invalid block is
+  still in the VolatileDB when it is re-sent, so Haskell answers
+  `IgnoreBlockAlreadyInVolatileDB`); freezing one that reaches it needs an
+  oracle run (a re-send after the invalid block's VolatileDB GC).
 * **The control** (Haskell against Haskell). Each fork given block by block
   ends at the tip and fragment db-synthesizer's ChainDB recorded. A restart
   selects the incremental tip except in 73 scenarios, all with two
@@ -1704,6 +1802,21 @@ flowchart LR
   invalid adoptions (`invalid_body`, `invalid_kes`, `invalid_first`: CDB-01)
   went with it, and their strict xfails left
   `tests/conformance/divergences/conformance.toml`.
+* **The restart (M7.6.6d).** After each scenario the same test restarts the
+  chain sink (`ChainSelSink.reopen`: `closeDB`, then `openDB` on the same
+  in-memory file systems, after the one `copyToImmutableDB` that Haskell's
+  background copy runner does in the oracle session) and compares it with
+  Haskell's `chaindb_reopen` answer (`chainsel_diff.reopen_vibe`): the tip,
+  the current chain's anchor and headers, and the invalid set (empty again
+  unless initial chain selection meets the invalid block). All 380 agree,
+  including the 73 where Haskell's restart leaves the incremental tip for
+  the other candidate of the same length, because `initialChainSelection`
+  ranks candidates by the unrestricted `Ord` (`ChainSel.hs:115-290`,
+  `Praos/Common.hs:181-185`). The copy does not change any answer in this
+  set: a block more than `k` behind the tip is already refused by
+  `olderThanImmTip` (`ChainSel.hs:428-433`), so it never reaches the
+  VolatileDB. `test_reopen_vibe_catches_a_kept_incumbent` is the control: a
+  restart that keeps the incumbent fails all 73.
 * **After the cutover.** A second sink, `ChainSelLibrarySink`
   (`vibe.tools.conformance.chainsel_library`, a test adapter), drives module
   6.6a's ChainSel port (`chain_sel.py`, what m7.6.9 wires in) over vibe's
@@ -1725,8 +1838,9 @@ flowchart LR
   and error constructors). The control `..._needs_its_validators` shows the
   invalid kinds differ once every block is accepted (`tick_then_reapply`), so
   the agreement there is the validators' (CDB-08 and CDB-01 closed in
-  M7.6.9d). Restarts are not compared: nothing copies blocks to the
-  ImmutableDB without the 6.7 background thread.
+  M7.6.9d). The library sink is not restarted: it has no `reopen`, and the
+  node's ChainDB above runs the same `initial_chain_selection` on its
+  restarts.
 
 `test_chainsel_oracle_live.py` (marker `oracle`) replays every scenario on
 the local image and skips without one that has the ChainDB session ops.
@@ -1808,6 +1922,24 @@ sequenceDiagram
   the same order on all 20, and agrees on all 267 cases. The control:
   `apply_block` from the first snapshot reaches db-analyser's tip and digests
   at slots 839 and 1564.
+* **db-analyser `validate-all-blocks` on the same ImmutableDB.** The preprod
+  Byron corpus (`test_byron_chunks.py`) on Conway blocks with transactions:
+  `packages/vibe-cardano/tests/storage/immutable_db/conway_live_corpus.py`
+  makes 2,105 damaged copies (every byte of the first block with a
+  transaction, sampled bytes of the other 44 blocks, every block cut in its
+  middle, bumped, cut and deleted primary and secondary indexes, a deleted
+  chunk), and `capture_conway_live_db_analyser.py` runs the pinned toolbox's
+  `db-analyser --db-validation validate-all-blocks --verbose` on each (2
+  containers, about 8 minutes) into
+  `tests/conformance/vectors/block/devnet-live-validate-all/`, with a record
+  naming the image and every input's SHA-256. vibe's `ValidateAllChunks`
+  open gives db-analyser's trace, tip and files on 2,061 cases; it differs on
+  the 45 bumps that turn the era tag 7 into 8 (Haskell's Dijkstra decoder
+  refuses the block and truncates the chunk, vibe's storage adapter keeps
+  it: `gaps/storage.md`, "ImmutableDB block codec is a temporary adapter").
+  Reported verdict-level, so `test_conway_live_chunks.py` holds the per-case
+  replay until that divergence has its registry entry; it checks the
+  untouched chain's rows, tip and files and the corpus today.
 
 ## Re-signed header mutations (M7.0.11c)
 
@@ -1892,6 +2024,119 @@ flowchart LR
 
 `python -m vibe.tools.oracle.resign_vectors --check` re-asks the oracle
 (Docker; the pinned e5, e6 and e7 images all give the frozen bytes).
+
+## Block-only transaction outcomes (M7.0.11g)
+
+Some transaction outcomes exist only inside a block: the mempool never sees
+them, or judges them another way. The conformance audit lists them as gaps
+G13 and G18 and the blocks-body "cheap list".
+`vibe.tools.conformance.block_only_cases` builds one block per outcome:
+
+* it builds and signs the transactions itself, with the tx corpus's builder
+  (`tx_corpus_gen.Draft`, `finish`);
+* it puts them in the body of block 68 of the re-signing chain;
+* it re-signs the header over the new body (`resign`: same pool, slot, VRF
+  proof and opcert; a new body size and body hash).
+
+Header checks therefore pass, and the ledger decides.
+
+```mermaid
+flowchart LR
+    S["re-signing chain snapshot 1285<br/>+ gov set-up + planted outputs"] --> P10["state at PV 10"]
+    S --> P11["state at PV 11"]
+    T["case transactions<br/>(built, signed)"] --> B["block 68 body<br/>header re-signed"]
+    B --> O["apply_block (e7)<br/>verdicts.jsonl"]
+    P10 --> O
+    P11 --> O
+    B --> V["vibe ledger sink"]
+    P10 --> V
+    P11 --> V
+    O --> C{"same verdict,<br/>failures, digests?"}
+    V --> C
+```
+
+Every case is judged at protocol version 10 and 11. The cases:
+
+| Cases | Outcome | Haskell (cardano-ledger 8af7a3a9) |
+|---|---|---|
+| `refs_block_*` | `BodyRefScriptsSizeTooBig`: at 1 MiB and one byte over; an output created earlier in the block; a collateral return created earlier in the block; a spent output referenced again (the block-start UTxO up to PV 10, a running union from PV 11) | Conway `Rules/Bbody.hs:343-384` |
+| `tx_refs_*` | `ConwayTxRefScriptsSizeTooBig` on the block path: at 200 KiB, one byte over, and over only once an earlier transaction's output is counted | Conway `Rules/Ledger.hs:467-481` |
+| `x2_*` | an IsValid=False transaction whose withdrawal, treasury value, certificate, vote, proposal or reference-script size would fail, one at a time and all together, plus the same body flagged valid | Conway `Rules/Ledger.hs:375-437` |
+| `mempool_only_*` | an unelected committee member's vote (a MEMPOOL check before PV 11, a GOV check from PV 11), and a transaction whose inputs are all spent | Conway `Rules/Mempool.hs:113-140` |
+| `input_set_empty` | no spend inputs; the outputs and fee are paid by a reward withdrawal | Shelley `Rules/Utxo.hs:440` |
+| `same_block_*` | after an IsValid=False transaction, a later transaction in the same block spends its collateral return, its regular output, its collateral input or its regular input | Babbage `Rules/Utxo.hs:477-502`, `Collateral.hs:43-60` |
+| `flag_*` | mis-flagged transactions in both directions, a flagged-invalid transaction without scripts, and a correctly flagged failing script | Babbage `Rules/Utxos.hs:139-155, 201-222` |
+| `control_*` | block 68 unchanged, and one plain payment | |
+
+The derived states are not committed: `derive_snapshot` rebuilds them, and
+`manifest.json` records their SHA-256. The inputs are committed:
+
+* `tests/conformance/vectors/block/block-only-cases/blocks/*.cbor`;
+* `manifest.json`, which holds no expected answer. Both paths are listed in
+  `provenance.INPUTS`.
+
+`python -m vibe.tools.conformance.block_only_cases --freeze` asks the pinned
+e7 image and writes `verdicts.jsonl` and `meta.json`. It ran once on the
+devnet host (2026-12-30, image ID `sha256:b6c7702c35b4...`, which `meta.json`
+records); `--check` asked again and got the same 58 verdicts.
+`test_block_only_cases.py` compares vibe with them. vibe answers through the
+LedgerDB's `ExtLedgerApplyBlock` (`tickThenApply`), the path ChainSel's
+`validateFork` takes (`LibraryExtLedgerSink`). The comparison is the strict
+`compare_verdicts` of conformance batch A, plus the stage and the tip:
+
+* for a rejection: the stage (`tickThenApply`), the whole error path down to its
+  leaf, every failure in Haskell's order down to its leaf, and every argument of
+  every failure (`haskell_atoms` and `vibe_atoms`: sizes, coins, hashes, inputs,
+  networks, credential kinds, `IsPhase2Valid` flags and voter kinds);
+* for an acceptance: the new tip (slot, hash, block number) and every post-state
+  digest.
+
+The oracle's `apply_block` gives the error as `Show` text only, because
+`ExtValidationError` has no `EncCBOR`, so there are no error bytes to compare.
+
+vibe gives Haskell's answer on 56 of the 58 in full. The other two are
+`flag_valid_script_fails` at PV 10 and PV 11, and both differ only in
+`PlutusFailure`'s message. vibe holds that text (`show (pretty pwcArgs)`) for
+M7.8.10, so these two are registered divergences PLU-1 in
+`divergences/conformance.toml`. `test_vibe_gives_haskells_plutus_failure_but_its_message`
+compares everything else on them: the verdict, the stage, the path, the spines,
+the `Phase2Valid` flag and the base64 `PlutusWithContext`, byte for byte, and the
+first seven lines of the message, the part vibe writes
+(`script_failure_header_lines`).
+
+Wiring the strict comparison exposed two gaps in the comparator; both are fixed in
+`blockdiff`:
+
+* The oracle's `err_path` stops before a bare nullary argument, for example at
+  `UtxoFailure` before `InputSetEmptyUTxO`. The comparator now reads the leaf from
+  the first failure's text.
+* A `Text` literal with a character past U+00FF, such as the `\8734` (∞) in a
+  validity range, decodes to UTF-8.
+
+The adversarial review found three more places where the comparison was looser
+than it claimed, and fixed them (vibe already agreed on all three):
+
+* `ValidationTagMismatch`'s `IsPhase2Valid` (`Phase2Invalid` or `Phase2Valid`,
+  Alonzo `Tx.hs:159-161`) is now an argument. Before this fix, a vibe failure
+  with the flag flipped compared equal.
+* A `Voter`'s constructor (`CommitteeVoter`, `DRepVoter` or `StakePoolVoter`,
+  Conway `Governance/Procedures.hs:351-354`) is now an argument. Before this
+  fix, a committee voter over the same credential passed for a DRep voter.
+* When the leaf is read from the first failure's text, Haskell's `err_path`
+  must lead to that failure. Before this fix, the path's wrappers after
+  `BlockTransitionErrorInternal` were replaced without being checked.
+
+Haskell's answers settle two PV splits:
+`refs_block_created_in_block` and `refs_block_collateral_return` pass at PV 10
+(the block-start UTxO) and fail with `BodyRefScriptsSizeTooBig` at PV 11 (the
+running union), and `mempool_only_unelected_cc_vote` is accepted in a block at
+PV 10 and refused at PV 11.
+
+The first run found a crash. vibe raised `NotImplementedError` for
+`flag_valid_script_fails`: Haskell rejects that block with
+`ValidationTagMismatch`, but the block path formats the whole failure, and
+`PlutusFailure`'s `repr` forced the held script-failure text (M7.8.10). The
+`repr` no longer forces it.
 
 ## Running Subsets
 

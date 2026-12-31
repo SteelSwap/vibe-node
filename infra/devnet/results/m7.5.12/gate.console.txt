@@ -1,0 +1,291 @@
+cek_timing_gate: image vibe-devnet-vibe-node:local id sha256:c176076d6ea2d11ead7a04fd6b344a04821e5d30ca5e386a18c7fe9cec885bb6
+cek_timing_gate: revision 48ec2ab789f9e530da721b98830804531c6be6e2
+cek_timing_gate: oracle image id sha256:9e54dc2fc5f7dfa30b9e04078d4088c106a70cbddb9d531e379d671fb4ccb739 (base python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534)
+cek_timing_gate: oracle checksum=sha256:4321c934c8bd7e89899c39a1b3f57e6fcbad34232308aecb55d6fcdb57ceb4e8 uplc-x86_64-linux-ghc96 1.71.0.0
+cek_timing_gate: BEGIN golden
+{
+  "devnet": {
+    "alonzo_genesis_sha256": "4291b3e5fbcdd1f1daed9ab8f78e4d0181eb7eac4506e34c8aa0fecab6051f3b",
+    "maxTxExUnits": {
+      "memory": 140000000,
+      "steps": 10000000000
+    }
+  },
+  "oracle_image": "sha256:9e54dc2fc5f7dfa30b9e04078d4088c106a70cbddb9d531e379d671fb4ccb739",
+  "tx_budget": [
+    10000000000,
+    140000000
+  ],
+  "uplc": "plutus 1.71.0.0 uplc evaluate (variant G, cost model E)",
+  "workloads": {
+    "add-integer": {
+      "fit": {
+        "counting": {
+          "cpu": 9999583548,
+          "kind": "ok",
+          "mem": 40141388,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "edd1389267f45450ef06abcca3e26c2353f5d2295a21d104cff8a2599f5d3829",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            416452,
+            99858612
+          ]
+        }
+      },
+      "n": 11131,
+      "over": {
+        "counting": {
+          "cpu": 10000481850,
+          "kind": "ok",
+          "mem": 40144994,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "66adf4efbdd4f3558f9638e1e34d0bec3122c3d578a9f0d005aaaf27da1c4a57",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -1850,
+            99858006
+          ]
+        }
+      }
+    },
+    "bls-miller-loop": {
+      "fit": {
+        "counting": {
+          "cpu": 9945946972,
+          "kind": "ok",
+          "mem": 110382,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "029c300489e736d820cdae58689fe18a693e32b4efea7cee0ccf8d88dacf0513",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            54053028,
+            139889618
+          ]
+        }
+      },
+      "n": 26,
+      "over": {
+        "counting": {
+          "cpu": 10328460933,
+          "kind": "ok",
+          "mem": 114512,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "4084f995fb8a04a70c121ac96af00de28a9691388cd9cd0d2ccfba53836f67f0",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -72489566,
+            139896464
+          ]
+        }
+      }
+    },
+    "ed25519": {
+      "fit": {
+        "counting": {
+          "cpu": 9986362794,
+          "kind": "ok",
+          "mem": 704778,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "9a3a7fba9bf7ac2ba0465a692732bd27146c78de606920bc58b2a15418b8e58b",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            13637206,
+            139295222
+          ]
+        }
+      },
+      "n": 184,
+      "over": {
+        "counting": {
+          "cpu": 10040633331,
+          "kind": "ok",
+          "mem": 708592,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "359acc668f8ba18fd42a96ecbf4d800bb17e5ead3903e143215a2d4885d49e7d",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -39468237,
+            139297312
+          ]
+        }
+      }
+    },
+    "loop": {
+      "fit": {
+        "counting": {
+          "cpu": 9999530916,
+          "kind": "ok",
+          "mem": 42386882,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "71d6bb63f14f71d2c0627b2bd303fe0a9d9c8c3e250d3e1b9c00a9435d7b2e9d",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            469084,
+            97613118
+          ]
+        }
+      },
+      "n": 14595,
+      "over": {
+        "counting": {
+          "cpu": 10000216010,
+          "kind": "ok",
+          "mem": 42389786,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "329be0531be4de5c04ef3a1f8fc802bab3df2d22ffee87020eb70549f51d6a0c",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -24010,
+            97611414
+          ]
+        }
+      }
+    },
+    "sha2-10KiB": {
+      "fit": {
+        "counting": {
+          "cpu": 9973396524,
+          "kind": "ok",
+          "mem": 1137866,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "c9860b45a26f9a87ef87c00c35661257263959dbb94029eddb2bdee61d7df40b",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            26603476,
+            138862134
+          ]
+        }
+      },
+      "n": 333,
+      "over": {
+        "counting": {
+          "cpu": 10003344910,
+          "kind": "ok",
+          "mem": 1141274,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "233d7932275975215fd2c82c9c862822a257720a84613b01cd0cf08cb0e0c1cb",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -163816,
+            138877230
+          ]
+        }
+      }
+    },
+    "unconstr-data": {
+      "fit": {
+        "counting": {
+          "cpu": 9999537470,
+          "kind": "ok",
+          "mem": 43509634,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "39e2386e1011e870106ddcd21f8e572f5e386aadd6903af9d3457a342c45fd1b",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "kind": "ok",
+          "mem_limit": 140000000,
+          "remaining": [
+            462530,
+            96490366
+          ]
+        }
+      },
+      "n": 12662,
+      "over": {
+        "counting": {
+          "cpu": 10000327152,
+          "kind": "ok",
+          "mem": 43513070,
+          "result_flat_sha256": "c7a063cbfd7a2116095034674d7fd32a09dc7d8fb05164028155656622d53fbe"
+        },
+        "program_sha256": "f58b4f7863f78dbfed71736114e2caa8507ff9b114901e24b92bcb2d1a8ae4bc",
+        "restricting": {
+          "cpu_limit": 10000000000,
+          "error": "CekOutOfExError",
+          "kind": "fail",
+          "mem_limit": 140000000,
+          "remaining": [
+            -7152,
+            96488930
+          ]
+        }
+      }
+    }
+  }
+}
+cek_timing_gate: END golden
+cek_timing_gate: sha256 28e203cde8e2f103dde01884c907774f9e0e2d36d57d9e23f16d81d5dfcda9a4 uplc/machine.py (pin copy same)
+cek_timing_gate: sha256 d7b0fce58786764f3c21694defd6681fe986e1b0229639faaa1c2a10b6cc3e87 uplc/builtin_semantics.py (pin copy same)
+cek_timing_gate: sha256 0dd86c5cf4d258000524147bc6fea1b2cc016334d04f4faf184bfdf47071e021 uplc/ledger_api/eval.py (pin copy same)
+cek_timing_gate: sha256 289af343f4dc4e935af91404686c6a234a693aaa25100905149a1b1e2d4d1a0a golden.json
+cek_timing_gate: sha256 924cf9e5ee4a781d32f8f00e90e5fd1afc36ce4fe87a35ea39ddc0305863d0be max_budget_cases.py
+cek_timing_gate: sha256 62fd94d01ab37ccd9fc472772816b28e0b4e0bbef4dba6482f4ab94f418567fd cek_timing_gate.py
+cek_timing_gate: sha256 4291b3e5fbcdd1f1daed9ab8f78e4d0181eb7eac4506e34c8aa0fecab6051f3b alonzo-genesis.json
+cek_timing_gate: sha256 8320b7352b21fb677ae65a629cd494c4065eac0a3c890f88ef8feadf9adda4b0 conway-genesis.json
+cek_timing_gate: sha256 de2f97654e497d9768f1ebd04d279ce0c813c9ca45722246d5d21006ae9b3b03 shelley-genesis.json
+cek_timing_gate: python 3.14.11 (CPython); 100 reps after 1 warm-up; budget cpu=10,000,000,000 mem=140,000,000 (devnet maxTxExUnits); PV [10, 11]
+
+| workload | PV | iterations (Haskell) | cpu spent | mem spent | budget matches Haskell | n + 1 runs out | median ms | p99 ms | max ms | CEK share p99 ≤ 250 ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| loop | 10 | 14,595 | 9,999,530,916 | 42,386,882 | yes | yes | 111 | 130 | 136 | pass |
+| loop | 11 | 14,595 | 9,999,530,916 | 42,386,882 | yes | yes | 111 | 121 | 123 | pass |
+| sha2-10KiB | 10 | 333 | 9,973,396,524 | 1,137,866 | yes | yes | 5 | 9 | 11 | pass |
+| sha2-10KiB | 11 | 333 | 9,973,396,524 | 1,137,866 | yes | yes | 5 | 6 | 12 | pass |
+| ed25519 | 10 | 184 | 9,986,362,794 | 704,778 | yes | yes | 3 | 3 | 3 | pass |
+| ed25519 | 11 | 184 | 9,986,362,794 | 704,778 | yes | yes | 3 | 3 | 3 | pass |
+| bls-miller-loop | 10 | 26 | 9,945,946,972 | 110,382 | yes | yes | 9 | 10 | 17 | pass |
+| bls-miller-loop | 11 | 26 | 9,945,946,972 | 110,382 | yes | yes | 9 | 10 | 13 | pass |
+| add-integer | 10 | 11,131 | 9,999,583,548 | 40,141,388 | yes | yes | 109 | 121 | 126 | pass |
+| add-integer | 11 | 11,131 | 9,999,583,548 | 40,141,388 | yes | yes | 109 | 120 | 123 | pass |
+| unconstr-data | 10 | 12,662 | 9,999,537,470 | 43,509,634 | yes | yes | 126 | 136 | 138 | pass |
+| unconstr-data | 11 | 12,662 | 9,999,537,470 | 43,509,634 | yes | yes | 126 | 137 | 142 | pass |
+
+cek_timing_gate: verdict pass
+cek_timing_gate: exit 0

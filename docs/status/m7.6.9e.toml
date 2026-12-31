@@ -1,5 +1,5 @@
 module = "m7.6.9e"
-vnode = "VNODE-773"
+vnode = "VNODE-773"  # rides M7.6.9d's card: no part card of its own
 state = "merged"
 closes = []
 summary = "The re-signed ChainDB scenarios open the node's ChainDB from genesis, as the Haskell half's sessions do, and the node's ChainDB then agrees with cardano-node 11.2.4 on the tip and the invalid set in all 156 (CDB-INV-1, found at the M7.6.9d cutover; not a plan finding). CDB-INV-1 was the harness's, not the ChainDB's: test_vibe_chain_sel_sink_invalid_set opened ChainSelSink on the chain directory, which puts block 0 in the ImmutableDB before the scenario starts, while resign_vectors opens every Haskell session with chaindb_open from the configuration alone, so the setup's block 0 is volatile there. The rs_prev_hash/1 mutant's prev hash is genesis: from genesis it is a fork that constructPreferableCandidates reaches (Paths.isReachable) and validates, failing the envelope's block number (UnexpectedBlockNo); from a block-0 immutable tip it is behind the anchor, and Haskell's own chainSelectionForBlock gives StoreButDontChange there too, which is what the node did. Opened from the configuration, as the chain-selection differentials already are, both re-signed ChainDB tests pass on all 26 groups, and the two strict CDB-INV-1 xfails are removed. No node code changed."

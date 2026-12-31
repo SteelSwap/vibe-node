@@ -915,7 +915,7 @@ which splits again:
 Haskell's `"HeaderState from wrong era"` and `"AnnTip from wrong era"` errors, and the per-era configs are built
 only for an era that answers. `GetSystemStart` is `getSystemStart` of the block config: for the Cardano block the
 first era's, Byron's genesis `startTime` (`getSameConfigValue`, whose equality check is compiled out of a release
-build). `GetChainBlockNo` and `GetChainPoint` read the forker's header state.
+build). The node's block config is `cardano_block_config` of `protocol_info_cardano` (`CardanoBlockConfig`, `Node.hs:845-854`, M7.8.12e). `GetChainBlockNo` and `GetChainPoint` read the forker's header state.
 
 | Module (`packages/vibe-cardano/src/vibe/cardano/…`) | Haskell counterpart (11.2.4 pins) |
 |---|---|

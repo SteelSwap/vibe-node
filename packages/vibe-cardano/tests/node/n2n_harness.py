@@ -989,7 +989,24 @@ class Peer:
             return
         coro = _set(served, state)
         try:
-            asyncio.run_coroutine_threadsafe(coro, loop).result(5)
+            fut = asyncio.run_coroutine_threadsafe(coro, loop)
+            # In slices, so that a peer side that ends with the step queued ends the wait.
+            # If the step lands as the loop stops, after asyncio.run has cancelled the
+            # pending tasks, the loop never runs it and no one cancels it. A plain
+            # result(5) then waited out the full 5 s and raised TimeoutError (the close-at-once
+            # test's kill branch, under load).
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    fut.result(_SLICE)
+                    return
+                except concurrent.futures.TimeoutError:
+                    if self._peer_ended.is_set():  # the peer's side has ended: nothing served
+                        fut.cancel()
+                        coro.close()
+                        return
+                    if time.monotonic() >= deadline:
+                        raise
         except RuntimeError:  # the connection has ended: nothing is served any more
             coro.close()
             if not loop.is_closed():

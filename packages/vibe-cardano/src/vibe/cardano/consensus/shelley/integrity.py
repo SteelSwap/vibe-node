@@ -10,7 +10,8 @@ Haskell sources (cardano-node 11.2.4):
 * ``I`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Integrity.hs;
 * ``PP`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/Praos.hs;
 * ``TP`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/TPraos.hs;
-* ``BH`` = vendor/cardano-ledger/libs/cardano-protocol/src/Cardano/Protocol/Praos/BlockHeader.hs.
+* ``BH`` = vendor/cardano-ledger-protocol/libs/cardano-protocol/src/Cardano/Protocol/Praos/BlockHeader.hs
+  (cardano-protocol 0.2.0.3, the second checkout ``vendor/pins.toml`` names).
 
 Plan module 3.8 is split in three parts (Elder, 2026-12-24):
 :func:`verify_header_integrity` is 3.8b (``m7.3.8b-envelope-checks``), which
@@ -18,7 +19,8 @@ needs only the typed header of plan module 1.5 and the KES of 1.2;
 :func:`verify_block_integrity` is 3.8c (``m7.3.8c-block-integrity``), because
 its ``blockMatchesHeader`` needs the body hash of plan module 1.12a. Storage
 2.2/2.7 wait on 3.8c (rework plan §2.3 #9). 3.8c also gives
-:func:`verify_header_integrity` the TPraos instance (TP:79-98), so the
+:func:`verify_header_integrity` the TPraos instance, ``ProtocolHeaderSupportsKES (TPraos
+c)`` (TP:79-98), so the
 integrity of a Shelley to Alonzo block is Haskell's too.
 """
 
@@ -55,8 +57,9 @@ def verify_header_integrity(slots_per_kes_period: int, raw: Header) -> bool:
     as the class method does in Haskell.
 
     Haskell: ``verifyHeaderIntegrity`` of ``instance ProtocolHeaderSupportsKES (Praos c)``
-    (PP:80-96) and of ``instance ProtocolHeaderSupportsKES (TPraos c)`` (TP:79-98),
-    re-exported by I:3-5; ``KES.verifySignedKES``
+    (PP:79-96) and of ``instance ProtocolHeaderSupportsKES (TPraos c)`` (TP:79-98),
+    re-exported by the ``module Ouroboros.Consensus.Shelley.Ledger.Integrity`` header
+    (I:1-4); ``KES.verifySignedKES``
     (cardano-crypto-class ``Cardano/Crypto/KES/Class.hs:576-584``).
 
     Raises:

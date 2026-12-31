@@ -1167,6 +1167,14 @@ stateDiagram-v2
   with Haskell's exception class. Chain-sync jumping, the limit-on-patience
   bucket and the historicity check run as Haskell runs them in Praos mode:
   disabled, and `noCheck` (Genesis.hs:116-119, Node.hs:576-579).
+  In GenesisMode, which the
+  official 11.2.4 mainnet, preview and preprod configs set, Haskell enables
+  all three by default (`mkGenesisConfig`, Genesis.hs:108-190: a 4320-slot
+  jump, a 100 000-token bucket leaking 500 tokens/s, a 133 200 s historicity
+  cutoff). vibe refuses GenesisMode at start-up until M7.3.19e; the three are
+  M7.7.14 and M7.7.15 ([Genesis mode](../genesis-mode.md)). The jumping
+  governor is a library already (M7.7.15a,
+  [Chain-sync jumping](#chain-sync-jumping-m7715a-vnode-794)).
 - **Live since m7.7.12c, validating since M7.7.13.** Every outbound connection
   runs `chain_sync_client` inside `bracket_chain_sync_client` (the initiator app
   `a_chain_sync_client`), with `cardano_chain_sync_header_checks` as its
@@ -1260,6 +1268,183 @@ outcome checks, and the vendored `Header_*` goldens through the codec),
 devnet checks are `tests/conformance/test_chainsync_client_devnet_vectors.py`,
 fed by `tests/conformance/network_oracle/capture_chainsync_client.py`. They
 skip until a run captures their vectors.
+
+## The leaky bucket for the limit on patience (M7.7.14a, VNODE-792)
+
+In GenesisMode every chain-sync client races a leaky bucket: the Limit on
+Patience (LoP). A peer that does not send us useful headers fast enough
+lets the bucket run dry and is disconnected with `EmptyBucket`. Part a is the
+bucket itself, a library; part b (M7.7.14b) puts it into the chain-sync
+client. Nothing in the running node uses it yet. The whole plan is on the
+[Genesis mode](../genesis-mode.md) page.
+
+```mermaid
+sequenceDiagram
+  participant A as Action thread (the chain-sync client)
+  participant B as Bucket TVar
+  participant L as Leaker thread
+  A->>B: run_against_bucket: bucket starts full
+  A->>L: maybeStartThread: version 0 (rate > 0)
+  L->>B: snapshot: level, rate
+  L->>L: register_delay(level / rate)
+  A->>B: fill 1 token (validated header, new best block number)
+  Note over L: the timer fires
+  L->>B: snapshot: level > 0, so wait again
+  A->>B: update_config (GSM change: refill, new rate)
+  B-->>L: new version: wake now, recompute
+  Note over L: level reaches 0
+  L->>A: throwTo: on_empty's exception (EmptyBucket)
+```
+
+Haskell: `Ouroboros.Consensus.Util.LeakyBucket` (ouroboros-consensus
+88ae3dbc, `Util/LeakyBucket.hs`). The port is
+`packages/vibe-cardano/src/vibe/cardano/consensus/util/leaky_bucket.py`:
+
+| Haskell (LeakyBucket.hs) | vibe |
+|---|---|
+| `Config`, `dummyConfig`, `State`, `FillResult`, `Handlers` (:60-131) | `Config`, `dummy_config`, `State`, `FillResult`, `Handlers` |
+| `fill'`, `setPaused'`, `updateConfig'` (:134-161) | `fill_`, `set_paused_`, `update_config_` |
+| `execAgainstBucket`, `execAgainstBucket'`, `evalAgainstBucket`, `runAgainstBucket` (:167-285) | `exec_against_bucket`, `exec_against_bucket_`, `eval_against_bucket`, `run_against_bucket` |
+| `init`, `leak`, `snapshot`, `snapshotFill` (:289-419) | `_init`, `_leak`, `snapshot`, `snapshot_fill` |
+| `diffTimeToSecondsRational`, `secondsRationalToDiffTime`, `atomicallyWithMonotonicTime` (:423-438) | same names in snake case |
+
+How it carries Haskell's types:
+
+- **Exact arithmetic.** Levels, capacities and rates are `Fraction`s, as
+  Haskell's are `Rational`s. Times are integers of picoseconds, as GHC's
+  `DiffTime` is. `secondsRationalToDiffTime` rounds down to the picosecond,
+  and `diffTimeToMicrosecondsAsInt` (io-classes) rounds down to the
+  microsecond. So a bucket with a tiny positive level whose wait rounds to
+  0 µs runs `on_empty` at once, as Haskell's does (LeakyBucket.hs:371-373).
+- **Two threads.** The action runs in the calling thread and the leaker runs
+  beside it through `with_async`. What `on_empty` raises reaches the action's
+  thread through the resource registry's `throwTo`, so the action can catch
+  `EmptyBucket` itself (`prop_catchException`).
+- **The version `TMVar`, quirks included.** A configuration with rate 0
+  empties the leaker's version `TMVar` and puts nothing back. The next
+  positive rate puts version 0 again. A leaker still waiting on version 0 is
+  then not woken, and it wakes only at its old deadline. The tests pin this
+  down.
+- **One STM body for the `orElse`.** `vibe.core.stm` has no `orElse`. The
+  leaker's wait ("the timer fired, or else the version changed") is one
+  transaction body. Neither branch writes, so the transaction is the same.
+- **The clock is a seam.** Every time reading and every timer goes through a
+  `BucketClock` (`get_monotonic_time` in picoseconds, `register_delay` in
+  microseconds). `TimerClock` adapts M7.2.14's `vibe.core.timer.Clock` to it,
+  converting the units exactly. The default, `SYSTEM_CLOCK`, is
+  `TimerClock(REAL_CLOCK)`, the real monotonic clock and timer thread; a
+  `TimerClock` over a `SimClock` gives the bucket simulated time.
+- **One edge differs.** If the leaker is cancelled while `on_empty` runs,
+  the cancel is not forwarded to the action. Haskell's `on_empty` is
+  `throwIO` or `pure ()` in every caller, so a cancel cannot land inside it
+  there.
+
+Tests (`packages/vibe-cardano/tests/consensus/test_leaky_bucket.py`):
+
+- **Haskell's own tests, ported.** These are the play tests, `prop_noRefill`
+  (with the LoP's 100 000 tokens at 500/s among the cases), the exception
+  tests, and `prop_random` against Haskell's model `modelActions` (Tests.hs).
+  The expected values are the ones written in those Haskell tests.
+- **The runner.** They run under a test-only manual clock
+  (`leaky_bucket_sim.py`). It moves time only when the action waits, and it
+  waits for the leaker at each instant, as IOSim does. Sometimes the action's
+  wait ends at the very instant a leaker timer fires (a tie). io-sim 1.8.0.1
+  queues the leaker first, but every committed transaction yields, so the two
+  threads alternate one transaction each and the leaker reads the bucket only
+  in its third. It therefore sees the action's first two transactions at that
+  instant, or fewer if the action waits again first. If the action ends with
+  no transaction, the leaker is cancelled before it reads the bucket. The
+  manual clock lets the leaker react at the action's next wait instead. That
+  gives the same answer when the action makes at most two transactions before
+  waiting, or ends after at most two with a bucket the leaker would not find
+  empty. The clock records any other tie, and the replay fails on it. The
+  frozen answers below showed the rule: before it, the clock fired the timer
+  first and threw `EmptyBucket` where Haskell returns level 0. Only hand cases
+  0, 5, 6, 10, 11, 12 and 13 have a tie. M7.2.14's `SimClock` is not used
+  here. It counts nanoseconds, and the vectors' delays are picoseconds.
+- **Hand traces.** These cover lines no Haskell test asserts: the version
+  `TMVar` protocol, the early wake-up on a new rate, the zero-rate quirk,
+  `fillOnOverflow = False` and the strict overflow test. They are vibe's
+  reading of the code, not Haskell answers.
+- **The frozen Haskell answers.** IOSim runs from the M7.0.16
+  `genesis-traces` image are frozen as
+  `tests/conformance/vectors/genesis/leaky-bucket-run.jsonl` (15 hand cases)
+  and `leaky-bucket-gen.jsonl` (200 draws of `prop_random`'s generator).
+  `tests/conformance/consensus/test_leaky_bucket_vectors.py` replays every row
+  through `run_against_bucket`. All 215 match exactly: the state after each
+  prefix of the actions (level, time, paused, configuration generation, or
+  `EmptyBucket`), the final state, and the instants at which `onEmpty` ran.
+  vibe's port of the test model `modelActions` also gives Haskell's `model` on
+  every row.
+
+## Chain-sync jumping (M7.7.15a, VNODE-794)
+
+Chain-sync jumping (CSJ) is how a Genesis-mode Haskell node avoids
+downloading the same headers from every peer while it syncs. One peer, the
+*dynamo*, serves headers as usual. Every `jumpSize` slots (4320 by default)
+the other peers, the *jumpers*, are asked with one `MsgFindIntersect`
+whether they have the dynamo's chain up to that point. A jumper that says no
+bisects the disagreement with more one-point jumps. The jumper with the
+oldest disagreement becomes the *objector*, which syncs normally so that the
+density disconnector (GDD) can choose between it and the dynamo. CSJ is a
+Haskell engineering component, not part of the Genesis paper, and it runs
+only in GenesisMode ([Genesis mode](../genesis-mode.md)).
+
+M7.7.15a ports the governor as a library. Nothing in the node calls it yet:
+the chain-sync client keeps Haskell's CSJ-disabled hooks (`noJumping`) until
+M7.7.15b, which needs the C2 train, M7.7.13's header validation and
+M7.7.14b's patience bucket.
+
+| vibe module | Haskell (ouroboros-consensus 88ae3dbc) |
+|---|---|
+| `network/chainsync_client_state.py` | the CSJ states: `ChainSyncJumpingState` (`Dynamo`, `Objector`, `Disengaged`, `Jumper`), `DynamoInitState`, `ObjectorInitState`, `JumperInitState`, `ChainSyncJumpingJumperState` (`Happy`, `LookingForIntersection`, `FoundIntersection`) and `JumpInfo`, whose equality is its fragment's head point (`ChainSync/Client/State.hs:176-313`) |
+| `network/chainsync_jumping.py` | `Ouroboros.Consensus.MiniProtocol.ChainSync.Client.Jumping` (`Jumping.hs:238-1103`): the `Jumping` hooks, `noJumping`, `mkJumping`, `nextInstruction`, `onRollForward`, `onRollBackward`, `onAwaitReply`, `processJumpResult`, `updateJumpInfo`, `registerClient`, `unregisterClient`, `rotateDynamo`, `backfillDynamo`, `promoteToDynamo`, `electNewObjector` and the traces |
+
+```mermaid
+stateDiagram-v2
+    [*] --> Dynamo: registered, no dynamo yet (PreSyncing or Syncing)
+    [*] --> Jumper: registered, a dynamo exists
+    [*] --> Disengaged: registered while CaughtUp
+    Jumper --> Jumper: accepted jump / bisecting a rejected one
+    Jumper --> Objector: intersection found, oldest disagreement
+    Jumper --> Disengaged: MsgAwaitReply
+    Objector --> Jumper: a jumper disagrees earlier, or a new dynamo is promoted
+    Objector --> Dynamo: dynamo lost, objector Started
+    Objector --> Disengaged: MsgAwaitReply, rollback before its bad point, its bad point arrives, rejected good point
+    Jumper --> Dynamo: dynamo lost or rotated (first engaged peer)
+    Dynamo --> Jumper: rotated by block-fetch (starvation), another dynamo promoted
+    Dynamo --> Disengaged: MsgAwaitReply, rollback before its last jump, rejected good point
+```
+
+- **One transaction per Haskell transaction.** Every governor function
+  takes the running `vibe.core.stm` transaction, so a caller runs exactly
+  the STM block Haskell runs. A jumper with nothing to do waits in a
+  blocking transaction (`BLOCKING`), as Haskell's `retry` does.
+- **Boundaries are Haskell's.** The dynamo triggers jumps when
+  `succWithOrigin slot > jumpSize + succWithOrigin lastJumpSlot`, before
+  the triggering header is validated, so the jump target is the candidate
+  without it. An objector is replaced only by a jumper whose disagreement
+  is strictly older; `sortOn` is stable, so ties go to the earlier peer in
+  the handle sequence (registration order, with a rotated dynamo moved to
+  the end). A fresh jumper that accepts a jump made before it was reset
+  still takes the jump as its candidate and jump info (J:618-619), but its
+  jumper state does not change; a rejection leaves it untouched.
+- **The GSM is read once.** A peer that registers while the GSM is
+  `CaughtUp` stays disengaged for the life of its connection
+  (`Jumping.hs:795-841`).
+- **Haskell `error`s are `CsjInvariantViolation`.** For example, a dynamo
+  that must trigger jumps but has no jump info.
+
+Tests: `packages/vibe-cardano/tests/network/test_chainsync_jumping.py`
+traces each function's branches by hand against the cited Haskell lines.
+`tests/conformance/network/test_csj_governor_vectors.py` replays scripted
+governor runs exported from Haskell's own `Jumping` functions under IOSim.
+It stays pending: the pinned M7.0.16 `genesis-traces` image has no `Jumping`
+operation-sequence subcommand (T1(e)). The same file checks that each of the
+1396 CSJ events in the frozen `peer-sim` records reads into
+`chainsync_jumping`'s event types and writes back as Haskell's `show`. The
+whole-client evidence, the upstream CSJ tests in the peer simulator, comes
+with M7.7.15b.
 
 ## Block-fetch client (m7.7.9b, VNODE-705)
 
@@ -1457,9 +1642,14 @@ flowchart TD
   `calculatePeerFetchInFlightLimits` (at least 192 KiB and 384 KiB). The
   fetch mode is deadline while the chain is fewer than 1000 slots behind the
   wall clock and bootstrap peers are not required, and bulk sync otherwise.
-- **Not ported.** The Genesis decision (`Decision/Genesis.hs`), which
-  11.2.4's Praos mode never calls, and the Peras branches of the fragment
-  comparisons, which an empty Peras weight snapshot never takes.
+- **Genesis.** The Genesis decision (`Decision/Genesis.hs`), which
+  11.2.4's Praos mode never calls but GenesisMode (the official configs)
+  calls while the node is `TooOld` with LoE/GDD on (`FetchMode.hs:19-32`),
+  is a library since M7.7.16a; see
+  [the Genesis block-fetch decision](#the-genesis-block-fetch-decision-m7716a-vnode-796)
+  below.
+- **Not ported.** The Peras branches of the fragment comparisons, which an
+  empty Peras weight snapshot never takes.
 
 Tests: `packages/vibe-cardano/tests/network/test_blockfetch_decision.py`
 (`prop_comparePeerGSV` and `prop_comparePeerGSVEq` with Haskell's
@@ -1472,6 +1662,74 @@ each stage, run by the `fetch-decision-traces` image
 and every helper agree. The live check, the same decisions on a devnet with
 two Haskell nodes, has no harness yet (the cutover's devnet checks cover one
 peer at a time and no duplicate requests from the INFO fetch traces).
+
+## The Genesis block-fetch decision (M7.7.16a, VNODE-796)
+
+While a Genesis-mode node syncs, it fetches blocks from **one peer at a
+time**. The decision loop runs every 40 ms instead of 10 ms. It picks the best
+candidate and asks the first peer in its `PeersOrder` that can serve the
+oldest missing block. If ChainSel then goes hungry for longer than the grace
+period (10 s), that peer is moved to the back of the order and demoted from
+the CSJ dynamo role. This is a port of `Decision/Genesis.hs` at
+ouroboros-network f4bf3dd0. The loop dispatches to it for a
+`GenesisFetchMode` snapshot. Nothing in vibe's node selects that mode yet:
+M7.7.16b keys the fetch mode on the LoE/GDD flag, and M7.3.19e lifts the
+start-up refusal ([Genesis mode](../genesis-mode.md)).
+
+| vibe module | Haskell (ouroboros-network f4bf3dd0, `Decision/Genesis.hs` = DG) |
+|---|---|
+| `network/blockfetch_decision_genesis.py` | `fetchDecisionsGenesisM` (DG:162-233) with `checkLastChainSelStarvation`, `alignPeersOrderWithActualPeers` and `setCurrentPeer`; the pure `fetchDecisionsGenesis` (DG:315-398), `selectTheCandidate`, `dropAlreadyFetched`, `selectThePeer`, `makeFetchRequest`, `dropAlreadyInFlightWithPeer` (DG:400-619) |
+| `network/blockfetch_state.py` | the `GenesisFetchMode` branch of `fetchDecisionsForStateSnapshot` (`State.hs:254-263`); `getMonotonicTime` is the loop's `clock` |
+| `network/blockfetch_decision.py` | `FetchDeclineConcurrencyLimit` carries a `FetchMode`, so it can carry `GenesisFetchMode` (D:219-227) |
+
+```mermaid
+flowchart TD
+    S{"ChainSel starved at or after<br/>start + grace (10 s)?"} -- yes --> D["trace PeerStarvedUs, demote the CSJ dynamo,<br/>current peer to the back"]
+    S -- no --> A
+    D --> A["align PeersOrder with the live peers"]
+    A --> C["selectTheCandidate: plausible, intersecting,<br/>the best one (the first on ties)"]
+    C --> F{"blocks left to fetch?"}
+    F -- no --> X1["AlreadyFetched to every peer in the race"]
+    F -- yes --> P["selectThePeer: the first peer, in order,<br/>whose candidate holds the oldest missing block"]
+    P --> X2["earlier peers: AlreadyFetched<br/>later peers: ConcurrencyLimit GenesisFetchMode 1"]
+    P --> R["makeFetchRequest: drop in-flight blocks, trim to its candidate,<br/>fetchRequestDecision BulkSync with 0 concurrent peers"]
+    R --> W["write PeersOrder: a new start time if nothing was in flight"]
+```
+
+- **Effects in Haskell's order.** With ChainSel starvation ongoing, the
+  clock is read even when there is no current peer (DG:284-286). The
+  `PeersOrder` is written only when there is a decision (DG:215-229). A
+  starvation demotion with no request after it is therefore not kept, and
+  the next iteration demotes the same peer again. vibe does the same.
+- **Declines in `tell` order.** The result is the request first, then the
+  declines in the order the `Writer` collected them. The peers after the
+  chosen one are declined before any decline of the chosen peer itself.
+- **The concurrency bypass is Haskell's.** `fetchRequestDecision` gets 0
+  concurrent peers, which bypasses the limit only while
+  `maxConcurrencyBulkSync` is at least 1, as in Haskell.
+- **Two vibe-side constraints.** ChainSel's starvation time is a float of
+  `time.monotonic()` seconds, while the loop's times are integer
+  picoseconds. The decision converts the float exactly and floors it
+  ([networking gaps](../../specs/gaps/networking.md)). `demoteCSJDynamo`
+  must be synchronous, because the loop runs in its own thread. The node's
+  current hook (`client_interface.demote_chain_sync_jumping_dynamo`) is
+  `async`, so the decision refuses it with a `TypeError`. M7.7.15b and
+  M7.7.16b bind the real synchronous `rotateDynamo`.
+
+Tests:
+
+- `packages/vibe-cardano/tests/network/test_blockfetch_decision_genesis.py`
+  traces every function's branches by hand against the cited DG lines.
+- `test_blockfetch_logic.py` runs network's own Genesis example properties
+  (`prop_blockFetchStatic*Genesis` and `prop_terminateGenesis`, network
+  `Test/Ouroboros/Network/BlockFetch.hs:78-87`) with the real fetch clients.
+  It uses the Genesis variants of the trace properties, which accept only
+  the longest candidate's blocks.
+- `test_blockfetch_state.py` checks the dispatch and the 40 ms interval.
+- `tests/conformance/network/test_fetch_decision_genesis_vectors.py`
+  replays Haskell's own `fetchDecisionsGenesisM` from M7.0.16's
+  `fetch-genesis` vectors: the decisions, traces, demotions and
+  `PeersOrder` writes equal Haskell's on all 200 rows.
 
 ## Block-fetch logic and the client registries (m7.7.12a, VNODE-567)
 
@@ -1490,7 +1748,7 @@ m7.7.12a and on the running node since m7.7.12c; its devnet re-run is pending.
 | `network/blockfetch_state.py` | `fetchLogicIterations`, `fetchLogicIteration`, `fetchDecisionsForStateSnapshot`, `fetchLogicIterationAct`, `readStateVariables`, `FetchStateFingerprint`, `FetchStateSnapshot`, `PeersOrder`, `TraceDecisionEvent` (`BlockFetch/State.hs`) |
 | `network/blockfetch_client_registry.py` | `FetchClientRegistry`, `bracketFetchClient`, `bracketSyncWithFetchClient`, `setFetchClientContext`, `readFetchClientsStatus`, `readFetchClientsStateVars` (`BlockFetch/ClientRegistry.hs`) |
 | `network/keepalive_registry.py` | `KeepAliveRegistry` (`dqRegistry`, `keepRegistry`, `dyingRegistry`), `bracketKeepAliveClient`, `readPeerGSVs` (`KeepAlive/Registry.hs`); the GSV update of `keepAliveClient` (`KeepAlive.hs:111-133`) |
-| `vibe-core: core/timer.py` | `registerDelay` and `timeout` (io-classes `MonadTimer.SI`) |
+| `vibe-core: core/timer.py` | `registerDelay` and `timeout` (io-classes `MonadTimer.SI`); since M7.2.14 each takes an optional clock, `REAL_CLOCK` by default ([Simulated time](../../reference/testing.md#simulated-time-m7214)) |
 
 ```mermaid
 sequenceDiagram
@@ -1892,6 +2150,12 @@ its four app threads and its `Connection` thread; the devnet battery's
 `rss_per_peer.sh` measures the live node against a limit of 1952 KiB per
 peer (544 KiB, plus the 384 KiB minimum in-flight high watermark, plus one
 1 MiB pymalloc arena).
+
+On the devnet the live node measured well under the harness figure: the C2
+follow-up battery's `rss_per_peer.sh` step (2026-12-30, vibe at 5e0d886d,
+two Haskell 11.2.4 upstream peers) found 303 ± 149 KiB of VmRSS per
+upstream peer and 6 threads per peer, of them the 4 app threads, against
+the harness's 544 KiB and the 1952 KiB limit.
 
 ## The N2N diffusion cutover (m7.7.12c, VNODE-567)
 

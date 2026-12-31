@@ -1,0 +1,17 @@
+module = "m7.5.12"
+vnode = "VNODE-578"
+state = "merged"
+closes = []
+summary = "The faster CEK machine (decision D4: M7.5.12 starts when the m7.5.6 CEK timing gate fails, which it did at 465-515 ms p99 on loop, add-integer and unconstr-data). theeldermillenial/uplc#26, merged on the fork's master as 8c88c5c and pinned at vendor/uplc: frames as tuples, a per-evaluation plan per builtin (forces, arity, unlifting, denotation, costing, the ExBudgetStream cached by argument sizes), exactly-typed arguments unlifted without the generic walk, and builtin application inlined in the loop, each step still counted before it acts and spent at the same slippage points in StepKind order, as the plutus-core 1.71 CEK machine (UntypedPlutusCore.Evaluation.Machine.Cek.Internal) does. Same steps, budgets, results and errors: the fork's full suite passes unchanged, test_cek_step_kinds.py charges each step to its own StepKind, and test_cek_timing_gate.py holds the gate's six workloads at n and n + 1 to the plutus 1.71 uplc golden of the m7.5.6 run (counting and restricting budgets, the remaining budget at CekOutOfExError, the ledger path at PV 10 and 11). On the devnet host (devnet-run --exclusive, 2026-12-29, the uplc#26 head 795d0fd, whose tree equals 8c88c5c's) every budget equals Haskell's, every n + 1 runs out and every p99 is under 250 ms: loop 130/121, add-integer 121/120, unconstr-data 136/137, sha2-10KiB 9/6, ed25519 3/3, bls-miller-loop 10/10 ms at PV 10/11 (infra/devnet/results/m7.5.12/). That settles the CEK share only. Stays 'merged': the whole-applyTx gate (phase 1 and 2 of a worst-case transaction at 250 ms p99) and the typical-load mean of at most 10 ms are still owed (M7.4.21, M7.8.9, the C2 differential's timing column)."
+
+[[evidence]]
+label = "uplc#26 (fork master 8c88c5c): each CEK step charged to its own StepKind (test_cek_step_kinds.py)"
+url = "https://github.com/theeldermillenial/uplc/blob/8c88c5c57319195b1db5de75fc69efd35a79e06e/tests/test_cek_step_kinds.py"
+
+[[evidence]]
+label = "uplc#26: the timing gate's six workloads at n and n + 1 equal the plutus 1.71 uplc golden of the m7.5.6 run: counting and restricting budgets, the remaining budget at CekOutOfExError, the ledger path at PV 10 and 11 (test_cek_timing_gate.py)"
+url = "https://github.com/theeldermillenial/uplc/blob/8c88c5c57319195b1db5de75fc69efd35a79e06e/tests/test_cek_timing_gate.py"
+
+[[evidence]]
+label = "CEK timing gate on the devnet host at the uplc#26 code: every budget equal to Haskell's, every n + 1 out of budget, every p99 under 250 ms (loop 130/121, add-integer 121/120, unconstr-data 136/137 ms at PV 10/11; 465-515 ms before)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/infra/devnet/results/m7.5.12/README.md"

@@ -55,13 +55,16 @@ live accept/reject path.
 When 3.14 lands, :func:`decode_snapshot_state` calls its
 ``decode_disk_ext_ledger_state`` and :class:`SnapshotExtLedgerState` goes.
 
-**Typed governance state.** ``ledger_state_codec`` keeps the ``GovState`` as one
-undecoded term (or, with a store, as a ``StoredPulserGovState``). With
-``typed_gov=True`` the Conway ``ConwayGovState`` is decoded into m7.4.3's types after
-the ``NewEpochState`` is read (the store-held form gets its typed view, its pulser's
-``psDRepState`` still the store's map), and written back with m7.4.3's encoder. Every
-leaf decodes for real (credentials m7.1.4, procedures m7.1.9, ``DRepState`` through the
-voting state's port). The default stays undecoded.
+**Typed governance state.** ``ledger_state_codec`` decodes a Conway ``GovState`` into
+``ConwayGovState`` in place at load (M7.4.3b, ``decShareCBOR`` of ``UTxOState``,
+Types.hs:268-284), so a malformed one fails at its file offset; with a store it is a
+``StoredPulserGovState`` (every field decoded at load, the pulser's ``psDRepState`` in
+the store), and a pre-Conway ``GovState`` stays one undecoded term. With
+``typed_gov=True`` the store-held form gets its typed view (its pulser's
+``psDRepState`` still the store's map); for an in-memory Conway state the flag changes
+nothing. Every leaf decodes for real (credentials m7.1.4, procedures m7.1.9,
+``DRepState`` through the voting state's port), and the typed record is written back
+with m7.4.3's encoder.
 """
 
 from __future__ import annotations
@@ -191,7 +194,8 @@ def current_shelley_ledger_state(st: HardForkLedgerState) -> ShelleyLedgerState:
 
 
 # ---------------------------------------------------------------------------
-# Typed governance state (a view over ledger_state_codec's undecoded term)
+# Typed governance state (typed at load since M7.4.3b; the store-held view and a
+# caller-built undecoded term)
 # ---------------------------------------------------------------------------
 
 
@@ -208,17 +212,16 @@ def _with_gov(nes: NewEpochState, gov: Any) -> NewEpochState:
 
 
 def with_typed_gov_state(era: CardanoEra, st: ShelleyLedgerState) -> ShelleyLedgerState:
-    """``st`` with its undecoded ``GovState`` decoded into ``ConwayGovState``.
+    """``st`` with its Conway ``GovState`` as a typed ``ConwayGovState``.
 
-    The term is read with ``decode_conway_gov_state`` (``DecCBOR
-    (ConwayGovState era)``, Governance.hs:341-356) at Conway's ``eraProtVerLow``,
-    the version the ``NewEpochState`` around it is read at (Haskell decodes it
-    there with ``decShareCBOR``, Types.hs:263-284, which shares memory and
-    accepts the same bytes). Only Conway's ``GovState`` has types
-    (``GovStateNotDecoded`` otherwise). Raises ``NotImplementedError`` from the
-    stub leaves named in the module docstring until their owners land. A decode
-    failure's offset is within the ``GovState`` term, not the file (the term's
-    position is not kept; docs/specs/gaps/storage.md).
+    A no-op for a state the plain codec decoded: ``ledger_state_codec`` already decodes
+    a Conway ``GovState`` in place at load (M7.4.3b; Haskell's ``decShareCBOR``,
+    Types.hs:268-284), so a decode failure there carries the file offset. What is left
+    to type is a store-held ``StoredPulserGovState`` (its typed view) and an explicitly
+    built ``UndecodedGovState``, whose term is read with ``decode_conway_gov_state``
+    (``DecCBOR (ConwayGovState era)``, Governance.hs:341-356) at Conway's
+    ``eraProtVerLow`` (a failure's offset is then within the term). Only Conway's
+    ``GovState`` has types (``GovStateNotDecoded`` otherwise).
     """
     nes = st.shelley_ledger_state
     typed = with_typed_gov_state_nes(era, nes)
@@ -227,7 +230,7 @@ def with_typed_gov_state(era: CardanoEra, st: ShelleyLedgerState) -> ShelleyLedg
 
 def with_typed_gov_state_nes(era: CardanoEra, nes: NewEpochState) -> NewEpochState:
     """:func:`with_typed_gov_state` on a bare ``NewEpochState`` (``nes`` itself when its
-    ``GovState`` is already typed).
+    ``GovState`` is already typed, as every plain Conway decode's is since M7.4.3b).
 
     A gov state decoded into the state store (``StoredPulserGovState``) gets its typed
     view (``StoredPulserGovState.typed``, M7.4.3): the same record, its pulser's
@@ -341,7 +344,8 @@ def decode_snapshot_state(
 
     ``store``: stream the current era's large ``NewEpochState`` maps into this
     ``StateStore`` (decision A3; the default keeps them in memory).
-    ``typed_gov``: decode the Conway ``GovState`` (see :func:`with_typed_gov_state`).
+    ``typed_gov``: give a store-held Conway ``GovState`` its typed view (see
+    :func:`with_typed_gov_state`; the plain decode already types it, M7.4.3b).
 
     The envelope is checked first, so an unknown encoding version raises its
     typed error before anything else is read. Any other failure is a

@@ -11,8 +11,14 @@ This module implements just those operations of fs-api 0.4.0.0's
 ``fs-api/src-unix/System/FS/IO/Unix.hs``; not vendored): open, close, read,
 write, ``doesFileExist``, ``createDirectoryIfMissing``, ``listDirectory`` and
 ``removeFile``, each raising :class:`~vibe.cardano.storage.fs.api.FsError`
-as ``ioHasFS`` does. Like Haskell, there is no user-space buffering and no
-``fsync``.
+as ``ioHasFS`` does. Like Haskell, there is no user-space buffering.
+
+It is also the :class:`~vibe.cardano.storage.fs.api.HasBlockIO` the DB marker
+is made durable with (``h_synchronise``, ``synchronise_directory``; blockio
+0.2.1.0's ``ioHasBlockIO``, ``System/FS/BlockIO/Internal.hs``). Haskell's
+``checkDbMarker`` never fsyncs; vibe does, so that a power cut just after a
+first start cannot leave an empty marker (``docs/specs/gaps/storage.md``, "the
+DB marker is fsynced when it is created").
 
 It is interim: M7.2.1 adds the full ``vibe.cardano.storage.fs.io.io_has_fs``,
 and the run shell switches to it then and this module is deleted. The errno
@@ -64,7 +70,10 @@ _ERRNO_TO_FS_ERROR_TYPE: dict[int, FsErrorType] = {
 
 
 class DbRootFS:
-    """The ``HasFS[int]`` subset on a real directory; handles are file descriptors."""
+    """The ``HasFS[int]`` subset and ``HasBlockIO[int]`` on a real directory.
+
+    Handles are file descriptors.
+    """
 
     def __init__(self, mount_point: MountPoint) -> None:
         self.mount_point = mount_point
@@ -138,3 +147,20 @@ class DbRootFS:
     def remove_file(self, path: FsPath) -> None:
         with self._rethrow(path):
             os.remove(self._path(path))
+
+    def h_synchronise(self, h: Handle[int]) -> None:
+        """``hSynchronise``: ``fsync`` the descriptor (``Unix.fileSynchronise``)."""
+        with self._rethrow(h.handle_path):
+            os.fsync(h.handle_raw)
+
+    def synchronise_directory(self, path: FsPath) -> None:
+        """``synchroniseDirectory``: open the directory read-only and ``fsync`` it.
+
+        blockio's IO instance is ``withFile hfs path ReadMode hSynchronise``.
+        """
+        with self._rethrow(path):
+            fd = os.open(self._path(path), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)

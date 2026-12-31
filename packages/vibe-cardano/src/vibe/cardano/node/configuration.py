@@ -103,7 +103,9 @@ class DiffusionMode(enum.Enum):
 class ConsensusMode(enum.Enum):
     """Haskell: ``Cardano.Network.ConsensusMode.ConsensusMode``
     (vendor/ouroboros-network/cardano-diffusion/api/lib/Cardano/Network/
-    ConsensusMode.hs:15). The node runs ``PRAOS_MODE`` only; Genesis mode is NEW.
+    ConsensusMode.hs:15). The node refuses ``GENESIS_MODE`` at start-up until
+    Genesis mode lands (M7.3.19, docs/development/genesis-mode.md); its
+    configuration is parsed already (M7.3.19a).
     """
 
     GENESIS_MODE = "GenesisMode"
@@ -429,6 +431,11 @@ class NodeConfiguration:
     ``tx_submission_init_delay`` is seconds or ``None``
     (``NoTxSubmissionInitDelay``). The three mempool timeouts are always set:
     :data:`MEMPOOL_TIMEOUTS_DEFAULT` when ``config.json`` sets none of them.
+    ``genesis_config`` is ``ncGenesisConfig``, a
+    ``vibe.cardano.node.genesis_config.GenesisConfig``: ``mkGenesisConfig`` of the
+    ``LowLevelGenesisOptions`` flags in Genesis mode, of ``Nothing`` (every
+    component off) in Praos mode (POM.hs:957-963). It is typed ``object`` because
+    this contract module imports no implementation module.
     """
 
     socket_config: SocketConfig

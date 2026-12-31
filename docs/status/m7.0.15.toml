@@ -36,3 +36,7 @@ url = "https://github.com/SteelSwap/vibe-node/actions/runs/52432302853"
 [[evidence]]
 label = "What is left before the flip: the M7.0.15 held rows (docs/development/milestones.md, Held off, S0/S4)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/development/milestones.md#held-off-with-owner-and-tracking"
+
+[[evidence]]
+label = "M7.0.11f: the oracle tests CI skips, why, and their frozen counterparts (testing guide)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/reference/testing.md#oracle-tests-ci-skips-and-their-frozen-counterparts-m7011f"

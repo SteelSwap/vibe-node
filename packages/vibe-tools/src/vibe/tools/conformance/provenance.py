@@ -146,6 +146,40 @@ INPUTS: Mapping[str, str] = {
         "the published preprod configuration and genesis files: input the node reads, "
         "not Haskell output"
     ),
+    "tests/conformance/vectors/oracle-decode/edges/cases.jsonl.gz": (
+        "the decode-edge questions for the ledger oracle (M7.0.8c): transactions and "
+        "blocks vibe's generator built from the committed corpus and the vendored "
+        "goldens, not Haskell output; answers.jsonl.gz and meta.json, written by the "
+        "freeze, are the evidence"
+    ),
+    "tests/conformance/vectors/oracle-decode/edges/manifest.json": (
+        "the decode-edge generator's manifest (M7.0.8c): seed, caps, counts and source "
+        "hashes of cases.jsonl.gz, not Haskell output"
+    ),
+    "packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/throwaway.kes.skey": (
+        "the throwaway Sum6KES sign key: random key material the KES tests and the "
+        "pinned cardano-cli read, which no build can re-derive (M7.1.2b; its "
+        "verification key is tied by meta.json beside it)"
+    ),
+    "tests/conformance/vectors/ledger/v1v2-context/cases.jsonl": (
+        "M7.5.9d's PlutusV1/V2 context cases: transactions vibe-tools builds and signs "
+        "(v1v2_context_cases --write-inputs), the oracle's input, not Haskell output; "
+        "Haskell's answers go to answers.jsonl beside it, covered by meta.json"
+    ),
+    "tests/conformance/vectors/ledger/v1v2-context/inputs.meta.json": (
+        "the manifest of those inputs (seed, sources, the corpus pre-states they are "
+        "judged on); it names no image because no Haskell has answered yet"
+    ),
+    "tests/conformance/vectors/block/block-only-cases/blocks/": (
+        "M7.0.11g's re-signed blocks: vibe-built transactions in block 68 of the "
+        "re-signing chain, its header forged again by vibe.tools.conformance.resign; the "
+        "ledger oracle's input, not Haskell output (meta.json, once frozen, names the image "
+        "that judged them)"
+    ),
+    "tests/conformance/vectors/block/block-only-cases/manifest.json": (
+        "M7.0.11g's case list: what each block holds and the derived states' hashes, "
+        "with no expected answer"
+    ),
 }
 """Path prefixes under the evidence roots that hold inputs, with the reason."""
 

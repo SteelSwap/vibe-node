@@ -690,6 +690,7 @@ def _edit(nes: Any, name: str, cases: dict[str, Case] | None = None) -> Any:
         DRepKeyHash,
         DRepScriptHash,
     )
+    from vibe.tools.oracle.gov_state_edit import gov_state_bytes, gov_state_from_bytes
 
     case = (CASES if cases is None else cases)[name]
     es = nes.nes_es
@@ -744,9 +745,7 @@ def _edit(nes: Any, name: str, cases: dict[str, Case] | None = None) -> Any:
         conway_cert_v_state=vs,
         conway_cert_p_state=dataclasses.replace(cs.pstate, ps_stake_pools=parts["pools"]),
     )
-    gov = dataclasses.replace(
-        us.utxos_gov_state, raw=edit_gov_raw(us.utxos_gov_state.raw, name, nes, cases)
-    )
+    gov = gov_state_from_bytes(edit_gov_raw(gov_state_bytes(us.utxos_gov_state), name, nes, cases))
     us2 = dataclasses.replace(
         us, utxos_gov_state=gov, utxos_instant_stake=ConwayInstantStake(parts["instant"])
     )

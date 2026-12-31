@@ -130,7 +130,17 @@ class PlutusFailure:
         return hash((self.message, self.reconstruction))
 
     def __repr__(self) -> str:
-        return f"PlutusFailure({self.message!r}, {self.reconstruction!r})"
+        # ``repr`` must not force the held message: the block path formats the whole
+        # BlockTransitionError (HardForkLedgerErrorFromEra's message), and a forced
+        # NotImplementedError there replaced the block's rejection (Haskell rejects a
+        # block whose tx is flagged valid but fails its script with
+        # ValidationTagMismatch, eras/babbage/impl/src/Cardano/Ledger/Babbage/Rules/
+        # Utxos.hs:139-155; m7.0.11g's flag_valid_script_fails case).
+        try:
+            message = repr(self.message)
+        except NotImplementedError:
+            message = "<held: show (pretty pwcArgs), M7.8.10>"
+        return f"PlutusFailure({message}, {self.reconstruction!r})"
 
     def enc_cbor(self, e: Encoder) -> None:
         e.encode_list_len(3)

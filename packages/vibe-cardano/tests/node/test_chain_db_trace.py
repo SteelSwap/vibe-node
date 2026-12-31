@@ -10,6 +10,7 @@ every field back.
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 
@@ -122,3 +123,67 @@ def test_the_switch_is_the_environment_variable(monkeypatch: pytest.MonkeyPatch)
     assert not cdt.add_block_trace_enabled()
     monkeypatch.setenv(cdt.ADD_BLOCK_TRACE_ENV, "1")
     assert cdt.add_block_trace_enabled()
+
+
+# ---------------------------------------------------------------------------
+# The rejections (M7.3.8c): what the prepared-chain injector reads as vibe's reason
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Err:
+    """A stand-in ``ExtValidationError`` whose repr names its constructor."""
+
+    what: str
+
+    def __repr__(self) -> str:
+        return f"ExtValidationErrorHeader(HeaderEnvelopeFailure(error={self.what}(expected=5)))"
+
+
+def test_an_invalid_block_renders_with_haskells_fields() -> None:
+    from vibe.cardano.consensus.block.real_point import RealPoint
+    from vibe.cardano.storage.chain_db.chain_sel_types import (
+        AddBlockValidation,
+        IgnoreInvalidBlock,
+        InvalidBlock,
+    )
+
+    pt = RealPoint(73, b"\x0d" * 32)
+    line = cdt.render_rejection_event(
+        AddBlockValidation(InvalidBlock(_Err("UnexpectedBlockNo"), pt))
+    )
+    assert line is not None and line.startswith(
+        "TraceAddBlockEvent.AddBlockValidation.InvalidBlock {"
+    )
+    body = json.loads(line.split(" ", 1)[1])
+    assert body == {
+        "kind": "InvalidBlock",
+        "block": [73, "0d" * 32],
+        "error": repr(_Err("UnexpectedBlockNo")),
+    }
+    ign = cdt.render_rejection_event(IgnoreInvalidBlock(pt, _Err("UnexpectedSlotNo")))
+    assert ign is not None and json.loads(ign.split(" ", 1)[1])["kind"] == "IgnoreInvalidBlock"
+    assert cdt.render_rejection_event(object()) is None
+    # The kill-cycle parser reads only adoptions; the injector reads both.
+    assert killcycle.parse_event(line) is None
+    from vibe.tools.devnet import injector
+
+    assert injector.vibe_rejections(f"2026 INFO x {line}\n") == [
+        f"InvalidBlock: {_Err('UnexpectedBlockNo')!r}"
+    ]
+    assert injector.scan_log(line, ("UnexpectedBlockNo",)) == {"UnexpectedBlockNo": 1}
+
+
+def test_the_tracer_logs_a_rejection_when_switched_on(caplog: pytest.LogCaptureFixture) -> None:
+    from vibe.cardano.consensus.block.real_point import RealPoint
+    from vibe.cardano.storage.chain_db.chain_sel_types import AddBlockValidation, InvalidBlock
+
+    ev = AddBlockTraceEvent(
+        AddBlockValidation(InvalidBlock(_Err("X"), RealPoint(1, b"\x01" * 32)))
+    )
+    with caplog.at_level(logging.INFO, logger="vibe.cardano.node.chain_db_trace"):
+        cdt.node_chain_db_tracer(enabled=False)(ev)
+        assert caplog.records == []
+        cdt.node_chain_db_tracer(enabled=True)(ev)
+    [rec] = caplog.records
+    assert "AddBlockValidation.InvalidBlock" in rec.getMessage()

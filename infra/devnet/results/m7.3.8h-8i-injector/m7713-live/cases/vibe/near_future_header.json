@@ -1,0 +1,65 @@
+{
+ "case": "near_future_header",
+ "end": "2026-12-30T08:42:33.459Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": "M7.7.13",
+  "phases": 1,
+  "served_tip": "efd0110d26e5abb6d2f20a6f7ad86d6c0419af5e5b065e2533b032f0ffb6940a",
+  "stage": "",
+  "tip": "efd0110d26e5abb6d2f20a6f7ad86d6c0419af5e5b065e2533b032f0ffb6940a",
+  "tip_block_no": 95,
+  "verdict": "accept",
+  "wait": true
+ },
+ "findings": [
+  "VNODE-805",
+  "VNODE-574"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/InFutureCheck.hs handleHeaderArrival (waits for the onset), 206-207 defaultClockSkew",
+ "module": "M7.3.8i",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "headers_sent": 96,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": {
+   "fetched_before_onset_s": -0.010573148727416992,
+   "hash": "efd0110d26e5abb6d2f20a6f7ad86d6c0419af5e5b065e2533b032f0ffb6940a",
+   "lead_s": 0.9974353313446045,
+   "onset": 1798620149.0,
+   "parent": "7f48301182575d77ca671fbd24217167f0eb403dd15f142146f10ddc4848551d",
+   "slot": 1700,
+   "target": 95
+  },
+  "needles": {},
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 95,
+   "hash": "efd0110d26e5abb6d2f20a6f7ad86d6c0419af5e5b065e2533b032f0ffb6940a",
+   "slot": 1700
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": false,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "efd0110d26e5abb6d2f20a6f7ad86d6c0419af5e5b065e2533b032f0ffb6940a",
+  "tip_name": "pool[95] #95",
+  "tip_role": "target",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip efd0110d26e5abb6 with no rejection logged",
+ "start": "2026-12-30T08:41:56.180Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "a forged block's header 1 s before its slot's onset (inside the 2 s clock skew): the victim adopts it, but does not fetch it before the onset"
+}

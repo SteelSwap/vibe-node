@@ -23,7 +23,10 @@ run offline:
   signature is ``InvalidKesSignatureOCERT``-class and the genuine block wins);
 * vibe's chain sink (the node's ChainDB since the M7.6.9d cutover:
   ``openChainDB`` with the real Conway era ledger) is compared tip by tip,
-  kind by kind, and on the final invalid set;
+  kind by kind, and on the final invalid set; then it is restarted on the
+  same files and compared with Haskell's restart (tip, current chain,
+  invalid set), the 73 scenarios where Haskell's restart picks the other
+  equal-length tip included;
 * module 6.6a's ChainSel library (``ChainSelLibrarySink``) is compared the
   same way, with a control that its invalid kinds need the validators behind
   the forker.
@@ -31,9 +34,11 @@ run offline:
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -42,6 +47,8 @@ from vibe.tools.conformance.blockdiff import ChainSelSink
 from vibe.tools.conformance.chainsel_diff import (
     Codec,
     ForkBlock,
+    HaskellStep,
+    ReopenableChainSelSink,
     ScenarioOutcome,
     Step,
     build_scenarios,
@@ -49,8 +56,10 @@ from vibe.tools.conformance.chainsel_diff import (
     load_fixture,
     load_outcomes,
     render_outcomes,
+    reopen_vibe,
     run_vibe,
     steps_sha256,
+    vibe_event_names,
 )
 from vibe.tools.conformance.chainsel_library import ChainSelLibrarySink
 from vibe.tools.oracle.ledger import is_pinned
@@ -363,8 +372,13 @@ def test_vibe_chain_sink(
     outcomes: list[ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], group: str
 ) -> None:
     """The node's ChainDB (``openChainDB``, the real Conway era ledger) selects Haskell's tip
-    after every block of every scenario of the group and ends with Haskell's invalid set.
+    after every block of every scenario of the group and ends with Haskell's invalid set;
+    then, restarted on the same files (``closeDB``, ``openDB``: ``initialChainSelection``),
+    it selects Haskell's post-restart tip and current chain and holds Haskell's
+    post-restart invalid set (:func:`reopen_vibe`).
 
+    The restart is compared for every scenario, the 73 where Haskell's restart picks
+    the other equal-length tip (``meta["control"]["restart_tip_differs"]``) included.
     Stops at the first scenario that differs.
     """
     blocks, _ = fixture
@@ -378,11 +392,61 @@ def test_vibe_chain_sink(
         try:
             diff = run_vibe(sink, o, blocks)
             invalid = sink.invalid_paths()
+            restart = None if diff is not None else reopen_vibe(sink, o)
+            restart_invalid = sink.invalid_paths()
         finally:
             sink.close()
         assert diff is None, diff
         want = dict(o.final.invalid)
         assert invalid == want, f"{o.scenario.sid}: vibe invalid {invalid}, Haskell {want}"
+        assert restart is None, restart
+        want = dict(o.reopen.invalid)
+        assert restart_invalid == want, (
+            f"{o.scenario.sid} after the restart: vibe invalid {restart_invalid}, Haskell {want}"
+        )
+
+
+class _StubReopenSink:
+    """A sink whose restart lands on a fixed tip and chain: the negative controls below."""
+
+    def __init__(self, tip: tuple, anchor: tuple, chain: tuple[str, ...]) -> None:
+        self._tip, self._anchor, self._chain = tip, anchor, chain
+        self.reopened = False
+
+    def add_block(self, block_cbor: bytes) -> None:
+        raise AssertionError("not fed")
+
+    def reopen(self) -> None:
+        self.reopened = True
+
+    def tip(self) -> object:
+        from vibe.cardano.network.block import TIP_GENESIS, Point, Tip
+
+        slot, h, bno = self._tip
+        return TIP_GENESIS if h is None else Tip(Point(slot, bytes.fromhex(h)), bno)
+
+    def current_chain(self) -> tuple[tuple, tuple[str, ...]]:
+        return self._anchor, self._chain
+
+
+def test_reopen_vibe_catches_a_kept_incumbent(outcomes: list[ScenarioOutcome], meta: dict) -> None:
+    """Control: a restart that keeps the pre-restart tip fails every scenario where
+    Haskell's restart picks the other tip, and a restart that lands on Haskell's
+    answer passes; a wrong current chain under the right tip fails too.
+    """
+    differ = [o for o in outcomes if o.scenario.sid in set(meta["control"]["restart_tip_differs"])]
+    assert len(differ) == meta["control"]["restart_tip"]["other_tip"] == 73
+    assert isinstance(_StubReopenSink(GENESIS, GENESIS, ()), ReopenableChainSelSink)
+    for o in differ:
+        kept = _StubReopenSink(o.final.tip, o.final.anchor, o.final.chain)
+        diff = reopen_vibe(kept, o)
+        assert kept.reopened
+        assert diff is not None and "after the restart: vibe tip" in diff, o.scenario.sid
+        right = _StubReopenSink(o.reopen.tip, o.reopen.anchor, o.reopen.chain)
+        assert reopen_vibe(right, o) is None, o.scenario.sid
+        wrong_chain = _StubReopenSink(o.reopen.tip, o.reopen.anchor, o.reopen.chain[:-1])
+        diff = reopen_vibe(wrong_chain, o)
+        assert diff is not None and "current chain" in diff, o.scenario.sid
 
 
 # ---------------------------------------------------------------------------
@@ -437,3 +501,94 @@ def test_vibe_chainsel_library_sink_needs_its_validators(
         if diff is not None:
             return
     pytest.fail(f"every {kind} scenario agrees without validation")
+
+
+# ---------------------------------------------------------------------------
+# The trace events and ``written`` (M7.0.11f: chainsel-17, -19, -21, -24..29)
+# ---------------------------------------------------------------------------
+
+
+def _first_step(
+    outcomes: list[ScenarioOutcome], pred: Callable[[HaskellStep], bool]
+) -> tuple[ScenarioOutcome, int]:
+    for o in outcomes:
+        for i, h in enumerate(o.steps):
+            if pred(h):
+                return o, i
+    raise AssertionError("no frozen step matches")
+
+
+def test_haskell_events_and_written_are_frozen_for_every_ignore_and_switch(
+    outcomes: list[ScenarioOutcome],
+) -> None:
+    """The events ``run_vibe`` compares reach every outcome ChainSel traces here but
+    ``IgnoreInvalidBlock`` (no frozen scenario re-sends a block after its VolatileDB GC),
+    and ``written`` is ``False`` exactly at ``IgnoreBlockOlderThanImmTip``.
+    """
+    names = {e.split(":")[0] for o in outcomes for h in o.steps for e in h.events}
+    assert names == {
+        "IgnoreBlockOlderThanImmTip",
+        "IgnoreBlockAlreadyInVolatileDB",
+        "TryAddToCurrentChain",
+        "TrySwitchToAFork",
+        "StoreButDontChange",
+        "AddedToCurrentChain",
+        "SwitchedToAFork",
+        "InvalidBlock",
+        "ValidCandidate",
+    }
+    for o in outcomes:
+        for h in o.steps:
+            assert h.written == ("IgnoreBlockOlderThanImmTip" not in h.events), o.scenario.sid
+
+
+@pytest.mark.parametrize(
+    "event", ["IgnoreBlockOlderThanImmTip", "IgnoreBlockAlreadyInVolatileDB", "SwitchedToAFork"]
+)
+def test_run_vibe_compares_the_events_and_written(
+    outcomes: list[ScenarioOutcome], fixture: tuple[dict[str, ForkBlock], dict], event: str
+) -> None:
+    """Control: the node's ChainDB agrees on a step whose events include ``event``, and
+    the same run differs once Haskell's recorded events or ``written`` are changed (the
+    tip alone cannot tell an ignored block from a re-processed one, chainsel-17/19).
+    """
+    blocks, _ = fixture
+    o, i = _first_step(outcomes, lambda h: event in h.events)
+
+    def run(step: HaskellStep) -> str | None:
+        steps = (*o.steps[:i], step, *o.steps[i + 1 :])
+        sink = ChainSelSink(config=CONFIG)
+        try:
+            return run_vibe(sink, dataclasses.replace(o, steps=steps), blocks)
+        finally:
+            sink.close()
+
+    h = o.steps[i]
+    assert run(h) is None
+    other = tuple("StoreButDontChange" if e == event else e for e in h.events)
+    assert "vibe events" in (run(dataclasses.replace(h, events=other)) or "")
+    assert "vibe written" in (run(dataclasses.replace(h, written=not h.written)) or "")
+
+
+def test_vibe_event_names_follow_the_oracles_filter() -> None:
+    """Queue, VolatileDB-write and selection-change events are not compared (the oracle's
+    ``eventJson`` drops them); an invalid block carries its error's first three constructors.
+    """
+    from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
+    from vibe.cardano.consensus.hardfork.combinator.ledger import HardForkLedgerErrorFromEra
+    from vibe.cardano.consensus.ledger.extended import ExtValidationErrorLedger
+    from vibe.cardano.storage.chain_db import chain_sel_types as t
+
+    err = ExtValidationErrorLedger(HardForkLedgerErrorFromEra(CardanoEra.CONWAY, ValueError()))
+    evs = [
+        t.AddedBlockToQueue(None, t.RisingEdge()),  # type: ignore[arg-type]
+        t.TryAddToCurrentChain(None),  # type: ignore[arg-type]
+        t.AddBlockValidation(t.InvalidBlock(err, None)),  # type: ignore[arg-type]
+        t.ChangingSelection(None),  # type: ignore[arg-type]
+        t.IgnoreInvalidBlock(None, err),  # type: ignore[arg-type]
+    ]
+    assert vibe_event_names(evs) == (
+        "TryAddToCurrentChain",
+        "InvalidBlock:ExtValidationErrorLedger>HardForkLedgerErrorFromEra>conway",
+        "IgnoreInvalidBlock:ExtValidationErrorLedger>HardForkLedgerErrorFromEra>conway",
+    )

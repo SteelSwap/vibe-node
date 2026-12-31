@@ -222,6 +222,68 @@ which the `GetLedgerPeerSnapshot` LocalStateQuery result needs
 ([miniprotocols-n2c](miniprotocols-n2c.md#shelley-blockquery-results-m7813a)). Ledger peer
 selection itself, and reading a peer snapshot file at start-up, are not ported here.
 
+## The trusted-state rule (M7.7.17a, VNODE-798)
+
+Part of [Genesis mode](../genesis-mode.md). The Genesis State Machine leaves
+PreSyncing only while the node is in a *trusted state*, the Honest Availability
+Assumption signal (consensus `NodeKernel.hs:324-330`). In Haskell the Cardano
+peer-selection governor computes it on every iteration and writes it to the node
+kernel's `varOutboundConnectionsState` when it changes. vibe has no
+target-driven governor yet, so this part ports the rule and the write as a
+library, `network/peer_selection/governor/outbound_state.py`; M7.7.17b feeds it
+from vibe's peer connector, and M7.7.18 supplies the big ledger peers its
+Genesis row counts. The running node does not call it yet.
+
+```mermaid
+flowchart TD
+  A["readAssociationMode<br/>CGT:179-203"] -->|"no ledger peers, no peer sharing,<br/>no or empty bootstrap list"| LRO["LocalRootsOnly"]
+  A -->|otherwise| UNR["Unrestricted"]
+  LRO --> R1{"established ⊆<br/>trustable local roots?"}
+  UNR -->|"UseBootstrapPeers"| R2{"established ⊆ bootstrap ∪ trustable,<br/>and an active bootstrap peer?"}
+  UNR -->|"no bootstrap, PraosMode"| U["UntrustedState"]
+  UNR -->|"no bootstrap, GenesisMode"| R3{"active big ledger peers<br/>≥ MinBigLedgerPeersForTrustedState?"}
+  R1 -->|yes| T["TrustedStateWithExternalPeers"]
+  R2 -->|yes| T
+  R3 -->|yes| T
+  R1 -->|no| U
+  R2 -->|no| U
+  R3 -->|no| U
+```
+
+| Haskell (ouroboros-network f4bf3dd0) | vibe |
+|---|---|
+| `OutboundConnectionsState` (cardano-diffusion `api/lib/Cardano/Network/PeerSelection/LocalRootPeers.hs:8-20`) | `OutboundConnectionsState` |
+| `AssociationMode` (`Ouroboros/Network/PeerSelection/Governor/Types.hs:725-744`) | `governor/types.py`: `AssociationMode` |
+| `readAssociationMode` (cardano-diffusion `PeerSelection/Governor/Types.hs:179-203`) | `read_association_mode`, an STM action over the topology's `useLedgerPeers` |
+| `outboundConnectionsState` (`PeerSelection/Governor/Types.hs:59-118`) | `outbound_connections_state` |
+| `trustableKeysSet` (`PeerSelection/State/LocalRootPeers.hs:56-64`) | `trustable_keys_set` |
+| the view's sets (`peerSelectionStateToView`, `Governor/Types.hs:1300-1320`; `mkViewExtraPeers`, `ExtraRootPeers.hs:83-104`) | `outbound_state_view` |
+| the node's `updateOutboundConnectionsState` (consensus `Node.hs:621-625`) | `update_outbound_connections_state`: writes only on change |
+
+Details that are easy to get wrong:
+
+- **"Established" excludes big ledger peers.** The subset checks read
+  `viewEstablishedPeers`, which is the established set minus the established big
+  ledger peers (`Governor/Types.hs:1315, 1319`). An established big ledger peer
+  never makes a LocalRootsOnly or bootstrap node untrusted.
+- **Any `UseLedgerPeers` is Unrestricted**, even one whose `useLedgerAfterSlot`
+  is not reached yet, and a relay has peer sharing on by default (cardano-node
+  `POM.hs:949-955`). So a LocalRootsOnly node needs both off explicitly.
+- **The bootstrap row is Praos-only in practice.** It applies in every mode, but
+  cardano-node's topology parse drops `bootstrapPeers` in Genesis mode
+  (`TopologyP2P.hs:104-108`).
+- **An Unrestricted Praos node with no bootstrap peers is never trusted**
+  (`Governor/Types.hs:107-108`), so its GSM never leaves PreSyncing. M7.3.19c must
+  reproduce that, not fix it.
+
+Evidence: `packages/vibe-cardano/tests/network/peer_selection/test_outbound_state.py`,
+hand-traced from the lines above (not Haskell answers). The Haskell answers are
+M7.0.16's T1(d) vectors (`tests/conformance/vectors/genesis/outbound-state.jsonl`,
+frozen); `tests/conformance/genesis/test_outbound_connections_state_vectors.py`
+replays all 1200 rows and vibe agrees on every one: the association mode, the
+outbound connections state and the trustable local roots. No group in the vectors
+is reshaped by `LocalRootPeers.fromGroups`, which this library does not port.
+
 ## Library Recommendations
 *To be populated during Phase 1 analysis (M1.8)*
 

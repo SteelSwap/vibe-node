@@ -30,6 +30,11 @@
 # and prints the case directories and meta.json as a base64 tar between
 # "=== HFPV11-TAR-BEGIN" and "=== HFPV11-TAR-END".
 #
+# RP_FREEZE=1 (M7.3.0a, VNODE-637) freezes vibe.tools.oracle.real_point_vectors
+# (the RealPoint codec and LedgerDB snapshot envelope ops, first in the e4 image)
+# with that image, runs its --check, and prints golden/real_point.oracle.jsonl and
+# its meta.json as a base64 tar between "=== RP-TAR-BEGIN" and "=== RP-TAR-END".
+#
 # ALLOW_UNPINNED=1 lets an image that is not pinned answer the --check modes and
 # the tests (VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1): a cross-architecture reading
 # of a build that cannot be pinned yet. Nothing can be frozen then (the client's
@@ -51,8 +56,9 @@ set -euo pipefail
 
 IMAGE="${VIBE_LEDGER_ORACLE_IMAGE:-vibe-node/ledger-oracle:11.2.4-e7}"
 UNPINNED="${ALLOW_UNPINNED:-0}"
-if [ "$UNPINNED" = 1 ] && { [ "${BBODY_FREEZE:-0}" = 1 ] || [ "${HFPV11_FREEZE:-0}" = 1 ]; }; then
-    echo "oracle_checks: BBODY_FREEZE and HFPV11_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
+if [ "$UNPINNED" = 1 ] && { [ "${BBODY_FREEZE:-0}" = 1 ] || [ "${HFPV11_FREEZE:-0}" = 1 ] \
+    || [ "${RP_FREEZE:-0}" = 1 ]; }; then
+    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE and RP_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
     exit 2
 fi
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
@@ -170,6 +176,16 @@ if [ "${HFPV11_FREEZE:-0}" = 1 ]; then
     tar -C "$H" -czf - meta.json ratify-before enact-before | base64 -w 0
     echo
     echo "=== HFPV11-TAR-END"
+fi
+
+if [ "${RP_FREEZE:-0}" = 1 ]; then
+    G=packages/vibe-cardano/tests/consensus/golden
+    step rp-freeze -m vibe.tools.oracle.real_point_vectors
+    step rp-check -m vibe.tools.oracle.real_point_vectors --check
+    echo "=== RP-TAR-BEGIN"
+    tar -C "$G" -czf - real_point.oracle.jsonl real_point.oracle.meta.json | base64 -w 0
+    echo
+    echo "=== RP-TAR-END"
 fi
 
 if [ ${#failed[@]} -gt 0 ]; then

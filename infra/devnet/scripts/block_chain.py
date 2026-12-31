@@ -20,6 +20,13 @@ first block at or after the slot) after the first block and after the last
 block at or before each slot in ``CHECKPOINTS``, so consecutive snapshots are
 an epoch boundary or more apart.
 
+The prepared-chain injector's live cases (M7.3.8i, VNODE-805) run it at the
+battery step's start with ``--slots`` (an hour of slots ahead) and
+``--no-snapshots``: ``create-env`` stamps a fresh ``systemStart``, so the
+chain's slots are the wall clock's from that moment, and the injector replays
+the blocks as their slots arrive (``vibe.tools.devnet.injector``, "Live
+cases"). That run keeps no keys and takes no snapshot.
+
 Output in ``--out``: ``env/`` (configuration and genesis files; the keys are
 removed), ``immutable/`` (the chain's ImmutableDB: chunk, primary and
 secondary index files, as db-synthesizer wrote them), ``snapshot/<slot>_db-analyser``
@@ -82,6 +89,10 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--keep-keys", action="store_true", help="keep the pools' keys in keys/")
+    p.add_argument("--slots", type=int, default=CHAIN_SLOTS, help="slots to forge")
+    p.add_argument(
+        "--no-snapshots", action="store_true", help="list the blocks, store no ledger snapshot"
+    )
     args = p.parse_args()
     out = args.out
     env = out / "env"
@@ -106,7 +117,7 @@ def main() -> int:
     shutil.rmtree(db, ignore_errors=True)
     try:
         run("db-synthesizer", "--config", str(config), "--db", str(db),
-            "--bulk-credentials-file", str(creds_file), "--slots", str(CHAIN_SLOTS))  # fmt: skip
+            "--bulk-credentials-file", str(creds_file), "--slots", str(args.slots))  # fmt: skip
         listing = run("db-analyser", "--db", str(db), "--config", str(config),
                       "--show-slot-block-no")  # fmt: skip
         blocks = sorted(
@@ -115,19 +126,19 @@ def main() -> int:
         if not blocks:
             raise RuntimeError(f"db-analyser listed no blocks:\n{listing}")
         slots = [s for s, _ in blocks]
-        stops = [slots[0]]
-        for c in CHECKPOINTS:
+        stops = [] if args.no_snapshots else [slots[0]]
+        for c in () if args.no_snapshots else CHECKPOINTS:
             before = [s for s in slots if s <= c]
             if before and before[-1] > stops[-1]:
                 stops.append(before[-1])
-        if slots[-1] > stops[-1]:
+        if stops and slots[-1] > stops[-1]:
             stops.append(slots[-1])
         (out / "snapshot").mkdir(exist_ok=True)
         snapshots = [{"slot": s, "snapshot": store_ledger(db, config, s, out)} for s in stops]
         shutil.rmtree(out / "immutable", ignore_errors=True)
         shutil.copytree(db / "immutable", out / "immutable")
         meta = {
-            "chain_slots": CHAIN_SLOTS,
+            "chain_slots": args.slots,
             "blocks": [{"slot": s, "block_no": b} for s, b in blocks],
             "snapshots": snapshots,
         }

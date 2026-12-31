@@ -30,6 +30,19 @@ docs/specs/gaps/storage.md, "The add-block trace line is vibe's format"). Off
 by default: during a bulk sync it is one line per block (vibe-only; Haskell's
 severity filter decides).
 
+The same switch logs the two rejections of a block (M7.3.8c: the prepared-chain
+injector reads vibe's reason from them), with Haskell's ``forMachine`` fields
+(``tracing/Ouroboros/Consensus/Tracing/ChainDB.hs:656-661`` and :1505-1510)::
+
+    TraceAddBlockEvent.AddBlockValidation.InvalidBlock {"kind":"InvalidBlock",
+                                                        "block":[slot, hash], "error":...}
+    TraceAddBlockEvent.IgnoreInvalidBlock {"kind":"IgnoreInvalidBlock",
+                                           "block":[slot, hash], "reason":...}
+
+``error`` and ``reason`` are the Python ``repr`` of the ported
+``ExtValidationError`` where Haskell has ``showT``: the constructor names are
+the same, the rendering of their fields is not.
+
 Implementation module (no contract marker).
 """
 
@@ -48,6 +61,7 @@ __all__ = [
     "add_block_trace_enabled",
     "node_chain_db_tracer",
     "render_add_block_event",
+    "render_rejection_event",
 ]
 
 ADD_BLOCK_TRACE_ENV = "VIBE_TRACE_ADD_BLOCK"
@@ -116,13 +130,45 @@ def render_add_block_event(ev: Any) -> str | None:
     return f"TraceAddBlockEvent.{kind} {json.dumps(body, separators=(',', ':'))}"
 
 
+def render_rejection_event(ev: Any) -> str | None:
+    """The log message of an ``InvalidBlock`` (inside ``AddBlockValidation``) or an
+    ``IgnoreInvalidBlock``, or ``None`` for other events (see the module docstring).
+    """
+    from vibe.cardano.storage.chain_db.chain_sel_types import (
+        AddBlockValidation,
+        IgnoreInvalidBlock,
+        InvalidBlock,
+    )
+
+    if isinstance(ev, AddBlockValidation) and isinstance(ev.event, InvalidBlock):
+        name, kind, field, pt, why = (
+            "AddBlockValidation.InvalidBlock",
+            "InvalidBlock",
+            "error",
+            ev.event.point,
+            ev.event.error,
+        )
+    elif isinstance(ev, IgnoreInvalidBlock):
+        name, kind, field, pt, why = (
+            "IgnoreInvalidBlock",
+            "IgnoreInvalidBlock",
+            "reason",
+            ev.point,
+            ev.reason,
+        )
+    else:
+        return None
+    body = {"kind": kind, "block": [pt.slot, pt.hash.hex()], field: repr(why)}
+    return f"TraceAddBlockEvent.{name} {json.dumps(body, separators=(',', ':'))}"
+
+
 def node_chain_db_tracer(enabled: bool | None = None) -> Callable[[object], None]:
     """The ChainDB tracer the boot passes to ``update_chain_db_defaults``.
 
     With ``enabled`` (default: :func:`add_block_trace_enabled`), every
     ``TraceAddBlockEvent`` whose payload :func:`render_add_block_event`
-    renders is logged at INFO on the ``vibe.cardano.node.chain_db_trace.add_block``
-    logger; every other event is dropped (vibe has no trace dispatcher for the
+    or :func:`render_rejection_event` renders is logged at INFO on the
+    ``vibe.cardano.node.chain_db_trace.add_block`` logger; every other event is dropped (vibe has no trace dispatcher for the
     ChainDB's other traces yet).
     """
     from vibe.cardano.storage.chain_db.chain_sel_types import AddBlockTraceEvent
@@ -133,6 +179,8 @@ def node_chain_db_tracer(enabled: bool | None = None) -> Callable[[object], None
     def trace(ev: object) -> None:
         if isinstance(ev, AddBlockTraceEvent):
             line = render_add_block_event(ev.event)
+            if line is None:
+                line = render_rejection_event(ev.event)
             if line is not None:
                 _add_block_logger.info("%s", line)
 

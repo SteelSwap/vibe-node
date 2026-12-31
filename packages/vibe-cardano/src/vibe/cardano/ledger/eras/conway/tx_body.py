@@ -5,8 +5,8 @@ from, never of a re-encoding (SER-10).
 
 Design D-I1 (wave I): the decoder is the pycardano fork's, re-exported by the facade
 as ``TxBody`` (``pycardano.transaction.TransactionBody``), run at the decoder's
-protocol version (decision 2). It applies Haskell's ``SparseKeyed "TxBodyRaw"`` rules
-(B:182-269): the required keys 0, 1 and 2, no unknown key (Conway has no key 6, 10 or
+protocol version (decision 2). It applies the rules of Haskell's ``DecCBOR
+(ConwayTxBodyRaw l ConwayEra)`` instance, ``SparseKeyed "TxBodyRaw"`` (B:182-269): the required keys 0, 1 and 2, no unknown key (Conway has no key 6, 10 or
 12: ``invalidField``), no duplicate key, the ``fieldGuarded`` non-empty checks on keys
 4, 5, 9, 13, 14, 18, 19 and 20, ``decodePositiveCoin`` on key 22, and every field's own
 decoder; it keeps the body's original bytes (``original_cbor``). A
@@ -80,8 +80,8 @@ __all__ = [
 # version 12 is Dijkstra (upgrade track).
 _FORK_MAX_VERSION = 11
 
-#: The body's ``fieldGuarded`` failure texts for the fields vibe decodes itself
-#: (``emptyFailure fieldName "non-empty"``, B:199-253, 262-263).
+#: The body's ``fieldGuarded`` failure texts (``bodyFields``, B:199-255) for the fields
+#: vibe decodes itself, ``emptyFailure fieldName "non-empty"`` (B:268-269).
 BODY_GUARDS: Mapping[int, str] = {
     4: "TxBody: 'Certificates' must be non-empty when supplied",
     19: "TxBody: 'VotingProcedures' must be non-empty when supplied",
@@ -93,8 +93,9 @@ BODY_GUARDS: Mapping[int, str] = {
 class ConwayTxBodyRaw:
     """The body's fields, in Haskell's field order, with CBOR map keys noted.
 
-    Haskell: ``data ConwayTxBodyRaw l era`` (B:123-145); decoder ``SparseKeyed
-    "TxBodyRaw"`` with required keys 0, 1, 2 (B:182-269; fields B:191-260). ``ValidityInterval``
+    Haskell: ``data ConwayTxBodyRaw l era`` (B:123-145); decoder ``DecCBOR
+    (ConwayTxBodyRaw l ConwayEra)``, ``SparseKeyed "TxBodyRaw"`` with required keys 0, 1, 2
+    (B:182-269; ``bodyFields`` B:191-260). ``ValidityInterval``
     (keys 3 and 8) is flattened into ``invalid_before`` / ``invalid_hereafter``.
 
     Attributes:
@@ -176,7 +177,7 @@ class ConwayTxBody:
         return _body_bytes_of(self.tx_body)
 
     def safe_hash(self) -> SafeHash:
-        """``hashAnnotated`` = ``getMemoSafeHash`` (B:285-286)."""
+        """``hashAnnotated`` = ``getMemoSafeHash`` (B:289-290)."""
         return self.memo.safe_hash()
 
     def tx_id(self) -> TxId:
@@ -193,8 +194,8 @@ def all_inputs_tx_body(body: ConwayTxBody) -> frozenset[TxIn]:
 
     Conway's is Babbage's (``allInputsTxBodyF = babbageAllInputsTxBodyF``,
     vendor/cardano-ledger/eras/conway/impl/src/Cardano/Ledger/Conway/Tx.hs:96):
-    ``inputsTxBodyL `Set.union` collateralInputsTxBodyL `Set.union`
-    referenceInputsTxBodyL``
+    ``babbageAllInputsTxBodyF`` is ``inputsTxBodyL `Set.union` collateralInputsTxBodyL
+    `Set.union` referenceInputsTxBodyL``
     (vendor/cardano-ledger/eras/babbage/impl/src/Cardano/Ledger/Babbage/TxBody.hs:228-236).
     The keys the LedgerDB reads for a transaction (``getTransactionKeySets``) and a
     block (``neededTxInsForBlock``).
@@ -251,11 +252,13 @@ def conway_total_refunds_tx_body(
 
 
 def _decode_oset(d: Decoder, element: Callable[[Decoder], Any], key: Callable[[Any], Any]) -> list:
-    """``decodeOSet``: ``decodeSetLikeEnforceNoDuplicates OSet.snoc (\\s -> (size s, s))``.
+    """``decodeOSet``: ``decodeSetLikeEnforceNoDuplicates (flip snoc) (\\oset -> (size oset,
+    oset))``.
 
-    ``snoc`` keeps the first of two equal elements, so a duplicate leaves the size
-    short of the count and the decode fails (cardano-data Data/OSet/Strict.hs:109-110;
-    cardano-ledger-binary Decoder.hs:1057-1077). ``key`` is the element's ``Eq``.
+    ``snoc`` keeps the first of two equal elements (cardano-data
+    Data/OSet/Strict.hs:170-174), so a duplicate leaves the size short of the count and
+    the decode fails (``decodeOSet``, Data/OSet/Strict.hs:109-110; cardano-ledger-binary
+    Decoder.hs:1057-1077). ``key`` is the element's ``Eq``.
     """
     from vibe.cardano.binary.decoder import decode_set_like_enforce_no_duplicates
 
@@ -279,15 +282,16 @@ def _proposal_key(p: ProposalProcedure) -> bytes:
 def decode_body_field(d: Decoder, field: int) -> Any:
     """Field 4, 19 or 20 of a Conway body: vibe's decoder and the body's ``fieldGuarded``.
 
-    * 4: ``fieldGuarded (emptyFailure "Certificates" "non-empty") OSet.null`` over
+    * 4: ``bodyFields 4 = fieldGuarded (emptyFailure "Certificates" "non-empty") OSet.null`` over
       ``OSet (ConwayTxCert era)`` (B:199-203);
-    * 19: ``fieldGuarded (emptyFailure "VotingProcedures" "non-empty") (null .
+    * 19: ``bodyFields 19 = fieldGuarded (emptyFailure "VotingProcedures" "non-empty") (null .
       unVotingProcedures)`` (B:242-246);
-    * 20: ``fieldGuarded (emptyFailure "ProposalProcedures" "non-empty") OSet.null`` over
+    * 20: ``bodyFields 20 = fieldGuarded (emptyFailure "ProposalProcedures" "non-empty")
+      OSet.null`` over
       ``OSet (ProposalProcedure era)`` (B:247-251).
 
     ``fieldGuarded`` decodes the value, then fails if the guard holds
-    (cardano-ledger-binary Coders.hs, ``fieldGuarded``): the failure is at the offset
+    (``fieldGuarded``, cardano-ledger-binary Decoding/Coders.hs:137-151): the failure is at the offset
     just after the value.
 
     Returns:
@@ -367,7 +371,8 @@ def conway_tx_body_view(
     """The view over a body the fork decoded from ``data[start:]`` at ``version``.
 
     Builds :class:`ConwayTxBodyRaw`: the fork's fields, and vibe's own decode of
-    fields 4, 19 and 20 from the original bytes (:func:`decode_body_field`). Where
+    fields 4, 19 and 20 from the original bytes (:func:`decode_body_field`), as the
+    ``DecCBOR (ConwayTxBodyRaw l ConwayEra)`` instance reads them (B:182-269). Where
     vibe's decoders refuse, the body is refused at vibe's offset into ``data``.
 
     Raises:

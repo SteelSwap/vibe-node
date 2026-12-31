@@ -1,0 +1,9 @@
+module = "m7.0.10f"
+vnode = "VNODE-545"
+state = "merged"
+closes = []
+summary = "EVID-4 for the gen-header parser fixtures (tests/conformance/consensus/fixtures/gen-header/): meta.json named two m7.0.10c dev builds (sha256:59d9f3e5..., sha256:6dace1ff...) that nothing pins. The record now names the pinned m7.0.10c build sha256:df7a7c36... Read-only docker image inspect shows the dev builds and the pinned build share, by diff ID, every layer the gen-header commands read (the gen-header and gen-header-seeded binaries, versions.json, the libraries); only the ledger-oracle binary differs and nothing here runs it. Re-run in the pinned build (an arm64 build, so on an arm64 Docker daemon outside the devnet hosts, four runs of under a second), versions.json, generate-seeded.json, validate.txt and tampered-validate.txt came back byte for byte; generate.json and generate-small-coeff.json are unseeded draws and active-slot-coeff.txt was not re-run, so those three rest on the identical gen-header layer; tampered.json was checked to be three generate.json samples as the README says. No Haskell answer changed and no data file changed; the conformance.toml entry is gone and the gate passes."
+
+[[evidence]]
+label = "The gen-header fixtures' record naming the pinned m7.0.10c build (tests/conformance/consensus/fixtures/gen-header/meta.json)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consensus/fixtures/gen-header/meta.json"

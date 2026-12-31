@@ -1,0 +1,17 @@
+{
+ "kes_sig_bitflip": {
+  "end": "2026-12-30T07:58:43.511Z",
+  "start": "2026-12-30T07:58:11.979Z",
+  "verdict": "expected-pending"
+ },
+ "known_invalid_header": {
+  "end": "2026-12-30T07:59:09.957Z",
+  "start": "2026-12-30T07:58:24.626Z",
+  "verdict": "expected-pending"
+ },
+ "leader_value_too_big": {
+  "end": "2026-12-30T07:58:53.216Z",
+  "start": "2026-12-30T07:58:18.296Z",
+  "verdict": "expected-pending"
+ }
+}
