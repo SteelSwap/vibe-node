@@ -1,7 +1,7 @@
 # M7.0.16b (VNODE-802) scenario (d): ChainSync Jumping with three honest peers.
 #
-# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode):
-#   block_chain.py --out <out> --slots 2000 --end-margin 30
+# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode), a long one:
+#   block_chain.py --out <out> --slots 20000 --end-margin 30
 # Run:
 #   python3 -m vibe.tools.devnet.injector run-scenario --chains <out> \
 #       --scenario infra/devnet/scenarios/m7.0.16b/csj.toml --out <runs>
@@ -12,20 +12,34 @@
 # CSJ, LoE and LoP on, :151-156): one peer is the dynamo, the others jump
 # to its points, and the headers downloaded from honest peers number at most
 # the distinct ones plus the jump size, not counting those newer than the
-# jump size from the tip (CSJ.hs:171-190, :226-232).
+# jump size from the honest tip (CSJ.hs:171-190, :226-232). The bound adds
+# jumpSize (slots) to a count of headers, so it only bites on a chain with
+# many more headers than jumpSize: 20000 slots at f = 0.05 is about 1000
+# headers against a slack of 100, so a second full download by any jumper
+# (about 1000 more) fails it. On a 2000-slot chain (about 100 headers) the
+# slack was the whole chain. The judge also records, per honest peer, how
+# many of its downloads another honest peer also sent (``per_peer``, a
+# diagnostic, not part of the verdict).
 #
 # The jump: 11.2.4's default is 2 * 2160 = 4320 slots (Node/Genesis.hs:182),
 # far past this chain's 300-slot forecast range (3k/f, k = 5, f = 0.05,
-# StabilityWindow.hs:18-21); 100 slots (about 5 blocks) keeps every jump
-# inside it, so the chain's 2000 slots make about 20 jumps
-# (CSJJumpSize, cardano-node 20629111 cardano-node/src/Cardano/Node/Orphans.hs:49-59).
+# StabilityWindow.hs:18-21), where it would block syncing (Genesis.hs:177-182);
+# 100 slots (about 5 blocks) keeps every jump inside it, so the chain's
+# 20000 slots make about 200 jumps (CSJJumpSize, cardano-node 20629111
+# cardano-node/src/Cardano/Node/Orphans.hs:49-59).
+#
+# Timing: the victim must fetch and adopt about 1000 blocks before
+# min_end_s for the tip check. How fast an 11.2.4 victim in GenesisMode
+# does that on the devnet host has not been measured yet: 240 s is a guess
+# (about 4 blocks a second); measure it on the first run and adjust.
 
 name = "csj"
 module = "M7.0.16b"
 findings = ["VNODE-802"]
 what = "three honest peers serving the same chain: a dynamo, jumpers, accepted jumps, each honest header downloaded about once"
 haskell = "Test/Consensus/Genesis/Tests/CSJ.hs:135-241; Node/Genesis.hs:182 CSJ jump size"
-min_end_s = 60
+# Not measured yet (see Timing above); at most 300 s.
+min_end_s = 240
 
 [victim.genesis]
 CSJJumpSize = 100
