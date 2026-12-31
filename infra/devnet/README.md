@@ -2782,8 +2782,12 @@ being `wrong_era_header`, whose pre-C2 record the C2 battery supersedes).
 `tests/integration/devnet/test_chain_order_devnet.py` (M7.3.5) reads that
 summary for the tie and fork cases.
 
-Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
-(every slot is in KES period 0).
+`KESAfterEndOCERT`, which the re-signing chain cannot carry (every slot is
+in KES period 0), is the live `kes_period_past_max` (above):
+`results/m7.3.9d-injector/` has Haskell's `KESAfterEndOCERT (KESPeriod 4)
+(KESPeriod 0) 4`, the connection dropped and the tip kept, and vibe's same
+constructor and tip from ChainDB after the fetch, with the peer kept
+(expected-pending until M7.7.13).
 
 ## Node-to-client differential and sync measurement (M7.8.9)
 

@@ -2174,3 +2174,43 @@ def test_the_kes_end_case_is_judged_on_class_tip_and_connection(
     h, v = _kes_res(dropped, needle)
     got, reason = I.compare(h, v, True, False, "", set(landed))
     assert got == status, reason
+
+
+KES_RUN = ROOT / "infra/devnet/results/m7.3.9d-injector/kes-after-end"
+
+
+@pytest.mark.parametrize(
+    ("landed", "code", "status"),
+    [((), 0, "expected-pending"), (("M7.7.13",), 1, "fail")],
+)
+def test_the_recorded_kes_end_run_rejudged(
+    tmp_path: Path, landed: tuple[str, ...], code: int, status: str
+) -> None:
+    """The 2026-12-31 live run (M7.3.9d): Haskell 11.2.4 refused the header in
+    its ChainSync client with ``KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4``
+    and dropped the peer, the block unfetched; vibe (the C2 train, before
+    M7.7.13) refused it in ChainDB with the same constructor and fields after
+    the fetch and kept the peer. Same tip. Pending M7.7.13 on the connection
+    alone; with M7.7.13 named as landed, the same records fail.
+    """
+    for p in sorted((KES_RUN / "cases").glob("*/*.json")):
+        d = tmp_path / p.parent.name / "cases" / p.stem
+        d.mkdir(parents=True)
+        (d / "result.json").write_bytes(p.read_bytes())
+    got, doc = I.judge(tmp_path, ["kes_period_past_max"], ["haskell", "vibe"], False, list(landed))
+    assert got == code
+    row = doc["detail"]["kes_period_past_max"]
+    assert row["status"] == status
+    h, v = row["haskell"], row["vibe"]
+    assert h["verdict"] == "pass" and h["outcome"]["disconnected"] is True
+    assert h["observed"]["invalid_block_fetched"] is False
+    assert v["outcome"]["disconnected"] is False and v["observed"]["invalid_block_fetched"]
+    assert h["outcome"]["tip"] == v["outcome"]["tip"] == row["expect"]["tip"]
+    assert (
+        "KESAfterEndOCERT(current_period=4, ocert_start_period=0, max_kes_evolutions=4)"
+        in (v["outcome"]["reason"])
+    )
+    if not landed:
+        assert doc == json.loads((KES_RUN / "summary.json").read_text())
+    log = (KES_RUN / "haskell-kes-after-end.log").read_text()
+    assert "KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4" in log
