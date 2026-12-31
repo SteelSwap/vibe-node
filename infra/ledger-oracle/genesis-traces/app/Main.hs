@@ -16,6 +16,7 @@ import qualified Data.ByteString.Lazy.Char8 as BSL8
 import qualified Data.Map.Strict as Map
 import Data.Version (showVersion)
 import GenesisTraces.Config (runConfig)
+import GenesisTraces.Csj (runCsjGovernor)
 import GenesisTraces.FetchGenesis (runFetchGenesis)
 import GenesisTraces.Gdd (runGddRun, runGddStatic)
 import GenesisTraces.Gsm (runGsmGen, runGsmRun)
@@ -66,6 +67,7 @@ usage = do
     , "       genesis-traces fetch-genesis                  (stdin)"
     , "       genesis-traces peer-sim list"
     , "       genesis-traces peer-sim run KEY SEED0 COUNT"
+    , "       genesis-traces csj-governor                   (stdin)"
     , "       genesis-traces tasty [TASTY-ARGS]   -- Haskell's own Genesis, GSM and leaky bucket trees"
     ]
   exitWith (ExitFailure 2)
@@ -96,6 +98,7 @@ main = do
     ["fetch-genesis"] -> runFetchGenesis
     ["peer-sim", "list"] -> runPeerSimList
     ["peer-sim", "run", a, b, c] -> ints [a, b, c] >>= \[k, s, n] -> runPeerSim k s n
+    ["csj-governor"] -> runCsjGovernor
     ("tasty" : rest) ->
       -- The trees consensus-diffusion-test's Main.hs:21-40 and
       -- consensus-infra-test's Main.hs run, for these three subjects.

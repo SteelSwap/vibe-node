@@ -7,9 +7,10 @@
 {-# LANGUAGE TypeApplications #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
--- | @genesis-traces peer-sim@ (T2, and the CSJ part of T1): the upstream
--- Genesis peer-simulator scenarios of ouroboros-consensus-diffusion 5.5.0.0,
--- run case by case with fixed seeds.
+-- | @genesis-traces peer-sim@ (T2): the upstream Genesis peer-simulator
+-- scenarios of ouroboros-consensus-diffusion 5.5.0.0, run case by case with
+-- fixed seeds. The CSJ governor's own operation-by-operation answers are
+-- @csj-governor@ (T1(e), GenesisTraces/Csj.hs).
 --
 -- The scenarios are the Genesis 'TestSuite'
 -- (@Test/Consensus/Genesis/Tests.hs:48-66@: Uniform, CSJ, GDD,
@@ -26,11 +27,16 @@
 -- A record keeps the inputs (the 'GenesisTest': parameters, block tree and
 -- point schedule) and what the node under test ended with ('StateView'
 -- @svSelectedChain@, @svTipBlock@ and every peer component's result, with
--- the exception it ended on), plus a summary of the trace the test node
--- emitted: the GDD's disconnections, the chain-sync and block-fetch client
--- terminations, the CSJ events and dynamo rotations, and the CSJ role of
--- every peer at every scheduler tick (the 'TraceNewTick' jumping states).
--- The full pretty-printed trace is kept as its SHA-256 only.
+-- the exception it ended on), plus a summary of the 'StateView''s
+-- @svTrace@: the CSJ events and the chain-sync and block-fetch client
+-- terminations. 'summary' would also keep the GDD's disconnections, the
+-- dynamo rotations and the CSJ roles of a scheduler tick (when they change
+-- from the last tick's), but none of those reach @svTrace@: only the
+-- node's connection threads trace into it (PeerSimulator/Run.hs:530-536 at
+-- the pin), while the GDD watcher and the BlockFetch logic trace to
+-- @lrTracer@ (:484-505) and the scheduler to the test's own tracer
+-- (:646-669), so the frozen records have none of them. The full
+-- pretty-printed trace is kept as its SHA-256 only.
 module GenesisTraces.PeerSim (runPeerSimList, runPeerSim) where
 
 import Cardano.Ledger.BaseTypes (unNonZero)

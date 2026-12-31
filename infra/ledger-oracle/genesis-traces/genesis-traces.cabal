@@ -11,8 +11,9 @@ description:
   LowLevelGenesisOptions parser), the leaky bucket, the GSM under IOSim,
   the GDD's pure functions, the trusted-state rule
   (outboundConnectionsState, readAssociationMode), the Genesis block-fetch
-  decision (fetchDecisionsGenesisM) and the upstream peer-simulator
-  scenarios (the Genesis TestSuite, which also yields the CSJ traces).
+  decision (fetchDecisionsGenesisM), the upstream peer-simulator
+  scenarios (the Genesis TestSuite, which also yields the CSJ events) and
+  the ChainSync jumping governor's hooks on scripted client calls.
   A test oracle for vibe-node, not node code. See ../README.md,
   "Genesis traces", and tests/conformance/vectors/genesis/README.md.
 
@@ -35,6 +36,7 @@ executable genesis-traces
   other-modules:
     GenesisTraces.Common
     GenesisTraces.Config
+    GenesisTraces.Csj
     GenesisTraces.FetchGenesis
     GenesisTraces.Gdd
     GenesisTraces.Gsm

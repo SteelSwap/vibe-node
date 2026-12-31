@@ -17,7 +17,8 @@
 #     tag (RECORDED_DEPS_ID below): the exporter still builds on another deps
 #     image, but the record then has to name the one it was built on;
 #  2. build 1: the README's build ("Genesis traces", ../README.md), named
-#     vibe-node/genesis-traces:11.2.4-m7016;
+#     vibe-node/genesis-traces:11.2.4-m7016c (M7.0.16c; 11.2.4-m7016 names the
+#     first build, which is not rebuilt under that tag);
 #  3. build 2: the same with the gt-build stage (the exporter's compile and
 #     the upstream test run) uncached (--no-cache-filter), named
 #     ...-m7016-rebuild;
@@ -35,7 +36,7 @@ DEPS=vibe-node/ledger-oracle-deps:11.2.4-m7010
 # DEPS_IMAGE=...-m7010, image ID ...); also in
 # vibe.tools.conformance.provenance. Keep the three in step.
 RECORDED_DEPS_ID=sha256:3989755b0321da8c9115f2f9ec4d9fa3be1d61b1fe63786b504c568bf392a15a
-NAME=vibe-node/genesis-traces:11.2.4-m7016
+NAME=vibe-node/genesis-traces:11.2.4-m7016c
 EPOCH=1797288911
 DOCKERFILE=infra/ledger-oracle/genesis-traces/Dockerfile
 
