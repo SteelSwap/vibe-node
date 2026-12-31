@@ -4,10 +4,28 @@
 # victim. Both are pending M7.7.13 (the ChainSync client's in-future check,
 # VNODE-574): INJECTOR_LANDED=M7.7.13 judges them. A live case waits for its
 # target's slot (about 30 s to 2 min), hence the longer per-case timeout.
+#
+# M7.3.9d (VNODE-683): kes_period_past_max, Haskell's KESAfterEndOCERT
+# (Praos.hs:637), in its own step on a chain forged with short KES knobs:
+# 20 slots a KES period, 4 evolutions, 80 slots (KES periods 0-3, so
+# db-synthesizer never forges past the opcerts' end; the crafted header is at
+# slot 80, KES period 4). The step's chain gets the knobs through
+# INJECTOR_LIVE_CHAIN_ARGS; the battery's env carries the same knobs
+# (init_args) and the step requires them, so a run of this step in another
+# env is void, not run on knobs it does not name. That env ends forging at
+# slot 80, so no devnet node is started (up names only devnet-init, which
+# finds the env generated and exits): no step here uses the devnet's nodes
+# (injector.sh runs one-off network-less containers only), and a running
+# Haskell node would stall there and halt the battery.
+#
+#   infra/devnet/devnet-run --purpose "M7.3.9d injector" --duration 1h --exclusive \
+#       -- env COMPOSE_PROFILES=vibe infra/devnet/scripts/battery.sh infra/devnet/batteries/injector-live.toml
 [battery]
 name = "injector-live"
 compose_files = ["infra/devnet/docker-compose.yml", "infra/devnet/injector/docker-compose.injector.yml"]
 build = ["vibe-node"]
+init_args = ["--slots-per-kes-period", "20", "--max-kes-evolutions", "4"]
+up = ["devnet-init"]
 
 [[step]]
 name = "injector-live"
@@ -15,3 +33,22 @@ run = "infra/devnet/scripts/battery_steps/injector.sh"
 kind = "passive"
 timeout_s = 3600
 env = { INJECTOR_LIVE = "1", INJECTOR_TIMEOUT = "300" }
+
+[[step]]
+# kes_period_past_max: Haskell must log KESAfterEndOCERT (KESPeriod 4)
+# (KESPeriod 0) 4, drop the injector's connection and keep the parent. The
+# C2 train has landed, so vibe's adoption would be a fail (INJECTOR_AFTER_C2);
+# vibe keeping the connection is pending M7.7.13 (DISCONNECT_MODULE).
+name = "injector-live-kes-after-end"
+run = "infra/devnet/scripts/battery_steps/injector.sh"
+kind = "passive"
+timeout_s = 1800
+requires = { slots_per_kes_period = 20, max_kes_evolutions = 4 }
+
+[step.env]
+INJECTOR_LIVE = "1"
+INJECTOR_LIVE_SLOTS = "80"
+INJECTOR_LIVE_CHAIN_ARGS = "--slots-per-kes-period 20 --max-kes-evolutions 4"
+INJECTOR_CASES = "kes_period_past_max"
+INJECTOR_TIMEOUT = "300"
+INJECTOR_AFTER_C2 = "1"

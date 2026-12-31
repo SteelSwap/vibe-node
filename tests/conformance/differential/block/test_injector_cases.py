@@ -20,7 +20,11 @@ themselves, before any node sees them:
   live block-fetch client refuses it before BBODY);
 * M7.3.8h's cases are what they claim: one bit of the KES signature, the
   ``rs_slot`` re-sign Haskell classes ``VRFLeaderValueTooBig``, and a valid
-  block 6 on top of ``rs_body_size``'s invalid block 5.
+  block 6 on top of ``rs_body_size``'s invalid block 5;
+* M7.3.9d's live ``kes_period_past_max``, built by the injector's
+  ``live-cases`` on this chain with short KES knobs, is refused by vibe's
+  ``do_validate_kes_signature`` with the ``KESAfterEndOCERT`` Haskell's
+  ``doValidateKESSignature`` gives (Praos.hs:637), before any signature.
 """
 
 from __future__ import annotations
@@ -135,7 +139,9 @@ def test_prefix_is_the_chains_and_every_case_is_listed() -> None:
     assert set(_cf().cases) == set(CHANGED) | PREPARED | TIES | CLIENT | {"control", "body_swap",
                                                           "kes_sig_truncated",
                                                           "ocert_counter_minus1"}  # fmt: skip
-    assert [n["aims_at"] for n in _doc()["not_constructible"]] == ["KESAfterEndOCERT"]
+    # KESAfterEndOCERT left the list in M7.3.9d: kes_period_past_max is a live
+    # case (test_kes_end_case_is_vibes_kes_after_end below).
+    assert _doc()["not_constructible"] == []
 
 
 def test_every_crafted_header_is_validly_signed() -> None:
@@ -436,3 +442,37 @@ def test_the_wrong_era_cases_change_only_the_era() -> None:
     (wb,) = [b for b in _pool("wrong_era_block") if not b.valid]
     assert wb.header_era == 6 and wb.raw[:2] == bytes([0x82, C.BABBAGE_DISK_TAG])
     assert wb.raw[2:] == g.raw[2:] and wb.hash == g.hash
+
+
+def test_kes_end_case_is_vibes_kes_after_end(tmp_path) -> None:
+    """kes_period_past_max (M7.3.9d), built on this chain as the live step
+    builds it on its 80-slot one: 500 slots a KES period and 4 evolutions put
+    period 4 at slot 2000, the chain's chain_slots. vibe's port of
+    ``doValidateKESSignature`` (Praos.hs:634-674) refuses the crafted header
+    with ``KESAfterEndOCERT kp c0 maxKESEvo`` = (4, 0, 4), the window check
+    (Praos.hs:637) coming before the opcert and KES signatures it leaves stale.
+    """
+    import shutil
+
+    from vibe.cardano.consensus.protocol import praos as P
+    from vibe.cardano.consensus.shelley.block import protocol_header_view
+    from vibe.tools.devnet import injector as I
+
+    d = tmp_path / "chain"
+    shutil.copytree(C.CHAIN / "immutable", d / "immutable")
+    shutil.copytree(C.CHAIN / "env", d / "env")
+    sg = json.loads((d / "env/shelley-genesis.json").read_text())
+    sg.update(slotsPerKESPeriod=500, maxKESEvolutions=4)
+    (d / "env/shelley-genesis.json").write_text(json.dumps(sg))
+    (d / "chain.json").write_text(json.dumps({"chain_slots": 2000}))
+    row = I.live_case_file(d)["cases"][-1]
+    assert row["name"] == "kes_period_past_max"
+    crafted = I.Block.of_json(row["blocks"][0])
+    view = protocol_header_view(R.decode_praos_header(crafted.header))
+    assert view.hv_slot_no == 2000 and view.hv_ocert.kes_period == 0
+    with pytest.raises(P.KESAfterEndOCERT) as err:
+        P.do_validate_kes_signature(4, 500, {}, {}, view)
+    assert err.value == P.KESAfterEndOCERT(4, 0, 4)
+    # The honest header it copies passes the window at its own slot (period 3).
+    honest = protocol_header_view(R.decode_praos_header(_chain().blocks[-1].header))
+    assert honest.hv_slot_no // 500 == 3

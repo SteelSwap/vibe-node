@@ -27,6 +27,16 @@ chain's slots are the wall clock's from that moment, and the injector replays
 the blocks as their slots arrive (``vibe.tools.devnet.injector``, "Live
 cases"). That run keeps no keys and takes no snapshot.
 
+``--slots-per-kes-period N`` and ``--max-kes-evolutions N`` go to
+``init_env.py`` (its KES knobs, M7.3.10: patched into the Shelley genesis,
+with the node's own refusals). M7.3.9d's KES-end case (VNODE-683) forges with
+``--slots-per-kes-period 20 --max-kes-evolutions 4 --slots 80``: db-synthesizer
+forges slots 0-79 (``runForge``, Cardano/Tools/DBSynthesizer/Forging.hs:109-149,
+one slot per step from the first): KES periods 0-3, the four that opcerts
+starting at period 0 allow, so it never forges past their end. The
+injector's ``live-cases`` then adds ``kes_period_past_max`` at slot 80, the
+first slot of KES period 4.
+
 Output in ``--out``: ``env/`` (configuration and genesis files; the keys are
 removed), ``immutable/`` (the chain's ImmutableDB: chunk, primary and
 secondary index files, as db-synthesizer wrote them), ``snapshot/<slot>_db-analyser``
@@ -46,6 +56,8 @@ import subprocess
 from pathlib import Path
 
 CHAIN_SLOTS = 2000
+#: The devnet-init image's environment generator (infra/devnet/scripts/init_env.py).
+INIT_ENV = "/opt/devnet/init_env.py"
 CHECKPOINTS = (700, 1300)
 #: The files of ``pools-keys/pool<i>`` that ``--keep-keys`` keeps.
 KEPT_KEYS = (
@@ -85,7 +97,19 @@ def store_ledger(db: Path, config: Path, slot: int, out: Path) -> str:
     return name
 
 
-def main() -> int:
+def kes_knobs(args: argparse.Namespace) -> list[str]:
+    """The KES knobs given, as ``init_env.py`` arguments (it checks the values)."""
+    out = []
+    for flag, v in (
+        ("--slots-per-kes-period", args.slots_per_kes_period),
+        ("--max-kes-evolutions", args.max_kes_evolutions),
+    ):
+        if v is not None:
+            out += [flag, str(v)]
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--keep-keys", action="store_true", help="keep the pools' keys in keys/")
@@ -93,11 +117,13 @@ def main() -> int:
     p.add_argument(
         "--no-snapshots", action="store_true", help="list the blocks, store no ledger snapshot"
     )
-    args = p.parse_args()
+    p.add_argument("--slots-per-kes-period", type=int, help="init_env.py's KES knob")
+    p.add_argument("--max-kes-evolutions", type=int, help="init_env.py's KES knob")
+    args = p.parse_args(argv)
     out = args.out
     env = out / "env"
     env.mkdir(parents=True, exist_ok=True)
-    run("python3", "/opt/devnet/init_env.py", "--profile", "conway", "--out", str(env))
+    run("python3", INIT_ENV, "--profile", "conway", "--out", str(env), *kes_knobs(args))
     config = env / "configuration.yaml"
     creds = []
     for i in (1, 2, 3):
