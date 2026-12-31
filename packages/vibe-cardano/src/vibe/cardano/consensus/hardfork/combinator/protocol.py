@@ -20,8 +20,11 @@ matched era's Praos call) by 3.13a (m7.3.13a-hfc-wrong-era); ``tick`` (with
 ``State.align`` and ``translateConsensus``) by 3.13b
 (m7.3.13b-ext-ledger-tick-apply). The matched era's ``updateChainDepState`` is Praos's (its checks are
 plan module 3.9's); the TPraos eras are DEFER-LOW (plan module 3.18) and
-Byron's PBFT is DEFER-LOW. Header validation goes live only through plan
-modules 6.9 and 7.13 (§4.4).
+Byron's PBFT is DEFER-LOW. Header validation is live on the ChainDB/LedgerDB
+apply path since plan module 6.9 (M7.6.9d, the ExtLedgerState apply in
+``consensus/ledger/extended.py``); only plan module 7.13 is left (§4.4): the
+chain-sync client's header checks, which run ``UnvalidatedHeaderChecks``
+until then.
 """
 
 from __future__ import annotations

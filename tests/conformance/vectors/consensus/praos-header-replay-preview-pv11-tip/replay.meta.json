@@ -3,6 +3,15 @@
   "network": "preview",
   "window": "pv11-tip",
   "target": "cardano-node 11.2.4",
+  "immutable_source": {
+    "what": "our own copy of a preview ImmutableDB, written by a Haskell node (cardano-node 11.2.4) to tip slot 131,648,911; the chunks are not in the repository",
+    "chunks": [
+      30400,
+      30474
+    ],
+    "manifest": "none: no per-chunk digest was recorded when the window was assembled (wave R2)",
+    "recorded_by": "M7.3.9c (coordinator call C2), from the wave R2 record (docs/development/milestones.md, wave R2 M7.3.9b table)"
+  },
   "covers": [
     "summary.json",
     "header_state_<slot>.cbor",
