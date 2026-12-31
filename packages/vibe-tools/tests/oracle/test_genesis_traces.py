@@ -14,7 +14,10 @@ consensus 88ae3dbc, ouroboros-network f4bf3dd0, cardano-node 20629111):
   cardano-node's (Orphans.hs:49-59) verbatim;
 * the Python input generators are deterministic and their inputs satisfy the
   preconditions of the Haskell code they feed (TestBlock hash paths,
-  PeersOrder's invariant at ClientState.hs:795-804, the GSM test's actions).
+  PeersOrder's invariant at ClientState.hs:795-804, the GSM test's actions,
+  the csj-governor scripts' TestBlock trees and peers);
+* a rebuilt image re-freezes the earlier families only with their first
+  freeze's data (``FIRST_FREEZE_FILES``).
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from pathlib import Path
 import pytest
 
 from vibe.tools.oracle import genesis_traces as G
+from vibe.tools.oracle.csj_governor_cases import block_hash, csj_governor_cases
 
 pytestmark = pytest.mark.unit
 
@@ -159,6 +163,7 @@ _LB = "ouroboros-consensus/ouroboros-consensus/test/infra-test/Test/Ouroboros/Co
 _SRC = "ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus"
 _DIFF = "ouroboros-consensus/ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus"
 _POM = "cardano-node/cardano-node/src/Cardano/Node/Configuration/POM.hs"
+_CSJ = f"{_SRC}/MiniProtocol/ChainSync/Client"
 
 #: The line numbers the exporter's docstrings rely on, with what is there at the pin.
 ANCHORS: list[tuple[str, int, str]] = [
@@ -186,6 +191,38 @@ ANCHORS: list[tuple[str, int, str]] = [
     (f"{_T}/Genesis/Tests/DensityDisconnect.hs", 178, "staticCandidates ::"),
     (f"{_T}/Genesis/Tests/DensityDisconnect.hs", 218, "attachTimeUsingTestConfig ::"),
     (f"{_T}/Genesis/Tests/DensityDisconnect.hs", 225, "prop_densityDisconnectStatic :: Property"),
+    (f"{_T}/Genesis/Tests/DensityDisconnect.hs", 234, "mkState ::"),
+    (f"{_T}/Genesis/Tests/DensityDisconnect.hs", 241, "gen = do"),
+    (f"{_T}/Genesis/Tests/LoE/CaughtUp.hs", 215, "mkTestChainSyncClientHandle ::"),
+    (f"{_T}/PeerSimulator/Run.hs", 530, "StateViewTracers{svtTraceTracer} = lnStateViewTracers"),
+    (f"{_CSJ}/Jumping.hs", 287, "mkJumping ::"),
+    (f"{_CSJ}/Jumping.hs", 341, "makeContext ::"),
+    (f"{_CSJ}/Jumping.hs", 424, "nextInstruction ::"),
+    (f"{_CSJ}/Jumping.hs", 495, 'error "onRollForward: Dynamo without jump info"'),
+    (f"{_CSJ}/Jumping.hs", 638, 'error "processJumpResult: Jumpers in state FoundIntersection'),
+    (
+        f"{_CSJ}/Jumping.hs",
+        657,
+        "processJumpResult (rejected): Jumpers in state FoundIntersection",
+    ),
+    (f"{_CSJ}/Jumping.hs", 737, "updateJumpInfo ::"),
+    (f"{_CSJ}/Jumping.hs", 842, "registerClient ::"),
+    (f"{_CSJ}/Jumping.hs", 886, "unregisterClient ::"),
+    (f"{_CSJ}/Jumping.hs", 908, "rotateDynamo ::"),
+    (f"{_CSJ}/Jumping.hs", 934, 'error "rotateDynamo: no engaged peer found"'),
+    (f"{_CSJ}/Jumping.hs", 1078, "data TraceEventDbf peer"),
+    (f"{_CSJ}/State.hs", 144, "newChainSyncClientHandleCollection ::"),
+    (f"{_CSJ}/State.hs", 276, "Eq (JumpInfo blk) where"),
+    (f"{_CSJ}.hs", 404, "mkChainSyncClientHandleState ="),
+    (f"{_CSJ}.hs", 441, "acquireContext lopBucket cschState (CSJEnabledConfig jumpSize) = do"),
+    (f"{_CSJ}.hs", 459, "releaseContext (peerContext, _mbEv) = do"),
+    (f"{_CSJ}.hs", 1154, "updateJumpInfoSTM jumping kis"),
+    (f"{_CSJ}.hs", 1270, "instruction <- Jumping.jgNextInstruction jumping"),
+    (
+        "ouroboros-consensus/ouroboros-consensus/src/unstable-consensus-testlib/Test/Util/TestBlock.hs",
+        232,
+        "testHashFromList ::",
+    ),
     (f"{_T}/Genesis/TestSuite/SmallKey.hs", 48, "getAllKeys ::"),
     (_LB, 131, "mkConfig ::"),
     (_LB, 383, "applyActions ::"),
@@ -465,3 +502,113 @@ def test_tarball_paths_map_to_vendor() -> None:
     assert G.tarball_to_vendor("cardano-diffusion-1.4.1.0/api/lib/Y.hs") == (
         "ouroboros-network/cardano-diffusion/api/lib/Y.hs"
     )
+
+
+# ---------------------------------------------------------------------------
+# csj-governor (M7.0.16c)
+# ---------------------------------------------------------------------------
+
+
+def _csj_path(h: str) -> list[int]:
+    """A hash's TestHash path; hex of 8-byte big-endian fork numbers, one reading only."""
+    assert h and len(h) % 16 == 0 and h == h.lower(), h
+    path = [int(h[i : i + 16], 16) for i in range(0, len(h), 16)]
+    assert block_hash(path) == h
+    return path
+
+
+def test_csj_governor_cases_are_what_the_exporter_accepts() -> None:
+    """Every case passes GenesisTraces/Csj.hs's checks (it fails the whole run otherwise).
+
+    The blocks are a TestBlock tree (Test/Util/TestBlock.hs:218-233: block
+    number the path's length, every parent listed, slots rising), every
+    fragment chains from its anchor, every anchor and point is a block of the
+    tree with its slot, and every op but ``rotate_dynamo`` names a registered
+    peer. That no script reaches one of Jumping.hs's ``error`` calls is checked
+    by replaying them (tests/conformance/network/test_csj_governor_vectors.py).
+    """
+    cases = csj_governor_cases()
+    assert [c["id"] for c in cases] == list(range(17))
+    for case in cases:
+        cid = case["id"]
+        assert set(case) == {"id", "jump_size", "blocks", "ops"}
+        assert isinstance(case["jump_size"], int) and case["jump_size"] >= 0
+        tree: dict[str, tuple[list[int], int]] = {}
+        for h, slot, block_no in case["blocks"]:
+            path = _csj_path(h)
+            assert block_no == len(path) and h not in tree, (cid, h)
+            tree[h] = (path, slot)
+        for h, (path, slot) in tree.items():
+            if len(path) > 1:
+                parent = block_hash(path[:-1])
+                assert parent in tree and tree[parent][1] < slot, (cid, h)
+
+        def fragment(f: dict, cid: int = cid, tree: dict = tree) -> None:
+            assert set(f) == {"anchor", "blocks"}
+            prev: list[int] = []
+            if f["anchor"] is not None:
+                slot, h, block_no = f["anchor"]
+                prev = tree[h][0]
+                assert (tree[h][1], len(prev)) == (slot, block_no), (cid, f)
+            for h in f["blocks"]:
+                assert tree[h][0][:-1] == prev, (cid, f)
+                prev = tree[h][0]
+
+        registered: set[str] = set()
+        for op in case["ops"]:
+            kind, peer = op["op"], op["peer"]
+            assert isinstance(peer, str)
+            if kind == "rotate_dynamo":
+                assert set(op) == {"op", "peer"}
+                continue
+            if kind == "register":
+                assert peer not in registered and op["gsm"] in (
+                    "PreSyncing",
+                    "Syncing",
+                    "CaughtUp",
+                )
+                registered.add(peer)
+                continue
+            assert peer in registered, (cid, op)
+            if kind == "unregister":
+                registered.discard(peer)
+            elif kind in ("set_candidate", "jump_result"):
+                fragment(op["fragment"])
+                if kind == "jump_result":
+                    assert isinstance(op["accepted"], bool)
+                    assert op["kind"] in ("JumpTo", "JumpToGoodPoint")
+            elif kind == "roll_forward":
+                if op["point"] is not None:
+                    slot, h = op["point"]
+                    assert tree[h][1] == slot, (cid, op)
+            elif kind == "roll_backward":
+                assert op["slot"] is None or isinstance(op["slot"], int)
+            else:
+                assert kind in ("next_instruction", "await_reply"), (cid, op)
+
+
+def test_metas_name_the_first_freeze_when_a_later_image_refreezes() -> None:
+    version = {"compiler": "ghc", "linked": {}}
+    files = {"config.jsonl": b"x\n"}
+    later = "sha256:" + "1" * 64
+    first = G.meta_for("config", ["config"], files, G.FIRST_FREEZE_IMAGE, version, "f", "r")
+    assert "data_unchanged_since" not in first
+    assert first["replay"] == G.GENESIS_REPLAY
+    again = G.meta_for("config", ["config"], files, later, version, "f", "r")
+    assert again["data_unchanged_since"] == G.FIRST_FREEZE_IMAGE
+    csj = G.CSJ_GOVERNOR
+    new = G.meta_for(csj.name, list(csj.command), {}, later, version, "f", "r", csj.replay)
+    assert "data_unchanged_since" not in new
+    assert new["replay"] == "tests/conformance/network/test_csj_governor_vectors.py"
+
+
+def test_the_writer_refuses_changed_first_freeze_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(G, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(G, "image_id", lambda _image: G.PINNED_IMAGES[0].config_digest)
+    monkeypatch.setattr(G, "_docker", lambda *_a, **_k: b'{"compiler": "ghc", "linked": {}}')
+    monkeypatch.setattr(G, "_run_family", lambda _iid, _fam: b"changed\n")
+    assert G.main(["--family", "config"]) == 1
+    assert list(tmp_path.iterdir()) == []
+    assert "config: DATA CHANGED" in capsys.readouterr().err

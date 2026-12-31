@@ -1940,6 +1940,13 @@ stateDiagram-v2
   keep-alive app awaits `Terminate` on the variable. A plain callable still
   works, re-read every `CONTROL_MESSAGE_POLL`; nothing in the node passes
   one since m7.7.12c deleted the legacy path.
+- **Throw-safe (M7.7.12f, lane S7).** The waiter lists of the control
+  message and request variables are guarded by `MaskedLock`s; an app's
+  codecs take no lock once the decoders are registered; an app's outcome
+  is written in a masked `general_bracket` release (`forkJob'`'s masked
+  handler); and `_close_mux` waits for the close on a `TVar` in STM, not on
+  the close's future. A cancel, a punishment or a teardown can leave none
+  of them held or skipped (`tests/node/test_throw_safe_network.py`).
 - **The peer hash.** The fetch decision's tiebreak hashes the peer with
   `hashWithSalt`. `peer_hash_with_salt` (the kernel's default since this
   part) gives Haskell's hash of a `ConnectionId SockAddr`, and `Int` for

@@ -141,6 +141,7 @@ from vibe.cardano.testing.chain_db_test_block import (
     tie_break_hash,
 )
 from vibe.cardano.testing.fakes.fs import SimHasFS
+from vibe.core.resource_registry import with_registry
 
 #: ``k`` and the chunk size of the unit tests (Unit.hs:379-380).
 K = 2
@@ -1034,15 +1035,20 @@ def test_mk_punish_this_thread_kills_the_calling_thread() -> None:
         except PeerSentAnInvalidBlockException:
             box["killed"] = True
 
-    t = threading.Thread(target=peer)
-    t.start()
-    assert ready.wait(5)
-    run(box["p"].enact(Invalidity.BlockPrefix))  # from another thread
-    t.join(5)
+    def own() -> None:
+        # A punishment made in this thread raises here at once (throwTo myThreadId).
+        with pytest.raises(PeerSentAnInvalidBlockException):
+            run(mk_punish_this_thread().enact(Invalidity.BlockItself))
+
+    # Registry threads, as the node's fetch clients are (M7.7.12f core-A:
+    # myThreadId names only threads of vibe.core.resource_registry).
+    with with_registry() as reg:
+        t = reg.fork_thread("peer", peer)
+        assert ready.wait(5)
+        run(box["p"].enact(Invalidity.BlockPrefix))  # from another thread
+        t.wait_thread()
+        reg.fork_thread("own", own).wait_thread()
     assert box.get("killed") is True and "survived" not in box
-    # A punishment made in this thread raises here at once (throwTo myThreadId).
-    with pytest.raises(PeerSentAnInvalidBlockException):
-        run(mk_punish_this_thread().enact(Invalidity.BlockItself))
 
 
 def test_chain_selection_for_block_rechecks_after_storing() -> None:

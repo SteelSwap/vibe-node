@@ -44,7 +44,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import enum
-import threading
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -61,6 +60,7 @@ from vibe.cardano.network.block import (
     block_point,
 )
 from vibe.cardano.network.peer_gsv import PeerGSV
+from vibe.core.resource_registry import MaskedLock
 from vibe.core.stm import RetryTransaction, Transaction, TVar, atomically
 
 if TYPE_CHECKING:
@@ -530,7 +530,11 @@ class TFetchRequestVar:
     :class:`~vibe.cardano.network.control_message.ControlMessageVar` wakes
     them too when it is written (a plain control-message callable, which
     cannot be watched, is re-read by a short poll). This changes when the
-    client wakes, never what it reads.
+    client wakes, never what it reads. The waiter list's lock is a
+    :class:`~vibe.core.resource_registry.MaskedLock` (M7.7.12f row 17): the
+    decision thread's :meth:`notify` runs unmasked, and with a bare lock a
+    cancel landing right after its acquire left the lock held, so the
+    client's next :meth:`waiter` blocked for good.
 
     Haskell: ``type TFetchRequestVar m header`` and
     ``newTFetchRequestVar`` / ``writeTFetchRequestVar`` /
@@ -541,7 +545,7 @@ class TFetchRequestVar:
 
     def __init__(self) -> None:
         self._var = TMergeVar(_merge_request_triple)
-        self._lock = threading.Lock()
+        self._lock = MaskedLock()
         self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
 
     def write(

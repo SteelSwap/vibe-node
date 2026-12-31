@@ -1,4 +1,5 @@
 {
+  "data_unchanged_since": "sha256:9aca8e8099e7124d50c4b7a4a622301dcd478a43fe8f946f76f9e382b3f83b73",
   "exporter": {
     "command": [
       "fetch-genesis"
@@ -6,8 +7,8 @@
     "compiler": "ghc 9.6.7",
     "dockerfile": "infra/ledger-oracle/genesis-traces/Dockerfile",
     "freeze": "infra/ledger-oracle/cabal.project.freeze (cardano-node 11.2.4)",
-    "image": "vibe-node/genesis-traces:11.2.4-m7016",
-    "image_id": "sha256:9aca8e8099e7124d50c4b7a4a622301dcd478a43fe8f946f76f9e382b3f83b73",
+    "image": "vibe-node/genesis-traces:11.2.4-m7016c",
+    "image_id": "sha256:4347594e611eb173bef7eab7868a96c8afccf4ca9937000db857d1c6841d722c",
     "packages": {
       "QuickCheck": "2.18.0.0",
       "aeson": "2.2.5.1",
