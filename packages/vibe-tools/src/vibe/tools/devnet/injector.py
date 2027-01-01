@@ -855,7 +855,13 @@ def live_case_file(chain_dir: Path) -> dict[str, Any]:
     cases = [json.loads(json.dumps(c)) for c in LIVE_CASES]
     meta = chain_dir / "chain.json"
     forged = json.loads(meta.read_text()).get("chain_slots") if meta.is_file() else None
-    if forged is not None:
+    # The opcert's start period c0 is a natural number, so the KES end
+    # slotsPerKESPeriod * (c0 + maxKESEvolutions) is at least the product of
+    # the two genesis knobs: a chain forged short of that cannot reach it, and
+    # its headers are not read (the devnet profile's 129,600 * 60 never is).
+    if forged is not None and int(forged) >= int(sg["slotsPerKESPeriod"]) * int(
+        sg["maxKESEvolutions"]
+    ):
         hb = cbor_decode(blocks[-1].header)[0][0]
         kes_end = int(sg["slotsPerKESPeriod"]) * (int(hb[8][2]) + int(sg["maxKESEvolutions"]))
         if kes_end <= int(forged):

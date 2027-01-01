@@ -228,3 +228,37 @@ def test_block_chain_passes_the_kes_knobs_to_init_env(
         bc.main(["--out", str(tmp_path), "--no-snapshots", "--slots", "80", *extra])
     env = str(tmp_path / "env")
     assert calls == [("python3", bc.INIT_ENV, "--profile", "conway", "--out", env, *knobs)]
+
+
+@pytest.mark.parametrize(
+    "knob",
+    [
+        ["--slots-per-kes-period", "20"],
+        ["--max-kes-evolutions", "4"],
+        ["--active-slots-coeff", "0.5"],
+    ],
+    ids=["period", "evolutions", "f"],
+)
+def test_block_chain_fresh_mode_refuses_the_kes_knobs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    knob: list[str],
+) -> None:
+    """The knobs are the one-chain mode's (M7.3.9d); the fresh-chain mode
+    (M7.0.16b) re-stamps and re-hashes a genesis it has not been tested with
+    them on, so it refuses them at the command line, before anything runs.
+    """
+    spec = importlib.util.spec_from_file_location("devnet_block_chain", BLOCK_CHAIN)
+    assert spec and spec.loader
+    bc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bc)
+
+    def fake_run(*argv: str) -> str:
+        raise AssertionError(f"ran {argv}")
+
+    monkeypatch.setattr(bc, "run", fake_run)
+    with pytest.raises(SystemExit) as exc:
+        bc.main(["--out", str(tmp_path), "--system-start-ago", "60", *knob])
+    assert exc.value.code == 2
+    assert "apply to the one-chain mode only" in capsys.readouterr().err
