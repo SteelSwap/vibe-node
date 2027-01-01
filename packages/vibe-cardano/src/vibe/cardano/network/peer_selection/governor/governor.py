@@ -12,6 +12,8 @@ Haskell, ouroboros-network f4bf3dd0 (the 11.2.4 pin):
 * ``CMO`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/Governor/Monitor.hs
 * ``XRP`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/ExtraRootPeers.hs
 * ``DIF`` = vendor/ouroboros-network/ouroboros-network/lib/Ouroboros/Network/Diffusion.hs
+* ``CGT`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/Governor/Types.hs
+* ``CPS`` = vendor/ouroboros-network/cardano-diffusion/lib/Cardano/Network/PeerSelection/Governor/PeerSelectionState.hs
 
 vibe-node has no peer-selection governor yet (it dials its topology peers,
 gap "no peer-selection governor", NET-15). This module is the part of one
@@ -30,7 +32,15 @@ Haskell's shape:
   the Haskell completion is (:meth:`PeerSelectionGovernor.local_roots` and
   the other event methods), and the inbound-peer branch of
   ``KnownPeers.belowTarget`` (GKP:56-226), a non-blocking decision;
-* a wakeup when nothing else is ready (``wakeupDecision``, GOV:731-738).
+* a wakeup when nothing else is ready (``wakeupDecision``, GOV:731-738);
+* after every decision, the ``updateWithState`` hook in one transaction
+  with the new state (GOV:618-631), which the node uses to write the
+  kernel's ``varOutboundConnectionsState`` (M7.7.17b, CGT:150-159).
+
+Since M7.7.17b the state also has the active (hot) peers, the local roots'
+``LocalRootConfig`` (their trustable flags) and the Cardano
+``bootstrapPeersFlag``, which the trusted-state rule reads
+(:mod:`.outbound_state`).
 
 The governor runs on its own thread (Haskell forks ``peerSelectionGovernor'``
 as "Peer selection governor", DIF:690-824). Completions arrive from the receive and serve threads through a
@@ -72,13 +82,19 @@ from vibe.cardano.network.peer_selection.governor.types import (
     to_public_state,
 )
 from vibe.cardano.network.peer_selection.state import known_peers as kp
-from vibe.cardano.node.topology import PeerAdvertise
-from vibe.core.stm import atomically
+from vibe.cardano.node.topology import (
+    DontUseBootstrapPeers,
+    LocalRootConfig,
+    PeerAdvertise,
+    UseBootstrapPeers,
+)
+from vibe.core.stm import Transaction, atomically
 
 __all__ = [
     "Completion",
     "PeerSelectionGovernor",
     "PeerSelectionState",
+    "UpdateWithState",
 ]
 
 logger = logging.getLogger(__name__)
@@ -94,8 +110,15 @@ class PeerSelectionState:
     (``LocalRootPeers``, reduced to its map); ``public_config_peers`` and
     ``bootstrap_peers`` are Cardano's extra peers (``ExtraPeers``), disjoint
     from each other and from the local roots;
-    ``established_peers`` the addresses with a live outbound connection.
-    ``std_gen`` is the governor's random seed (``stdGen``).
+    ``established_peers`` the addresses with a live outbound connection;
+    ``active_peers`` (``activePeers``, GT:653-655) the hot ones, a subset of
+    ``established_peers``.
+    ``local_root_configs`` is each local root's ``LocalRootConfig`` (the
+    rest of ``LocalRootPeers.toMap``: the trustable flag the trusted-state
+    rule reads, ``trustableKeysSet``); ``bootstrap_peers_flag`` is the
+    Cardano ``ExtraState``'s ``bootstrapPeersFlag``, ``DontUseBootstrapPeers``
+    until the ``monitorBootstrapPeersFlag`` decision sets it (``empty``,
+    CPS:64-73). ``std_gen`` is the governor's random seed (``stdGen``).
     """
 
     known_peers: kp.KnownPeers = field(default_factory=kp.empty)
@@ -103,6 +126,9 @@ class PeerSelectionState:
     public_config_peers: Mapping[Any, PeerAdvertise] = field(default_factory=dict)
     bootstrap_peers: frozenset[Any] = frozenset()
     established_peers: frozenset[Any] = frozenset()
+    active_peers: frozenset[Any] = frozenset()
+    local_root_configs: Mapping[Any, LocalRootConfig] = field(default_factory=dict)
+    bootstrap_peers_flag: DontUseBootstrapPeers | UseBootstrapPeers = DontUseBootstrapPeers()
     inbound_peers_retry_time: Time = 0.0
     target_number_of_known_peers: int = 0
     std_gen: int = 0
@@ -122,6 +148,12 @@ class PeerSelectionState:
 #: time the decision is taken, to the new state (Haskell's ``Completion`` /
 #: ``TimedDecision``, without traces and jobs).
 Completion = Callable[[PeerSelectionState, Time], PeerSelectionState]
+
+#: ``updateWithState`` of ``PeerSelectionGovernorArgs`` (GT:575-580, run at GOV:618-631): an STM
+#: action run after every decision, in one transaction, with the new state.
+#: Haskell also passes ``peerSelectionStateToView`` of that state; the hook
+#: here computes the view it needs from the state.
+UpdateWithState = Callable[[Transaction, PeerSelectionState], None]
 
 
 def _random_r(lo: float, hi: float, gen: int) -> tuple[float, int]:
@@ -153,6 +185,8 @@ class PeerSelectionGovernor:
             ``None`` reads none.
         clock: monotonic seconds (``getMonotonicTime``), injectable for tests.
         seed: the governor's random seed; ``None`` draws one.
+        update_with_state: ``updateWithState`` (:data:`UpdateWithState`), run
+            after every decision; ``None`` runs nothing.
     """
 
     def __init__(
@@ -163,7 +197,9 @@ class PeerSelectionGovernor:
         inbound_peers: InboundDuplexPeersVar | None = None,
         clock: Callable[[], float] = time.monotonic,
         seed: int | None = None,
+        update_with_state: UpdateWithState | None = None,
     ) -> None:
+        self._update_with_state = update_with_state
         self.public_state_var = make_public_peer_selection_state_var()
         self._published = PublicPeerSelectionState()
         self._peer_sharing = PeerSharing.ENABLED if peer_sharing else PeerSharing.DISABLED
@@ -192,7 +228,11 @@ class PeerSelectionGovernor:
         """Queue a completion for the loop (thread-safe)."""
         self._completions.put(completion)
 
-    def local_roots(self, roots: Mapping[Any, PeerAdvertise]) -> None:
+    def local_roots(
+        self,
+        roots: Mapping[Any, PeerAdvertise],
+        configs: Mapping[Any, LocalRootConfig] | None = None,
+    ) -> None:
         """The local roots changed: Cardano's ``localRoots`` monitor (CMO:197-390).
 
         Every current root is (re)inserted with ``(Nothing, Just advertise)``,
@@ -202,16 +242,25 @@ class PeerSelectionGovernor:
         and bootstrap peers, "to maintain the invariant that the local and
         public sets are non-overlapping" (the monitor's ``publicRootPeers'``,
         ``PublicRootPeers.difference`` by ``localRootPeersSet``).
+
+        ``configs`` is each root's ``LocalRootConfig``, the rest of what
+        Haskell's ``LocalRootPeers`` maps a root to (M7.7.17b: its trustable
+        flag). A root without one, or every root when ``configs`` is
+        ``None``, is not trustable.
         """
         new_roots = dict(roots)
+        new_configs = {p: c for p, c in (configs or {}).items() if p in new_roots}
 
         def completion(st: PeerSelectionState, _now: Time) -> PeerSelectionState:
-            if new_roots == dict(st.local_root_peers):
+            if new_roots == dict(st.local_root_peers) and new_configs == dict(
+                st.local_root_configs
+            ):
                 return st
             known = kp.insert({p: (None, a) for p, a in new_roots.items()}, st.known_peers)
             return replace(
                 st,
                 local_root_peers=new_roots,
+                local_root_configs=new_configs,
                 known_peers=known,
                 public_config_peers={
                     p: a for p, a in st.public_config_peers.items() if p not in new_roots
@@ -313,9 +362,10 @@ class PeerSelectionGovernor:
     def promote_warm_done(self, peer: Any) -> None:
         """The peer went hot: ``jobPromoteWarmPeer``'s completion (GAP:427-599).
 
-        When the peer is still established, its fail count is scheduled to
-        clear ``policyClearFailCountDelay`` (120 s) from now
-        (``setClearFailCountTime``, which replaces an earlier time).
+        When the peer is still established, it joins the active peers and
+        its fail count is scheduled to clear ``policyClearFailCountDelay``
+        (120 s) from now (``setClearFailCountTime``, which replaces an
+        earlier time; GAP:560-595, the insert at :573).
         """
 
         def completion(st: PeerSelectionState, now: Time) -> PeerSelectionState:
@@ -324,7 +374,51 @@ class PeerSelectionGovernor:
             known = kp.set_clear_fail_count_time(
                 peer, now + POLICY_CLEAR_FAIL_COUNT_DELAY, st.known_peers
             )
-            return replace(st, known_peers=known)
+            return replace(st, known_peers=known, active_peers=st.active_peers | {peer})
+
+        self.submit(completion)
+
+    def demoted_to_warm(self, peer: Any) -> None:
+        """A hot connection went warm without the governor asking: the warm
+        branch of ``Monitor.connections`` (GMO:114-257).
+
+        The peer leaves the active peers (``activePeers'``, the active peers
+        less the demoted ones) and stays established; nothing in the known peers
+        changes. Haskell also records the peer's activate time there (its
+        re-promote delay plus ``aFuzz``); vibe's connection re-promotes itself
+        after that delay (:meth:`promote_warm_done` when it does).
+        """
+
+        def completion(st: PeerSelectionState, _now: Time) -> PeerSelectionState:
+            if peer not in st.established_peers or peer not in st.active_peers:
+                return st
+            return replace(st, active_peers=st.active_peers - {peer})
+
+        self.submit(completion)
+
+    def use_bootstrap_peers(self, ubp: DontUseBootstrapPeers | UseBootstrapPeers) -> None:
+        """The topology's bootstrap setting: Cardano's ``monitorBootstrapPeersFlag``
+        decision (CMO:392-458).
+
+        When ``ubp`` differs from the state's ``bootstrapPeersFlag``: the
+        bootstrap peers that are not established leave the known peers and
+        the bootstrap set, and the flag becomes ``ubp``. Haskell skips the
+        decision in GenesisMode (CMO:427), so the caller does not report the
+        flag there. The rest of the decision's ``ExtraState`` update (the
+        ledger-state judgement, ``hasOnlyBootstrapPeers``, the bootstrap
+        timeout) has no counterpart in vibe's governor.
+        """
+
+        def completion(st: PeerSelectionState, _now: Time) -> PeerSelectionState:
+            if ubp == st.bootstrap_peers_flag:
+                return st
+            gone = st.bootstrap_peers - st.established_peers
+            return replace(
+                st,
+                known_peers=kp.delete(gone, st.known_peers),
+                bootstrap_peers=st.bootstrap_peers - gone,
+                bootstrap_peers_flag=ubp,
+            )
 
         self.submit(completion)
 
@@ -335,15 +429,16 @@ class PeerSelectionGovernor:
         "Asynchronous transition to cold peer can only be a result of a
         failure": ``reportFailures`` with the exit policy's re-promote delay
         plus a fuzz drawn from ``(0.1, 4)`` (0 without a delay). The peer is
-        no longer established.
+        no longer established, nor active.
         """
 
         def completion(st: PeerSelectionState, now: Time) -> PeerSelectionState:
             if peer not in st.established_peers:
                 return st
             established = st.established_peers - {peer}
+            active = st.active_peers - {peer}
             if not kp.member(peer, st.known_peers):
-                return replace(st, established_peers=established)
+                return replace(st, established_peers=established, active_peers=active)
             _a_fuzz, gen1 = _random_r(0.1, 10.0, st.std_gen)
             r_fuzz, gen2 = _random_r(0.1, 4.0, gen1)
             d = 0.0 if repromote_delay is None else max(repromote_delay + r_fuzz, 0.0)
@@ -355,7 +450,13 @@ class PeerSelectionGovernor:
                 lambda _p, _fc: d,
                 st.known_peers,
             )
-            return replace(st, known_peers=known, established_peers=established, std_gen=gen2)
+            return replace(
+                st,
+                known_peers=known,
+                established_peers=established,
+                active_peers=active,
+                std_gen=gen2,
+            )
 
         self.submit(completion)
 
@@ -461,7 +562,12 @@ class PeerSelectionGovernor:
             return None
 
     def _iteration(self, wait: Callable[[Time | None], Completion | None]) -> None:
-        """One turn of ``peerSelectionGovernorLoop``'s ``loop`` (GOV:512-641)."""
+        """One turn of ``peerSelectionGovernorLoop``'s ``loop`` (GOV:512-641).
+
+        After the decision, ``updateWithState`` runs with the new state in
+        one transaction (GOV:618-631; the counters Haskell updates in the
+        same transaction are not kept).
+        """
         st = self._st
         self._publish(st)
         blocked_at = self._clock()
@@ -473,7 +579,11 @@ class PeerSelectionGovernor:
         if decision is None:
             decision = wait(self._wakeup_time(blocked_at, st1, inbound_peers)) or _wakeup_decision
         now = self._clock()
-        self._st = decision(st1, now)
+        st2 = decision(st1, now)
+        self._st = st2
+        hook = self._update_with_state
+        if hook is not None:
+            atomically(lambda tx: hook(tx, st2))
 
     def step(self) -> None:
         """One loop iteration that never blocks: with nothing ready, a wakeup."""
