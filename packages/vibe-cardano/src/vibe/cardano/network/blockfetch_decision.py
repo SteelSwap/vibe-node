@@ -25,7 +25,9 @@ BlockFetch/DeltaQ.hs, ``N`` = ouroboros-network/lib/Ouroboros/Network/DeltaQ.hs)
   :func:`filter_with_max_slot_no` (D:722-729).
 * ``fetchDecisionsForStateSnapshot`` (ouroboros-network/lib/Ouroboros/Network/
   BlockFetch/State.hs:204-280) calls ``fetchDecisions`` only for a
-  ``PraosFetchMode``; the Genesis decision (Decision/Genesis.hs) is not ported.
+  ``PraosFetchMode``; a ``GenesisFetchMode`` runs the Genesis decision
+  (Decision/Genesis.hs), :mod:`vibe.cardano.network.blockfetch_decision_genesis`
+  (M7.7.16a), which reuses this module's stages.
 * DeltaQ: :func:`compare_peer_gsv` (Q:38-67), :func:`compare_peer_gsv_prime`
   (Q:71-79), :func:`calculate_peer_fetch_in_flight_limits` (Q:82-138),
   :func:`estimate_response_deadline_probability` (Q:148-160, with
@@ -77,7 +79,11 @@ from vibe.cardano.network.block import (
     block_point,
     block_slot,
 )
-from vibe.cardano.network.blockfetch.consensus_interface import ChainComparison, PraosFetchMode
+from vibe.cardano.network.blockfetch.consensus_interface import (
+    ChainComparison,
+    FetchMode,
+    PraosFetchMode,
+)
 from vibe.cardano.network.blockfetch_client_state import (
     WORD32_MASK,
     FetchRequest,
@@ -426,11 +432,14 @@ class FetchDeclinePeerBusy(FetchDecline):
 class FetchDeclineConcurrencyLimit(FetchDecline):
     """Over the concurrent-peers limit (D:219-227).
 
-    ``fetch_mode`` is the ``FetchMode`` (``PraosFetchMode m``: a
-    :class:`PraosFetchMode` member) and ``limit`` the configured constant.
+    ``fetch_mode`` is the ``FetchMode``: a :class:`PraosFetchMode` member
+    stands for ``PraosFetchMode m`` (``fetchRequestDecision``, D:1105-1121),
+    ``GENESIS_FETCH_MODE`` for ``GenesisFetchMode`` (the Genesis decision
+    declines every peer after the chosen one with limit 1, Decision/Genesis.hs:
+    523-526). ``limit`` is the configured constant (``Word``).
     """
 
-    fetch_mode: PraosFetchMode
+    fetch_mode: FetchMode
     limit: int
 
     def _args(self) -> tuple[object, ...]:

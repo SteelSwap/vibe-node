@@ -6,21 +6,30 @@ Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.ChainSel``
 the generic part, no Cardano code (the Cardano instantiation is 6.6b).
 
 Ported, in Haskell order: ``initialChainSelection`` (CS:115-290),
-``addBlockAsync`` (CS:292-300), the ``ChainSelAddBlock`` arm of
-``chainSelSync`` (CS:419-485), ``olderThanImmTip`` (CS:572-586),
-``chainSelectionForBlock`` (CS:618-705), ``constructPreferableCandidates``
-(CS:707-882), ``switchTo`` (CS:884-1028), ``getKnownHeaderThroughCache``
-(CS:1030-1041), ``ChainSelEnv`` and ``mkChainSelEnv`` (CS:1044-1105),
-``chainSelection`` (CS:1115-1265), ``validateCandidate`` (CS:1267-1370),
-``isPipelineable`` (CS:1381-1394), ``ignoreInvalid``, ``ignoreInvalidSuc``
-and ``compareChainDiffs`` (CS:1401-1443).
+``addBlockAsync`` (CS:292-300), ``triggerChainSelectionAsync``
+(CS:333-340), ``chainSelSync`` (CS:342-485: the ``ChainSelReprocessLoEBlocks``
+arm CS:377-418 and the ``ChainSelAddBlock`` arm CS:419-485),
+``olderThanImmTip`` (CS:572-586), ``chainSelectionForBlock`` (CS:618-705),
+``constructPreferableCandidates`` (CS:707-882) with its ``sanitizeLoEFrag``
+(CS:795-806) and ``trimToLoE`` (CS:808-850), ``switchTo`` (CS:884-1028),
+``getKnownHeaderThroughCache`` (CS:1030-1041), ``ChainSelEnv`` and
+``mkChainSelEnv`` (CS:1044-1105), ``chainSelection`` (CS:1115-1265),
+``validateCandidate`` (CS:1267-1370), ``isPipelineable`` (CS:1381-1394),
+``ignoreInvalid``, ``ignoreInvalidSuc`` and ``compareChainDiffs``
+(CS:1401-1443).
 
-Not ported (NEW, plan §7.2): the Limit on Eagerness (``LoE``, so
-``trimToLoE`` is the identity and ``ChainSelectionLoEDebug`` carries no
-fragment), Peras (``ChainSelAddPerasCert``, the weight snapshot: it is empty
-in 11.2.4, so a fragment's weight is its length and the weight boost of a
-select view is 0) and ``chainSelAsync`` (``ChainSelReprocessLoEBlocks``,
-which exists only for the LoE).
+The Limit on Eagerness (M7.6.10, Genesis mode: docs/development/genesis-mode.md)
+is ported whole: ``cdbLoE`` is read once per candidate construction, every
+candidate is trimmed to the LoE **before** the preference filter, initial
+chain selection keeps at most ``k`` blocks past the ImmutableDB tip when the
+LoE is enabled, and ``ChainSelReprocessLoEBlocks`` reprocesses the blocks the
+LoE postponed. With ``LoEDisabled`` (the default, and the running node's value
+until module 19d wires Genesis mode) every path is the identity and chain
+selection behaves exactly as before.
+
+Not ported (NEW, plan §7.2): Peras (``ChainSelAddPerasCert``, the weight
+snapshot: it is empty in 11.2.4, so a fragment's weight is its length and the
+weight boost of a select view is 0).
 
 Python shape (storage gap entries "ChainSel runs one block at a time under
 ``chain_sel_lock``" and "ChainDB and LedgerDB publish state through one
@@ -82,7 +91,9 @@ from vibe.cardano.network.anchored_fragment import AnchoredFragment, AnchorOrGen
 from vibe.cardano.network.block import (
     ChainHash,
     Origin,
+    Point,
     PointOrOrigin,
+    point_hash,
 )
 from vibe.cardano.network.blockfetch.consensus_interface import (
     ChainSelStarvation,
@@ -93,9 +104,14 @@ from vibe.cardano.storage.chain_db import block_cache as BlockCacheM
 from vibe.cardano.storage.chain_db import chain_diff as Diff
 from vibe.cardano.storage.chain_db import paths as Paths
 from vibe.cardano.storage.chain_db.api import (
+    LOE_DISABLED,
     AddBlockPromise,
+    ChainSelectionPromise,
     InvalidBlockPunishment,
     Invalidity,
+    LoE,
+    LoEDisabled,
+    LoEEnabled,
     SuccesfullyAddedBlock,
 )
 from vibe.cardano.storage.chain_db.block_cache import BlockCache
@@ -110,6 +126,7 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
     ChainSelectionLoEDebug,
     ChainSelMessage,
     ChainSelQueue,
+    ChainSelReprocessLoEBlocks,
     ChainVar,
     ChangingSelection,
     FallingEdgeWith,
@@ -136,6 +153,7 @@ from vibe.cardano.storage.chain_db.chain_sel_types import (
     Var,
     WeightedSelectView,
     add_block_to_add,
+    add_reprocess_loe_blocks,
 )
 from vibe.cardano.storage.chain_db.follower import ChainType
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv, FollowerHandle
@@ -149,6 +167,7 @@ from vibe.cardano.storage.ledger_db.api import (
 )
 from vibe.cardano.storage.ledger_db.v2.locks import LockLevel, ordered
 from vibe.cardano.storage.volatile_db.api import get_is_member, get_known_block_component
+from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
     "ChainSelConfig",
@@ -169,7 +188,10 @@ __all__ = [
     "is_pipelineable",
     "mk_chain_sel_env",
     "older_than_imm_tip",
+    "sanitize_loe_frag",
     "switch_to",
+    "trigger_chain_selection_async",
+    "trim_to_loe",
     "validate_candidate",
 ]
 
@@ -243,6 +265,7 @@ class ChainSelDb(Protocol):
     cdb_chain_sel_queue: ChainSelQueue
     cdb_chain_sel_starvation: Var[ChainSelStarvation]
     cdb_chain_sel_lock: threading.Lock
+    cdb_loe: Callable[[], LoE[AnchoredFragment[Any]]]
     security_param: SecurityParam
 
 
@@ -369,24 +392,44 @@ async def add_block_async(
     )
 
 
-async def chain_sel_sync(cdb: ChainSelDb, msg: ChainSelMessage) -> None:
-    """Process one queued block: store it, run chain selection, deliver both promises.
+async def trigger_chain_selection_async(cdb: ChainSelDb) -> ChainSelectionPromise:
+    """Queue a reprocessing of the blocks the LoE postponed; the promise says when it ran.
 
-    In Haskell order: a block older than the immutable tip is ignored (not
-    written); a block already in the VolatileDB is ignored (written); a known
-    invalid block is ignored (not written) and its sender punished
-    (``BlockItself``); any other block is written to the VolatileDB, the
-    written-to-disk promise is delivered, and chain selection runs for it.
-    The processed promise then gets the new tip (``getTipPoint``).
+    Haskell: ``triggerChainSelectionAsync`` (CS:333-340): ``addReprocessLoEBlocks
+    (TraceAddBlockEvent >$< cdbTracer) cdbChainSelQueue``.
+    """
+    tracer = cdb.cdb_tracer
+    return await add_reprocess_loe_blocks(
+        lambda ev: tracer(AddBlockTraceEvent(ev)), cdb.cdb_chain_sel_queue
+    )
+
+
+async def chain_sel_sync(cdb: ChainSelDb, msg: ChainSelMessage) -> None:
+    """Process one queued message: a block, or a reprocessing of LoE-postponed blocks.
+
+    For a block, in Haskell order: a block older than the immutable tip is
+    ignored (not written); a block already in the VolatileDB is ignored
+    (written); a known invalid block is ignored (not written) and its sender
+    punished (``BlockItself``); any other block is written to the
+    VolatileDB, the written-to-disk promise is delivered, and chain selection
+    runs for it. The processed promise then gets the new tip
+    (``getTipPoint``). A ``ChainSelReprocessLoEBlocks`` runs
+    :func:`_reprocess_loe_blocks`.
 
     Holds ``chain_sel_lock`` (L0) throughout.
 
-    Haskell: ``chainSelSync``, the ``ChainSelAddBlock`` arm (CS:419-485). The
+    Haskell: ``chainSelSync`` (CS:342-485), the ``ChainSelReprocessLoEBlocks``
+    arm (CS:377-418) and the ``ChainSelAddBlock`` arm (CS:419-485). The
     ``Electric`` wrapper (the chain-selection fuse) belongs to
     ``Background.addBlockRunner`` (plan module 6.7).
     """
+    if isinstance(msg, ChainSelReprocessLoEBlocks):
+        with ordered(LockLevel.L0_CHAIN_SEL, cdb.cdb_chain_sel_lock):
+            await _reprocess_loe_blocks(cdb)
+            msg.var_processed.put(None)
+        return
     if not isinstance(msg, ChainSelAddBlock):
-        raise TypeError(f"only ChainSelAddBlock is ported (plan §7.2): {msg!r}")
+        raise TypeError(f"not a ChainSelMessage (ChainSelAddPerasCert is NEW, plan §7.2): {msg!r}")
     bta = msg.block_to_add
     b = bta.block_to_add
     cfg = cdb.cdb_top_level_config
@@ -430,6 +473,51 @@ async def chain_sel_sync(cdb: ChainSelDb, msg: ChainSelMessage) -> None:
             await chain_selection_for_block(cdb, BlockCacheM.singleton(b), hdr, bta.block_punish)
         new_tip = get_tip_point(cdb)
         bta.var_block_processed.put(SuccesfullyAddedBlock(new_tip))
+
+
+async def _reprocess_loe_blocks(cdb: ChainSelDb) -> None:
+    """Select among the blocks the LoE postponed: every successor of the selection not on it.
+
+    In one section (Haskell's one transaction): ``succsOf`` without the known
+    invalid blocks, the VolatileDB's ``getBlockInfo`` (not filtered) and
+    ``getCurrentChain``. ``loePoints`` are the immediate VolatileDB
+    successors of the current chain's anchor and of every block on it, chain
+    oldest first and each block's successors in ascending hash order
+    (``Set.toList``), without the ones on the chain. Every candidate through
+    each of them (:func:`construct_preferable_candidates`, so the LoE trim
+    applies) goes to **one** :func:`chain_selection` "to avoid transient chain
+    switches", with no punishment (``mkChainSelEnv ... Nothing``) and no
+    trigger block (``switchTo cdb weights Nothing``).
+
+    Haskell: the ``ChainSelReprocessLoEBlocks`` arm of ``chainSelSync``
+    (CS:377-418); the caller delivers ``putTMVar varProcessed ()`` (CS:418).
+    """
+    vol = cdb.cdb_volatile_db
+    with cdb.cdb_chain.lock:
+        invalid = cdb.cdb_invalid.read().forget_fingerprint
+        succs_of = ignore_invalid_suc(invalid, vol.filter_by_predecessor())
+        lookup_block_info = vol.get_block_info()
+        cur_chain = get_current_chain(cdb)
+    chain_points: list[PointOrOrigin] = [cur_chain.anchor_point()]
+    for hdr in cur_chain.to_oldest_first():
+        f = hdr.get_header_fields()
+        chain_points.append(Point(slot=f.slot, hash=f.hash))
+    loe_points: list[RealPoint] = []
+    for cur_chain_pt in chain_points:
+        for loe_hash in sorted(succs_of(point_hash(cur_chain_pt))):
+            bi = lookup_block_info(loe_hash)
+            if bi is None:
+                continue
+            loe_pt = RealPoint(bi.slot_no, loe_hash)
+            if not cur_chain.point_on_fragment(real_point_to_point(loe_pt)):
+                loe_points.append(loe_pt)
+    env = mk_chain_sel_env(cdb, BlockCacheM.empty(), cur_chain, None)
+    chain_diffs = [
+        cd for p in loe_points for cd in construct_preferable_candidates(cdb, cur_chain, {}, p)
+    ]
+    if chain_diffs:
+        # On LoE reprocess Haskell does not log the reason for a switch (``void``).
+        await chain_selection(env, chain_diffs, lambda d, r: switch_to(cdb, None, d, r))
 
 
 # ---------------------------------------------------------------------------
@@ -487,9 +575,16 @@ def construct_preferable_candidates(
     connects to ``cur_chain`` (``Paths.isReachable``): that fork extended with
     the successors of ``p`` (``extendWithSuccessors``), without the ones that
     roll back more than they add (``rollbackExceedsSuffix``). Otherwise none.
-    The LoE trim is the identity (LoE disabled).
 
-    Haskell: ``constructPreferableCandidates`` (CS:707-882).
+    The LoE fragment is read once (``cdbLoE``), sanitised to the current
+    chain's anchor (:func:`sanitize_loe_frag`) and traced
+    (``ChainSelectionLoEDebug``, without the times); every candidate is then
+    trimmed to it (:func:`trim_to_loe`) **before** the preference filter, so a
+    candidate preferable only untrimmed changes nothing. With ``LoEDisabled``
+    the trim is the identity.
+
+    Haskell: ``constructPreferableCandidates`` (CS:707-882); the LoE read and
+    trace CS:730-733, the trim CS:772-776, the filter CS:777-782.
     """
     cfg = cdb.cdb_top_level_config
     vol = cdb.cdb_volatile_db
@@ -501,7 +596,20 @@ def construct_preferable_candidates(
     def add_block_tracer(ev: Any) -> None:
         cdb.cdb_tracer(AddBlockTraceEvent(ev))
 
-    add_block_tracer(ChainSelectionLoEDebug(cur_chain, None))
+    loe = cdb.cdb_loe()
+    loe_frag: LoE[AnchoredFragment[Any]] = (
+        loe
+        if isinstance(loe, LoEDisabled)
+        else LoEEnabled(sanitize_loe_frag(cur_chain, loe.value))
+    )
+    add_block_tracer(
+        ChainSelectionLoEDebug(
+            cur_chain,
+            loe_frag
+            if isinstance(loe_frag, LoEDisabled)
+            else LoEEnabled(loe_frag.value.map_anchored_fragment(_hwt_header)),
+        )
+    )
     cache = dict(hdr_cache)
     p_info = lookup_block_info(p.hash)
     diffs: list[ChainDiff[Any]]
@@ -531,12 +639,80 @@ def construct_preferable_candidates(
         ]
     else:
         diffs = []
+    # Trim the candidates to the LoE (at most k blocks past its tip, or within
+    # it), then keep only those preferable to the current chain.
+    fragments = [trim_to_loe(cfg.k, cur_chain, loe_frag, d) for d in diffs]
     out: list[tuple[ChainDiff[Any], Any]] = []
-    for chain in diffs:
+    for chain in fragments:
         r = prefer_anchored_candidate(cfg.sv, cfg.prefer_candidate, cur_chain, chain.get_suffix)
         if isinstance(r, ShouldSwitch):
             out.append((chain, r.reason))
     return out
+
+
+def _hwt_header(h: Any) -> Any:
+    """``hwtHeader``: the header of a ``HeaderWithTime`` (a bare header is its own)."""
+    return getattr(h, "hwt_header", h)
+
+
+def sanitize_loe_frag(cur_chain: AnchoredFragment[Any], loe_frag0: AnchoredFragment[Any]) -> Any:
+    """The LoE fragment's suffix after the immutable tip (``cur_chain``'s anchor).
+
+    If the LoE fragment does not contain that point it does not intersect the
+    current chain (it can, for a while): the conservative answer is the empty
+    fragment at the immutable tip. A fragment anchored at genesis therefore
+    becomes the empty fragment at the immutable tip once that tip is past
+    genesis, unless it reaches it.
+
+    Haskell: ``sanitizeLoEFrag`` in ``constructPreferableCandidates`` (CS:795-806).
+    """
+    split = loe_frag0.split_after_point(cur_chain.anchor_point())
+    if split is not None:
+        return split[1]
+    return AnchoredFragment.empty(cur_chain.anchor)
+
+
+def trim_to_loe(
+    k: int, cur_chain: AnchoredFragment[Any], loe: LoE[AnchoredFragment[Any]], diff: ChainDiff[Any]
+) -> ChainDiff[Any]:
+    """Trim a candidate (``diff`` on ``cur_chain``) to respect the LoE.
+
+    The result is a prefix of the candidate; if it contains the LoE tip it
+    has at most ``k`` blocks after it, otherwise it is within the LoE
+    fragment. At the most recent intersection of the candidate and the LoE
+    fragment (``AF.intersect``): when the LoE suffix is empty (the candidate
+    contains the LoE tip) the candidate keeps its prefix and the ``k`` oldest
+    blocks of its suffix (``AF.takeOldest k``); otherwise only the prefix it
+    shares with the LoE fragment. The result is re-expressed as a diff on
+    ``cur_chain`` (``Diff.diff``).
+
+    PRECONDITIONS (Haskell's ``error``s, which take the node down; here
+    ``RuntimeError``): ``diff`` applies to ``cur_chain``, and the LoE
+    fragment intersects it (:func:`sanitize_loe_frag` makes it so).
+
+    Haskell: ``trimToLoE`` in ``constructPreferableCandidates`` (CS:808-850).
+    """
+    if isinstance(loe, LoEDisabled):
+        return diff
+    cand = Diff.apply(cur_chain, diff)
+    if cand is None:
+        raise RuntimeError(
+            "trimToLoE: precondition 1 violated: the given 'ChainDiff' must apply on top of "
+            "the current chain"
+        )
+    found = cand.intersect(loe.value)
+    if found is None:
+        raise RuntimeError(
+            "trimToLoE: precondition 2 violated: the LoE fragment must intersect with the "
+            "current selection"
+        )
+    cand_prefix, _loe_prefix, cand_suffix, loe_suffix = found
+    if loe_suffix.null():
+        trimmed = cand_prefix.join(cand_suffix.take_oldest(k))
+        assert trimmed is not None  # ``fromJust``: the suffix starts at the prefix's head
+    else:
+        trimmed = cand_prefix
+    return Diff.diff(cur_chain, trimmed)
 
 
 def _translate_to_headers(vol: Any, cache: dict[bytes, Any], d: ChainDiff[Any]) -> ChainDiff[Any]:
@@ -789,7 +965,16 @@ async def validate_candidate(
 def _add_invalid_block(
     var_invalid: Var[WithFingerprint[InvalidBlocks]], e: Any, pt: RealPoint
 ) -> None:
-    """Haskell: ``addInvalidBlock`` in ``validateCandidate`` (CS:1365-1370)."""
+    """Haskell: ``addInvalidBlock`` in ``validateCandidate`` (CS:1365-1370).
+
+    ``cdbInvalid`` is a ``Var``, not a ``vibe.core.stm`` ``TVar``, so its
+    write wakes no transaction blocked in ``retry``. The chain-sync clients'
+    ``rejectInvalidBlocks`` watchers wait on its fingerprint in one
+    (``invalidBlockRejector``, ChainSync/Client.hs:2103-2163), as Haskell's
+    ``modifyTVar cdbInvalid`` wakes them, so the change wakes them here
+    (``vibe.core.stm.wake_retrying``) instead of at their 1 s re-check.
+    """
+    from vibe.core.stm import wake_retrying
 
     def add(w: WithFingerprint[InvalidBlocks]) -> WithFingerprint[InvalidBlocks]:
         invalid = dict(w.forget_fingerprint)
@@ -797,6 +982,7 @@ def _add_invalid_block(
         return WithFingerprint(invalid, Fingerprint(w.get_fingerprint + 1))
 
     var_invalid.modify(add)
+    wake_retrying()
 
 
 def is_pipelineable(cfg: ChainSelConfig, st: Any, diff: ChainDiff[Any]) -> tuple[Any, Any] | None:
@@ -932,19 +1118,26 @@ async def initial_chain_selection(
     tracer: Callable[[Any], None],
     cfg: ChainSelConfig,
     var_invalid: Var[WithFingerprint[InvalidBlocks]],
+    loe: LoE[Any] = LOE_DISABLED,
 ) -> AnchoredFragment[Any]:
     """The best valid chain of VolatileDB blocks from the ImmutableDB tip, on opening.
 
-    Every maximal chain of successors of the ImmutableDB tip (LoE disabled:
-    no length limit) that is preferable to the empty chain at that tip is a
-    candidate; :func:`chain_selection` validates them with a fresh
-    environment (no punishment, no tentative followers, pipelining not
-    traced) and commits the LedgerDB forker of the chosen one. Returns its
-    suffix, or the empty fragment at the ImmutableDB tip.
+    Every maximal chain of successors of the ImmutableDB tip that is
+    preferable to the empty chain at that tip is a candidate;
+    :func:`chain_selection` validates them with a fresh environment (no
+    punishment, no tentative followers, pipelining not traced) and commits
+    the LedgerDB forker of the chosen one. Returns its suffix, or the empty
+    fragment at the ImmutableDB tip.
+
+    ``loe`` is only the shape of the LoE at opening (Haskell's ``void
+    initialLoE``, a ``LoE ()``): with ``LoEEnabled`` each candidate keeps at
+    most ``k`` blocks after the ImmutableDB tip (``Paths.maximalCandidates
+    succsOf (Just k)``), so a restart cannot select a longer VolatileDB chain
+    the LoE had held back. With ``LoEDisabled`` there is no limit.
 
     ``tracer`` takes ``TraceInitChainSelEvent`` s.
 
-    Haskell: ``initialChainSelection`` (CS:115-266).
+    Haskell: ``initialChainSelection`` (CS:115-266); the limit CS:199-210.
     """
     with_invalid = var_invalid.read().forget_fingerprint
     i: AnchorOrGenesis = get_tip_anchor(immutable_db)
@@ -954,7 +1147,9 @@ async def initial_chain_selection(
         AnchoredFragment.from_oldest_first(
             i, [get_known_header_through_cache(volatile_db, cache, h) for h in hashes]
         )
-        for hashes in Paths.maximal_candidates(succs_of, None, _anchor_to_point(i))
+        for hashes in Paths.maximal_candidates(
+            succs_of, None if isinstance(loe, LoEDisabled) else cfg.k, _anchor_to_point(i)
+        )
     ]
     cur_chain: AnchoredFragment[Any] = AnchoredFragment.empty(i)
     candidates: list[tuple[ChainDiff[Any], Any]] = []
@@ -997,7 +1192,7 @@ class _NoFollowers:
     __slots__ = ("lock", "tentative_header")
 
     def __init__(self) -> None:
-        self.lock = threading.RLock()
+        self.lock = MaskedLock(reentrant=True)
         self.tentative_header: Any = None
 
     def write_tentative_header(self, hdr: Any) -> None:

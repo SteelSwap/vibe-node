@@ -1,0 +1,17 @@
+module = "m7.6.10"
+vnode = "VNODE-789"
+state = "merged"
+closes = []
+summary = "The Limit on Eagerness, the ChainDB half of Ouroboros Genesis, is ported into the ChainDB library (ouroboros-consensus at the pin): the LoE type (LoEDisabled, LoEEnabled, GetLoEFragment) replaces the 'LoEDisabled' string; constructPreferableCandidates reads the LoE once, traces ChainSelectionLoEDebug and trims every diff with trimToLoE before the preference filter; initialChainSelection keeps at most k blocks past the ImmutableDB tip when the LoE is enabled; ChainSelReprocessLoEBlocks goes through the chain-selection queue with no point and no starvation end, and the reprocess arm of chainSelSync selects every postponed successor through one chainSelection with no punishment; chainSelAsync no longer raises. Nothing in the node sets an LoE (the default stays LoEDisabled), so the running node is unchanged; M7.3.19d wires it. Unit tests follow ChainSel.hs line by line and a property test compares trimToLoE with a port of the Haskell ChainDB model's trimToLoE, used as a specification. chainsel_diff has the LoE operations, scenarios (380 forks x 4 LoE values), codec, run_vibe_loe and ChainSelLoESink; the Haskell answers come from T3, a ledger-oracle ChainDB session with an LoE TVar (not in the M7.0.16 genesis-traces image, which has no ChainDB session), frozen by M7.0.16c (VNODE-807) from the e8 image: vibe's sink gives Haskell's tip, invalid set and LoE debug events after every op of all 1,520 scenarios."
+
+[[evidence]]
+label = "Design: Genesis mode, the LoE in ChainSel row and evidence T3"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/docs/development/genesis-mode.md"
+
+[[evidence]]
+label = "Unit tests: LoE type, sanitizeLoEFrag, trimToLoE, the reprocess message, the initial k-cap"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_loe.py"
+
+[[evidence]]
+label = "chainsel_diff LoE differential against the frozen e8 answers (T3, M7.0.16c)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/chainsel/test_chainsel_loe_differential.py"

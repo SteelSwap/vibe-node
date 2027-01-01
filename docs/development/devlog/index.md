@@ -8,6 +8,20 @@ Each entry is organized by phase, with specific module and work item details.
 
 ## M7: Haskell-Fidelity Rework
 
+- **[2026-12-30 — A throw can no longer leave a storage lock held for `close_db` to wait on](2026-12-30-m7-7-12f-throw-safe-locks-storage.md)** (M7.7.12f lane S6)
+    - The VolatileDB `RAWLock` is a `general_bracket` over a `MaskedCondition`; the plain storage locks are `MaskedLock`s
+    - `copyToImmutableDB`'s wait and `PromiseVar.read_blocking` are STM `retry`s; the queue and promise sections run masked
+    - The index cache's load count and the parallel readers' pool can no longer be left counted or holding `concurrent.futures`' global lock
+- **[2026-12-30 — A throw can no longer wedge a connection's codecs, watchers, outcome or mux](2026-12-30-m7-7-12f-throw-safe-locks-network.md)** (M7.7.12f, lane S7)
+    - The codecs take no lock once the decoders are registered; the control message and fetch request watcher locks are `MaskedLock`s
+    - An app's outcome is written in a masked bracket release, as network-mux's job pool does; the mux close waits in STM, not on a future's lock
+- **[2026-12-30 — Logging, the deep-stack encode, lazy imports and the run shell's waits survive a throw](2026-12-30-m7-7-12f-throw-safe-locks-runtime.md)** (M7.7.12f S2 and S8)
+    - The logging handlers get a masked re-entrant lock (D4 (a)); `legacy_cbor`'s deep-stack section runs masked
+    - 159 modules the worker paths import lazily are pre-imported on main; the run shell's hand-over and stop waits are STM
+- **[2026-12-30 — A throw can no longer leave the registry's locks held or hit the wrong thread](2026-12-30-m7-7-12f-throw-safe-locks-core.md)** (M7.7.12f)
+    - The locks survey: CPython raises a throw after a `with` statement's acquire and before its body, so the release never runs; GHC's `withMVar` has no such window
+    - Thread handles pin the thread, not its reused ident; signals reach the main thread as a relay thread's `throwTo`, as cardano-node's handler does
+    - The timer lock, `_done`, `Thread.start` and `with_registry`'s exit survive a throw; `MaskedCondition` is the masked condition helper for the lanes
 - **[2026-12-28 — The node runs on the ported ChainDB, and the legacy storage is gone](2026-12-28-m7-6-9d-chaindb-cutover.md)** (M7.6.9d, VNODE-566)
     - The boot goes through `openChainDB`, the block path and the forge through `addBlockAsync`, and the servers read the ported follower and iterators
     - The legacy ChainDB, LedgerDB, follower, kernel, replay and nonce cache are deleted; the six C2 gates pass with no xfail
@@ -63,6 +77,11 @@ Each entry is organized by phase, with specific module and work item details.
 - **[2026-12-28 — Peer sharing refuses a 2^63 list length at its head](2026-12-28-m7-7-5d-peer-sharing-list-len-bound.md)** (M7.7.5d, NET-16, VNODE-653)
     - The decoder-framed peer-sharing check took any `Word64` list length; cborg reads it into an `Int` and fails above 2^63-1 at the head (oracle row `list-len-too-big`)
     - The message, peer-list and address lengths now carry the bound: a bare `9b 80 ..` is a `DecoderFailure` at once instead of a wait
+- **[2026-12-28 — Shelley to Alonzo blocks are forged as Haskell forges them](2026-12-28-m7-8-8b-tpraos-forging.md)** (M7.8.8b, VNODE-723)
+    - `forgeTPraosFields`, `tpraosCheckCanForge` and the TPraos `mkHeader` ported; the Shelley family forges the three-segment body
+    - The four consensus golden TPraos headers re-signed byte for byte from the ledger examples' seeds; 432 Haskell-written preview Alonzo blocks re-forged byte for byte
+    - The "forge builds its own body" row was already done by M7.8.8a: struck with evidence
+    - 2026-12-29: the TPraos `checkIsLeader` and overlay schedule ported as library functions, and the branch merged onto current main for the C2 cutover
 - **[2026-12-27 — The mux tests wait in turns, not seconds](2026-12-27-m7-7-2b-mux-test-turns.md)** (M7.7.2b, VNODE-760)
     - A CI load flake of the full-duplex mux test, traced to its 1 s wall-clock wait, not to the mux: a stall before the muxer's step lets the expired timer cancel a waiter whose segment is already queued
     - The 56 waits in the mux tests are now bounded in event-loop turns; 0 failures in 50 loaded runs; an injected stall fails the old test 3 of 3

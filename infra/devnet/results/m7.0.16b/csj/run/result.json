@@ -1,0 +1,378 @@
+{
+ "expect": {
+  "csj": {
+   "dynamo": true,
+   "headers_once": true,
+   "jumps": true
+  },
+  "peers": {
+   "honest1": {
+    "by_s": null,
+    "disconnect": false,
+    "protocol": null,
+    "reasons": [],
+    "role": "honest",
+    "state": null
+   },
+   "honest2": {
+    "by_s": null,
+    "disconnect": false,
+    "protocol": null,
+    "reasons": [],
+    "role": "honest",
+    "state": null
+   },
+   "honest3": {
+    "by_s": null,
+    "disconnect": false,
+    "protocol": null,
+    "reasons": [],
+    "role": "honest",
+    "state": null
+   }
+  },
+  "tip": "honest:tip"
+ },
+ "findings": [
+  "VNODE-802"
+ ],
+ "genesis": {
+  "CSJJumpSize": 100
+ },
+ "haskell": "Test/Consensus/Genesis/Tests/CSJ.hs:135-241; Node/Genesis.hs:182 CSJ jump size",
+ "module": "M7.0.16b",
+ "observed": {
+  "checks": {
+   "csj": {
+    "accepted_jumps": 420,
+    "checks": {
+     "dynamo": true,
+     "headers_once": true,
+     "jumps": true
+    },
+    "distinct": 1055,
+    "downloads": 1055,
+    "events": {
+     "BecomingObjector": 0,
+     "InitializedAsDynamo": 1,
+     "NoLongerDynamo": 3,
+     "SentJumpInstruction": 236
+    },
+    "jump_size": 100,
+    "per_peer": {
+     "honest1": {
+      "also_from_another": 0,
+      "distinct": 1055,
+      "downloads": 1055
+     },
+     "honest2": {
+      "also_from_another": 0,
+      "distinct": 0,
+      "downloads": 0
+     },
+     "honest3": {
+      "also_from_another": 0,
+      "distinct": 0,
+      "downloads": 0
+     }
+    },
+    "reason": "dynamo ok, jumps ok, headers_once ok",
+    "tip_slot": 19952,
+    "verdict": "pass"
+   },
+   "tip": {
+    "got": "b9973ba71e3df9d5e0c2552f8ee59587834510ff1b91e9968dacedb5d73aa84d",
+    "verdict": "pass",
+    "want": {
+     "block_no": 1061,
+     "hash": "b9973ba71e3df9d5e0c2552f8ee59587834510ff1b91e9968dacedb5d73aa84d",
+     "slot": 19952
+    }
+   }
+  },
+  "dbf_rotations": 0,
+  "gdd_disconnected": [],
+  "genesis": {
+   "at_drop": {},
+   "caught_up_rts": [
+    55.15
+   ],
+   "first_syncing_rt": -0.002,
+   "loe_disabled_lines": 0,
+   "loe_enabled_lines": 1117
+  },
+  "gsm": [
+   {
+    "event": "InitializedInPreSyncing",
+    "rt": -0.004
+   },
+   {
+    "event": "PreSyncingToSyncing",
+    "rt": -0.002
+   },
+   {
+    "event": "EnterCaughtUp",
+    "rt": 55.15
+   }
+  ],
+  "loe_debug_lines": 1117,
+  "loe_last": {
+   "anchor": {
+    "headerHash": "02838c690d6597aee0ddf0879db27df9ff24e22720bc672d90a88b8581974bc4",
+    "kind": "BlockPoint",
+    "slot": 19891
+   },
+   "head": {
+    "headerHash": "520f111ba72b874ebc2e8cf542583c5c8704d75359214dccf4cf519b76cb0acb",
+    "kind": "BlockPoint",
+    "slot": 19914
+   }
+  },
+  "namespaces": {
+   "BlockFetch.Client.AcknowledgedFetchRequest": 153,
+   "BlockFetch.Client.AddedFetchRequest": 155,
+   "BlockFetch.Client.CompletedBlockFetch": 59,
+   "BlockFetch.Client.CompletedFetchBatch": 153,
+   "BlockFetch.Client.SendFetchRequest": 153,
+   "BlockFetch.Client.StartedFetchBatch": 153,
+   "BlockchainTime.CurrentSlotUnknown": 5,
+   "ChainDB.AddBlockEvent.AddBlockValidation.ValidCandidate": 59,
+   "ChainDB.AddBlockEvent.AddedToCurrentChain": 94,
+   "ChainDB.AddBlockEvent.ChainSelectionLoEDebug": 1117,
+   "ChainDB.AddBlockEvent.TrySwitchToAFork": 806,
+   "ChainDB.ImmDbEvent.DBClosed": 1,
+   "ChainDB.ImmDbEvent.NoValidLastLocation": 1,
+   "ChainDB.InitChainSelEvent.InitialChainSelected": 1,
+   "ChainDB.InitChainSelEvent.StartedInitChainSelection": 1,
+   "ChainDB.LastShutdownUnclean": 1,
+   "ChainDB.LedgerEvent.Replay.ReplayStart.ReplayFromGenesis": 1,
+   "ChainDB.LedgerEvent.Snapshot.ImplausibleSnapshotPolicy": 1,
+   "ChainDB.OpenEvent.ClosedDB": 1,
+   "ChainDB.OpenEvent.OpenedDB": 1,
+   "ChainDB.OpenEvent.OpenedImmutableDB": 1,
+   "ChainDB.OpenEvent.OpenedLgrDB": 1,
+   "ChainDB.OpenEvent.OpenedVolatileDB": 1,
+   "ChainDB.OpenEvent.StartedOpeningDB": 1,
+   "ChainDB.OpenEvent.StartedOpeningImmutableDB": 1,
+   "ChainDB.OpenEvent.StartedOpeningLgrDB": 1,
+   "ChainDB.OpenEvent.StartedOpeningVolatileDB": 1,
+   "ChainDB.PerasCertDbEvent.GarbageCollected": 7,
+   "ChainDB.PerasVoteDbEvent.GarbageCollected": 7,
+   "ChainSync.Client.AccessingForecastHorizon": 121,
+   "ChainSync.Client.DownloadedHeader": 1068,
+   "ChainSync.Client.DrainingThePipe": 420,
+   "ChainSync.Client.FoundIntersection": 3,
+   "ChainSync.Client.GaveLoPToken": 1068,
+   "ChainSync.Client.JumpResult": 420,
+   "ChainSync.Client.JumpingInstructionIs": 1494,
+   "ChainSync.Client.JumpingWaitingForNextInstruction": 1494,
+   "ChainSync.Client.OfferJump": 420,
+   "ChainSync.Client.RolledBack": 3,
+   "ChainSync.Client.ValidatedHeader": 1068,
+   "ChainSync.Client.WaitingBeyondForecastHorizon": 121,
+   "Consensus.CSJ.BlockedOnJump": 324,
+   "Consensus.CSJ.InitializedAsDynamo": 1,
+   "Consensus.CSJ.NoLongerDynamo": 3,
+   "Consensus.CSJ.SentJumpInstruction": 236,
+   "Consensus.GDD.TraceGDDEvent": 47,
+   "Consensus.GSM.EnterCaughtUp": 1,
+   "Consensus.GSM.InitializedInPreSyncing": 1,
+   "Consensus.GSM.PreSyncingToSyncing": 1,
+   "Net.ConnectionManager.Remote.ConnectionHandler.HandshakeSuccess": 3,
+   "Net.ConnectionManager.Remote.ConnectionManagerCounters": 12,
+   "Net.ConnectionManager.Remote.MutableConnStateId": 3,
+   "Net.ConnectionManager.Remote.Shutdown": 1,
+   "Net.Mux.Local.Bearer.TraceEmitDeltaQ": 2,
+   "Net.Mux.Local.CleanExit": 2,
+   "Net.Mux.Remote.State": 6,
+   "Net.PeerSelection.Actions.StatusChanged": 6,
+   "Net.PeerSelection.Selection.BigLedgerPeersRequest": 7,
+   "Net.PeerSelection.Selection.BigLedgerPeersResults": 7,
+   "Net.PeerSelection.Selection.ChurnWait": 1,
+   "Net.PeerSelection.Selection.GovernorWakeup": 6,
+   "Net.PeerSelection.Selection.LedgerStateJudgementChanged": 1,
+   "Net.PeerSelection.Selection.LocalRootPeersChanged": 1,
+   "Net.PeerSelection.Selection.PromoteColdDone": 3,
+   "Net.PeerSelection.Selection.PromoteColdLocalPeers": 1,
+   "Net.PeerSelection.Selection.PromoteWarmDone": 3,
+   "Net.PeerSelection.Selection.PromoteWarmLocalPeers": 3,
+   "Net.PeerSelection.Selection.PublicRootsRequest": 7,
+   "Net.PeerSelection.Selection.PublicRootsResults": 7,
+   "Net.PeerSelection.Selection.TargetsChanged": 2,
+   "Net.Peers.Ledger.TraceUseLedgerPeers": 14,
+   "Net.Server.Local.Started": 1,
+   "Net.Server.Local.Stopped": 1,
+   "Net.Server.Remote.Started": 1,
+   "Net.Server.Remote.Stopped": 1,
+   "Reflection.TracerInfo": 1,
+   "Reflection.TracerInfoConfig": 1,
+   "Startup.DiffusionInit.ConfiguredLocalSocket": 1,
+   "Startup.DiffusionInit.ConfiguringLocalSocket": 1,
+   "Startup.DiffusionInit.ConfiguringServerSocket": 1,
+   "Startup.DiffusionInit.CreateSystemdSocketForSnocketPath": 1,
+   "Startup.DiffusionInit.CreatedLocalSocket": 1,
+   "Startup.DiffusionInit.CreatingServerSocket": 1,
+   "Startup.DiffusionInit.DiffusionErrored": 1,
+   "Startup.DiffusionInit.InsecureLocalSocket.Permissions": 1,
+   "Startup.DiffusionInit.ListeningLocalSocket": 1,
+   "Startup.DiffusionInit.ListeningServerSocket": 1,
+   "Startup.DiffusionInit.LocalSocketUp": 1,
+   "Startup.DiffusionInit.RunLocalServer": 1,
+   "Startup.DiffusionInit.RunServer": 1,
+   "Startup.DiffusionInit.ServerSocketUp": 1,
+   "Startup.NetworkConfigUpdateWarning": 1,
+   "Startup.WarningDevelopmentNodeToNodeVersions": 1
+  },
+  "options": {
+   "EnableCSJ": {
+    "contradicted": false,
+    "csj_only_lines": 1404,
+    "on": true
+   },
+   "EnableLoEAndGDD": {
+    "contradicted": false,
+    "gdd_lines": 47,
+    "loe_disabled_lines": 0,
+    "loe_enabled_lines": 1117,
+    "on": true
+   },
+   "EnableLoP": {
+    "contradicted": false,
+    "empty_bucket_lines": 0,
+    "note": "no LoP-only trace but EmptyBucket: GaveLoPToken is traced either way (ChainSync/Client.hs:1986-1994)",
+    "on": true
+   },
+   "configured": {
+    "CSJJumpSize": 100
+   }
+  },
+  "peers": {
+   "honest1": {
+    "expect": {
+     "by_s": null,
+     "disconnect": false,
+     "protocol": null,
+     "reasons": [],
+     "state": null
+    },
+    "observed": {
+     "blocks_fetched": 1062,
+     "chain_sync_requests": 1065,
+     "connections": 1,
+     "counts": {
+      "await": 1,
+      "backward": 0,
+      "find_intersect": 1,
+      "forward": 1062,
+      "no_blocks": 0,
+      "request_next": 1064,
+      "silent": 0
+     },
+     "disconnects": 0,
+     "first_disconnect_rt": null,
+     "first_drop_exception_rt": null,
+     "first_drop_reasons": [],
+     "gdd_disconnected": 0,
+     "handshakes": 1,
+     "headers_sent": 1062,
+     "reason_namespaces": [],
+     "reasons": []
+    },
+    "reason": "kept for the whole run",
+    "role": "honest",
+    "verdict": "pass"
+   },
+   "honest2": {
+    "expect": {
+     "by_s": null,
+     "disconnect": false,
+     "protocol": null,
+     "reasons": [],
+     "state": null
+    },
+    "observed": {
+     "blocks_fetched": 0,
+     "chain_sync_requests": 216,
+     "connections": 1,
+     "counts": {
+      "await": 1,
+      "backward": 0,
+      "find_intersect": 211,
+      "forward": 3,
+      "no_blocks": 0,
+      "request_next": 5,
+      "silent": 0
+     },
+     "disconnects": 0,
+     "first_disconnect_rt": null,
+     "first_drop_exception_rt": null,
+     "first_drop_reasons": [],
+     "gdd_disconnected": 0,
+     "handshakes": 1,
+     "headers_sent": 3,
+     "reason_namespaces": [],
+     "reasons": []
+    },
+    "reason": "kept for the whole run",
+    "role": "honest",
+    "verdict": "pass"
+   },
+   "honest3": {
+    "expect": {
+     "by_s": null,
+     "disconnect": false,
+     "protocol": null,
+     "reasons": [],
+     "state": null
+    },
+    "observed": {
+     "blocks_fetched": 0,
+     "chain_sync_requests": 216,
+     "connections": 1,
+     "counts": {
+      "await": 1,
+      "backward": 0,
+      "find_intersect": 211,
+      "forward": 3,
+      "no_blocks": 0,
+      "request_next": 5,
+      "silent": 0
+     },
+     "disconnects": 0,
+     "first_disconnect_rt": null,
+     "first_drop_exception_rt": null,
+     "first_drop_reasons": [],
+     "gdd_disconnected": 0,
+     "handshakes": 1,
+     "headers_sent": 3,
+     "reason_namespaces": [],
+     "reasons": []
+    },
+    "reason": "kept for the whole run",
+    "role": "honest",
+    "verdict": "pass"
+   }
+  },
+  "tip": "b9973ba71e3df9d5e0c2552f8ee59587834510ff1b91e9968dacedb5d73aa84d",
+  "trace_lines": 11371
+ },
+ "reason": "every peer and check passed",
+ "run": {
+  "end": "2026-12-31T20:41:49.992Z",
+  "notes": [
+   "oldest idle tip: honest1 #1061, 287 s old at the run's end (cutoff 133200 s)"
+  ],
+  "ports": {
+   "honest1": 3101,
+   "honest2": 3102,
+   "honest3": 3103
+  },
+  "start": "2026-12-31T20:37:48.849Z",
+  "t0_wall": 1798749469.3055117,
+  "victim_port": 3104
+ },
+ "scenario": "csj",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "three honest peers serving the same chain: a dynamo, jumpers, accepted jumps, each honest header downloaded about once"
+}

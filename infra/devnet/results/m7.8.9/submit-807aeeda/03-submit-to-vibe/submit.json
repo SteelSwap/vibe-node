@@ -1,0 +1,102 @@
+{
+ "cases": 15,
+ "haskell": "haskell-node-1",
+ "mempool_mismatches": [],
+ "reason": "15 transactions: every verdict and every rejection's bytes are haskell-node-1's",
+ "runner_exit": 0,
+ "table": [
+  {
+   "case": "fanout",
+   "haskell": "MsgAcceptTx",
+   "match": true,
+   "vibe": "MsgAcceptTx"
+  },
+  {
+   "case": "valid",
+   "haskell": "MsgAcceptTx",
+   "match": true,
+   "vibe": "MsgAcceptTx"
+  },
+  {
+   "case": "valid-chained",
+   "haskell": "MsgAcceptTx",
+   "match": true,
+   "vibe": "MsgAcceptTx"
+  },
+  {
+   "case": "sig-63",
+   "haskell": "connection_closed",
+   "match": true,
+   "vibe": "connection_closed"
+  },
+  {
+   "case": "sig-65",
+   "haskell": "connection_closed",
+   "match": true,
+   "vibe": "connection_closed"
+  },
+  {
+   "case": "sig-flip",
+   "haskell": "MsgRejectTx:8182068182018201815820ae54b973c8809c352c8be9a5468f050de5f706c174a89f",
+   "match": true,
+   "vibe": "MsgRejectTx:8182068182018201815820ae54b973c8809c352c8be9a5468f050de5f706c174a89f"
+  },
+  {
+   "case": "vkey-31",
+   "haskell": "connection_closed",
+   "match": true,
+   "vibe": "connection_closed"
+  },
+  {
+   "case": "dup-witness",
+   "haskell": "MsgAcceptTx",
+   "match": true,
+   "vibe": "MsgAcceptTx"
+  },
+  {
+   "case": "trailing-bytes",
+   "haskell": "connection_closed",
+   "match": true,
+   "vibe": "connection_closed"
+  },
+  {
+   "case": "expired-ttl",
+   "haskell": "MsgRejectTx:818206818201820083028280811902a3190308",
+   "match": true,
+   "vibe": "MsgRejectTx:818206818201820083028280811902a3190308"
+  },
+  {
+   "case": "wrong-network",
+   "haskell": "MsgRejectTx:8182068182018200830700d9010281581d6117ebf8237eefad496285632cdd9ac3f8",
+   "match": true,
+   "vibe": "MsgRejectTx:8182068182018200830700d9010281581d6117ebf8237eefad496285632cdd9ac3f8"
+  },
+  {
+   "case": "double-spend",
+   "haskell": "MsgRejectTx:8182068182077844416c6c20696e7075747320617265207370656e742e205472616e",
+   "match": true,
+   "vibe": "MsgRejectTx:8182068182077844416c6c20696e7075747320617265207370656e742e205472616e"
+  },
+  {
+   "case": "resubmit",
+   "haskell": "MsgRejectTx:8182068182077844416c6c20696e7075747320617265207370656e742e205472616e",
+   "match": true,
+   "vibe": "MsgRejectTx:8182068182077844416c6c20696e7075747320617265207370656e742e205472616e"
+  },
+  {
+   "case": "unregistered-drep",
+   "haskell": "MsgRejectTx:8182068182028201820182058200581c0553125c792f8eeb9158c70e194e4120f50b",
+   "match": true,
+   "vibe": "MsgRejectTx:8182068182028201820182058200581c0553125c792f8eeb9158c70e194e4120f50b"
+  },
+  {
+   "case": "valid-after",
+   "haskell": "MsgAcceptTx",
+   "match": true,
+   "vibe": "MsgAcceptTx"
+  }
+ ],
+ "verdict": "pass",
+ "verdict_mismatches": [],
+ "vibe": "vibe-relay"
+}

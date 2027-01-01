@@ -1,0 +1,83 @@
+# M7.0.16b (VNODE-802) scenario (e): the ChainSync historicity check.
+#
+# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode), with a
+# systemStart far enough back that every block is past the cutoff:
+#   block_chain.py --out <out> --slots 2000 --system-start-ago 140000 --allow-historic
+# Run any time after forging: the blocks only get older (the preflight checks
+# the stale tip's age, requires.tip_age_s, and that it is inside the forecast
+# range from Origin, requires.forecast_from_origin):
+#   python3 -m vibe.tools.devnet.injector run-scenario --chains <out> \
+#       --scenario infra/devnet/scenarios/m7.0.16b/historicity.toml --out <runs>
+#
+# The cutoff, set whenever Genesis is on: 3 * 2160 * 20 + 3600 = 133 200 s
+# (ouroboros-consensus 88ae3dbc
+# ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/Genesis.hs:148-151).
+# A MsgAwaitReply whose candidate tip's slot began more than that before it
+# arrives is a HistoricityError (onMsgAwaitReply, ChainSync/Client.hs:1401-1408;
+# judgeRollback, ChainSync/Client/HistoricityCheck.hs:164-180), judged in
+# PreSyncing and Syncing, not CaughtUp (:153-160). Upstream's intent
+# (HistoricityCheck.hs:101-115, Genesis.hs:148-150): a peer that says it has
+# nothing newer while its chain is older than a stability window is not a
+# caught-up honest node, so a syncing node drops it.
+#
+# The stale peer serves blocks 0-5 and awaits; block 5 (slot ~100 of 0.1 s)
+# is about 139 990 s old. It must be inside the forecast range from Origin:
+# the victim validates a header with the forecast from where the candidate
+# meets its selection, which ends 3k/f slots past that point (maxFor,
+# ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/SupportsProtocol.hs:126-127;
+# 3k/f = 300 here, k = 5, f = 0.05). A header past it waits until the
+# selection moves (ChainSync/Client.hs:1865-1884), and the MsgAwaitReply
+# after it waits too. The selection stays at the common prefix of the
+# candidates while the LoE holds it (Genesis/Governor.hs:294-315), and the
+# honest peer below only creeps forward, so a stale tip past slot 300 (block
+# 20, the first version of this file) is judged after tens of seconds or
+# never. A tip below slot 300 needs no selection at all: its headers
+# validate from the genesis ledger, the MsgAwaitReply is the next message,
+# and the error is the first thing the victim does with this peer. That is
+# the check alone, which is upstream's point; the other proposal (the honest
+# peer serving the stale tip at once, so both candidates share it) would
+# make the result depend on block-fetch and chain selection catching up too.
+#
+# The honest peer serves the same chain slowly and never awaits within the
+# run, so it is never judged; a depth-0 rollback (the follower's first
+# answer) is never historical (HistoricityCheck.hs:56-57).
+#
+# Victim: LoE and GDD on, LoP off (the honest peer's slow pace would drain a
+# default bucket in 200 s), CSJ off.
+
+name = "historicity"
+module = "M7.0.16b"
+findings = ["VNODE-802"]
+what = "a peer that catches the victim up on a chain whose tip is older than the 133 200 s historicity cutoff and idles: HistoricityError"
+haskell = "Node/Genesis.hs:148-151 historicity cutoff; ChainSync/Client.hs:1401-1408; HistoricityCheck.hs:153-180; SupportsProtocol.hs:126-127 forecast range"
+judge_by_s = 15
+min_end_s = 45
+
+[victim.genesis]
+EnableLoP = false
+EnableCSJ = false
+
+[requires]
+# The cutoff plus margin for the time between forging and the drop.
+tip_age_s = { stale = 133800 }
+# Every header the stale peer serves is below slot 3k/f.
+forecast_from_origin = ["stale"]
+
+[[peer]]
+name = "honest"
+chain = "honest"
+role = "honest"
+schedule = [
+  { t = 0, tip = "tip" },
+  # One header every 4 s: never caught up within the run, never near the
+  # 10 s CanAwait limit (Limits.hs:111-112).
+  { ramp = { t0 = 0, every = 4, from = "origin", to = "tip", fields = ["header", "block"] } },
+]
+
+[[peer]]
+name = "stale"
+chain = "honest"
+role = "adversary"
+reconnect = false
+schedule = [{ t = 0, tip = 5, header = 5, block = 5 }]
+expect = { disconnect = true, reasons = ["HistoricityError"], by_s = 15 }

@@ -64,16 +64,25 @@ def run_decoder(read: Callable[[Decoder], M], data: bytes) -> tuple[M, bytes]:
 
     A cborg failure, including one raised by a payload decoder, becomes
     :class:`~vibe.core.protocols.codec.CodecError` (Haskell's
-    ``DeserialiseFailure``), with the decoder's message.
+    ``DeserialiseFailure``) whose text is cborg's derived ``Show``:
+    ``DeserialiseFailure <offset> <message as a Haskell string literal>``. A
+    ``DecoderError`` raised inside a decoder (``enforceSize``'s
+    ``DecoderErrorSizeMismatch``, for one) is ``cborError = fail .
+    formatToString build`` (cardano-base cardano-binary FromCBOR.hs:191-201, 639-640;
+    ``decodeNS`` uses it, AcrossEras.hs:80, 145-150): a ``DeserialiseFailure`` at the decoder's
+    offset with the error's ``Buildable`` text, as ``decode_full`` reports it.
+    The pinned 11.2.4-e7 oracle's ``n2c-gentx`` answers fix both
+    (``tests/conformance/test_decode_edge_vectors.py``, the ``era`` group's
+    ``envelope_arity_*`` cases and every escaped ``\\n``; m7.0.8c).
     """
     from vibe.cardano.binary.decoder import VersionedDecoder
+    from vibe.cardano.binary.term_show import show_string
 
     d = VersionedDecoder(data, MIN_VERSION)
     try:
         msg = read(d)
     except DecoderErrorDeserialiseFailure as e:
-        # cborg's ``Show DeserialiseFailure``: ``DeserialiseFailure <offset> "<message>"``.
-        raise CodecError(f'DeserialiseFailure {e.offset} "{e.message}"') from e
+        raise CodecError(f"DeserialiseFailure {e.offset} {show_string(e.message)}") from e
     except DecoderError as e:
-        raise CodecError(str(e)) from e
+        raise CodecError(f"DeserialiseFailure {d.offset()} {show_string(str(e))}") from e
     return msg, bytes(data[d.offset() :])

@@ -30,8 +30,9 @@ are linked threads of the same registry, forked after it. The main thread
 owns the registry and only waits. An exception in any linked thread is
 re-raised in the main thread as ``ExceptionInLinkedThread``, so the process
 exits with status 1, as ``forkLinkedThread`` threads end a Haskell node.
-``SIGTERM`` raises ``SystemExit(0)`` and ``SIGINT`` ``KeyboardInterrupt`` in
-the main thread. Either way the shell stops the node threads and closes the
+``SIGTERM`` throws ``SystemExit(0)`` and ``SIGINT`` ``KeyboardInterrupt`` to
+the main thread, from the ``vibe-signals`` relay thread (M7.7.12f core-B), so a
+signal waits for the main thread's masks as GHC's ``throwTo`` does. Either way the shell stops the node threads and closes the
 registry (node threads first, then the ChainDB's threads, then ``closeDB``),
 and then ``run_with_checked_db`` writes the ``clean`` marker unless the
 exception means database corruption. From the moment the main thread leaves
@@ -42,24 +43,28 @@ exception, as GHC's masking ensures in Haskell (``_ShutdownMask``).
 from __future__ import annotations
 
 import asyncio
+import functools
+import importlib
 import logging
 import random
 import signal
 import threading
-import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, NoReturn
 
-from vibe.cardano.consensus.slot_arithmetic import (
-    SlotConfig,
-    slot_to_wall_clock,
-    wall_clock_to_slot,
-)
 from vibe.cardano.storage.fs.api import MountPoint
-from vibe.core.resource_registry import ResourceRegistry, with_registry
+from vibe.core.resource_registry import (
+    ResourceRegistry,
+    install_signal_relay,
+    throw_to_main_from_signal,
+    with_registry,
+)
+from vibe.core.stm import TMVar, Transaction, TVar, atomically, check, put_tmvar, read_tmvar
+from vibe.core.timer import timeout
 
 from .config import NodeConfig
 from .db_lock import with_lock_db
@@ -72,13 +77,10 @@ from .inbound_server import (
 from .inbound_server import (
     run_n2n_server as _run_n2n_server,
 )
-from .peer_manager import PeerManager
 from .recovery import LastShutDownWasClean, run_with_checked_db
 
 __all__ = [
     "NodeThreads",
-    "PeerManager",
-    "SlotClock",
     "install_sig_term_handler",
     "run_node",
     "run_shell",
@@ -90,49 +92,7 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# SlotClock (still used by receive/serve threads for slot queries)
-# ---------------------------------------------------------------------------
-
-
-class SlotClock:
-    """Slot clock for wall-clock to slot conversion.
-
-    The forge thread uses its own slot timing via threading.Event.
-    This class is retained for the receive/serve threads' slot queries.
-    """
-
-    __slots__ = ("_config", "_stopped")
-
-    def __init__(self, config: SlotConfig) -> None:
-        self._config = config
-        self._stopped = False
-
-    @property
-    def slot_config(self) -> SlotConfig:
-        return self._config
-
-    def current_slot(self) -> int:
-        now = datetime.now(UTC)
-        return wall_clock_to_slot(now, self._config)
-
-    async def wait_for_slot(self, target_slot: int) -> int:
-        target_time = slot_to_wall_clock(target_slot, self._config)
-        now = datetime.now(UTC)
-        delay = (target_time - now).total_seconds()
-        if delay > 0 and not self._stopped:
-            await asyncio.sleep(delay)
-        return target_slot
-
-    async def wait_for_next_slot(self) -> int:
-        current = self.current_slot()
-        return await self.wait_for_slot(current + 1)
-
-    def stop(self) -> None:
-        self._stopped = True
-
-
-# ---------------------------------------------------------------------------
-# Thread 2: RECEIVE — block reception from peers
+# Thread 2: RECEIVE — the outbound connections to the static peers
 # ---------------------------------------------------------------------------
 
 
@@ -150,27 +110,6 @@ def _cancel_remaining_tasks(loop: asyncio.AbstractEventLoop) -> None:
     for task in pending:
         task.cancel()
     loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-
-
-def known_points(chain_db: Any, k: int) -> list[Any]:
-    """The points chain-sync offers in ``MsgFindIntersect``: ``mkOffsets`` of our current chain.
-
-    Read at each connect, as ``findIntersectionTop`` reads ``getCurrentChain``
-    each time a chain-sync client starts. The last offset is ``min k (length
-    frag)``, so a fragment of at most ``k`` blocks (the current chain, anchored
-    at the ImmutableDB tip, has no more) offers its anchor: the ImmutableDB
-    tip, or ``Origin``. The legacy Fibonacci points over the pre-port fragment
-    never offered the anchor (M7.0.14).
-
-    Haskell: ``findIntersectionTop`` (ouroboros-consensus
-    ``.../MiniProtocol/ChainSync/Client.hs:1000-1064``: ``offsets = mkOffsets
-    k maxOffset``, ``AF.selectPoints (map fromIntegral offsets) ourFrag``),
-    ``mkOffsets`` (:2045-2049).
-    """
-    from vibe.cardano.network.chainsync_client import mk_offsets
-
-    frag = chain_db.get_current_chain()
-    return frag.select_points(mk_offsets(k, frag.length()))
 
 
 @dataclass(frozen=True)
@@ -219,67 +158,65 @@ def new_node_peer_selection(config: NodeConfig) -> NodePeerSelection:
 def _run_receive_thread(
     config: NodeConfig,
     chain_db: Any,
-    block_received_event: threading.Event,
+    mempool: Any,
+    apps: Any,
     shutdown_event: threading.Event,
-    slot_clock: Any,
-    peer_tip_tvar: Any = None,
-    fork_linked_task: Callable[
-        [asyncio.AbstractEventLoop, str, Coroutine[Any, Any, None]], asyncio.Task[None]
-    ]
-    | None = None,
+    threads: NodeThreads,
+    peer_selection_rng: random.Random | None = None,
     peer_selection: NodePeerSelection | None = None,
 ) -> None:
-    """Thread 2: block reception (peer_manager + outbound connections).
+    """Thread 2: the outbound connections to the static peers.
 
-    Creates its own asyncio event loop. Runs peer_manager which
-    connects to Haskell peers, runs chain-sync clients, and
-    block-fetch clients, and hands the fetched blocks to the ported
-    ChainDB. Sets block_received_event when a block is handed on (a
-    wake-up for the forge loop). Chain-sync offers :func:`known_points`,
-    read at each connect.
+    Creates its own asyncio event loop and runs a
+    :class:`~vibe.cardano.node.static_peers.StaticPeerConnector` on it over
+    :func:`~vibe.cardano.node.static_peers.static_peers` of ``config``: one
+    dial loop per peer, each established connection's initiator apps
+    (``apps``, :func:`~vibe.cardano.node.n2n_apps.mk_initiator_apps`) on a
+    linked thread ``Connection <ConnectionId>`` of the node's registry, and
+    the duplex connection's responders on this loop, serving ``chain_db``
+    and feeding ``mempool``. The fetched blocks reach the ChainDB from the
+    block-fetch clients' threads (``addFetchedBlock``), not from here.
+    ``peer_selection_rng`` draws the redial fuzz (the governor's
+    ``stdGen``).
 
-    ``fork_linked_task`` (``NodeThreads.fork_linked_task``) forks the
-    peer manager's tasks (the block processors) as linked tasks of the node's
-    registry. Without it they are plain tasks. The ChainDB's background
-    threads (``launchBgTasks``, Storage/ChainDB/Impl/Background.hs:96-143,
-    the snapshot runner among them) are the ChainDB's own, forked by
-    ``open_chain_db`` on the same registry.
+    Haskell: the outbound half of the diffusion layer's ``runM``
+    (ouroboros-network ``ouroboros-network/lib/Ouroboros/Network/Diffusion.hs:101-846``;
+    the peer state actions and the governor it starts, :576-830), a
+    stand-in for the governor and connection manager over static peers
+    (gap entry "no peer-selection governor, connection manager or inbound
+    governor: static peers only", ``docs/specs/gaps/networking.md``).
 
-    ``peer_selection`` is the node's :class:`NodePeerSelection`: the peer
-    manager reports its connections to its governor and its outbound
-    connections' peer-sharing servers answer with its ``PeerSharingAPI``.
+    ``peer_selection`` is the node's :class:`NodePeerSelection`: the
+    connector reports the static roots and each connection's promotions and
+    failures to its governor, and the duplex connections' peer-sharing
+    servers answer with its ``PeerSharingAPI``.
     """
+    from .static_peers import StaticPeerConnector, static_peers
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
-    def fork(label: str, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
-        if fork_linked_task is None:
-            return loop.create_task(coro, name=label)
-        return fork_linked_task(loop, label, coro)
-
     async def _main() -> None:
-        peer_manager = PeerManager(
-            config,
+        connector = StaticPeerConnector(
+            static_peers(config),
+            network_magic=config.network_magic,
+            peer_sharing=config.peer_sharing,
             chain_db=chain_db,
-            block_received_event=block_received_event,
-            fork_linked_task=fork,
-            known_points=lambda: known_points(chain_db, config.security_param),
+            mempool=mempool,
+            apps=apps,
+            registry=threads.registry,
+            rng=peer_selection_rng,
             governor=None if peer_selection is None else peer_selection.governor,
             peer_sharing_api=None if peer_selection is None else peer_selection.peer_sharing_api,
+            topology=config.topology,
         )
-        if peer_tip_tvar is not None:
-            peer_manager.peer_tip_block_no_tvar = peer_tip_tvar
-
-        for peer_addr in config.peers:
-            peer_manager.add_peer(peer_addr)
-
-        await peer_manager.start()
+        await connector.start()
         try:
             # The main thread's shutdown event, read here: no watcher task.
             while not shutdown_event.is_set():
                 await asyncio.sleep(0.1)
         finally:
-            await peer_manager.stop()
+            await connector.stop()
 
     try:
         loop.run_until_complete(_main())
@@ -413,11 +350,19 @@ def _preimport_modules() -> None:
     import vibe.cardano.crypto.vrf  # noqa: F401
     import vibe.cardano.forge.block  # noqa: F401
     import vibe.cardano.network.blockfetch.codec  # noqa: F401
+    import vibe.cardano.network.blockfetch_client  # noqa: F401
+    import vibe.cardano.network.blockfetch_logic  # noqa: F401
     import vibe.cardano.network.blockfetch_protocol  # noqa: F401
     import vibe.cardano.network.chainsync  # noqa: F401
+    import vibe.cardano.network.chainsync_client  # noqa: F401
     import vibe.cardano.network.chainsync_protocol  # noqa: F401
     import vibe.cardano.network.handshake_protocol  # noqa: F401
     import vibe.cardano.network.keepalive_protocol  # noqa: F401
+    import vibe.cardano.node.kernel_fetch  # noqa: F401
+    import vibe.cardano.node.n2n_apps  # noqa: F401
+    import vibe.cardano.node.n2n_connection  # noqa: F401
+    import vibe.cardano.node.n2n_trace  # noqa: F401
+    import vibe.cardano.node.static_peers  # noqa: F401
     import vibe.cardano.serialization.block  # noqa: F401
     import vibe.core.multiplexer  # noqa: F401
 
@@ -425,8 +370,205 @@ def _preimport_modules() -> None:
         import vibe.core.protocols.runner  # noqa: F401
     except ImportError:
         pass
+    # With the mempool's applyTx path (M7.8.9: inject_txs, ledger.api.mempool,
+    # the Conway rules, node_ledger): its first transaction would import them
+    # lazily, in a registry thread (addLocalTxs, the N2N writer or the sync
+    # watcher), and the imports count against the 1 s soft timeout.
+    import vibe.cardano.consensus.hardfork.combinator.inject_txs  # noqa: F401
+    import vibe.cardano.ledger.api.mempool  # noqa: F401
+    import vibe.cardano.ledger.eras.conway.rules.ledger  # noqa: F401
+    import vibe.cardano.ledger.eras.conway.rules.mempool  # noqa: F401
+    import vibe.cardano.ledger.eras.conway.rules.utxow  # noqa: F401
+    import vibe.cardano.mempool.node_ledger  # noqa: F401
     import vibe.cardano.serialization.legacy_cbor  # noqa: F401
     import vibe.core.stm  # noqa: F401
+
+    for name in _WORKER_LAZY_MODULES:
+        importlib.import_module(name)
+
+
+_WORKER_LAZY_MODULES: tuple[str, ...] = (
+    "vibe.cardano.binary.group",
+    "vibe.cardano.consensus.byron.ledger",
+    "vibe.cardano.consensus.byron.serialisation",
+    "vibe.cardano.consensus.forecast",
+    "vibe.cardano.consensus.hardfork.cardano.can_hard_fork",
+    "vibe.cardano.consensus.hardfork.cardano.chain_sel",
+    "vibe.cardano.consensus.hardfork.cardano.node_to_client_versions",
+    "vibe.cardano.consensus.hardfork.cardano.query_hf",
+    "vibe.cardano.consensus.hardfork.combinator.basics",
+    "vibe.cardano.consensus.hardfork.combinator.ledger",
+    "vibe.cardano.consensus.hardfork.combinator.mempool",
+    "vibe.cardano.consensus.hardfork.combinator.protocol",
+    "vibe.cardano.consensus.hardfork.combinator.query_answer",
+    "vibe.cardano.consensus.hardfork.combinator.serialise_node_to_client",
+    "vibe.cardano.consensus.hardfork.combinator.serialise_query_result",
+    "vibe.cardano.consensus.ledger.snapshot",
+    "vibe.cardano.consensus.ledger.tables",
+    "vibe.cardano.consensus.miniprotocol.local_state_query",
+    "vibe.cardano.consensus.miniprotocol.local_state_query.codec",
+    "vibe.cardano.consensus.miniprotocol.local_state_query.server",
+    "vibe.cardano.consensus.miniprotocol.local_tx_monitor",
+    "vibe.cardano.consensus.miniprotocol.local_tx_monitor.codec",
+    "vibe.cardano.consensus.miniprotocol.local_tx_monitor.server",
+    "vibe.cardano.consensus.miniprotocol.local_tx_submission",
+    "vibe.cardano.consensus.miniprotocol.local_tx_submission.codec",
+    "vibe.cardano.consensus.miniprotocol.local_tx_submission.server",
+    "vibe.cardano.consensus.protocol.hotkey",
+    "vibe.cardano.consensus.shelley.query_tables",
+    "vibe.cardano.consensus.shelley.snapshot_codec",
+    "vibe.cardano.crypto.kes_serialization",
+    "vibe.cardano.crypto.text_envelope",
+    "vibe.cardano.forge.forging",
+    "vibe.cardano.ledger.api.query_codec",
+    "vibe.cardano.ledger.api.state_query",
+    "vibe.cardano.ledger.core._aeson",
+    "vibe.cardano.ledger.core._ledger_json",
+    "vibe.cardano.ledger.core.plutus.data",
+    "vibe.cardano.ledger.core.plutus.evaluate",
+    "vibe.cardano.ledger.core.plutus.to_plutus_data",
+    "vibe.cardano.ledger.core.plutus.tx_info",
+    "vibe.cardano.ledger.core.slot",
+    "vibe.cardano.ledger.core.state.account",
+    "vibe.cardano.ledger.core.state.governance",
+    "vibe.cardano.ledger.core.translation",
+    "vibe.cardano.ledger.eras.allegra.translation",
+    "vibe.cardano.ledger.eras.alonzo.genesis",
+    "vibe.cardano.ledger.eras.alonzo.plutus",
+    "vibe.cardano.ledger.eras.alonzo.plutus.collect",
+    "vibe.cardano.ledger.eras.alonzo.plutus.context",
+    "vibe.cardano.ledger.eras.alonzo.plutus.evaluate",
+    "vibe.cardano.ledger.eras.alonzo.plutus.tx_info",
+    "vibe.cardano.ledger.eras.alonzo.pparams",
+    "vibe.cardano.ledger.eras.alonzo.rules",
+    "vibe.cardano.ledger.eras.alonzo.rules.bbody",
+    "vibe.cardano.ledger.eras.alonzo.rules.utxo",
+    "vibe.cardano.ledger.eras.alonzo.rules.utxos",
+    "vibe.cardano.ledger.eras.alonzo.rules.utxow",
+    "vibe.cardano.ledger.eras.alonzo.script_integrity",
+    "vibe.cardano.ledger.eras.alonzo.translation",
+    "vibe.cardano.ledger.eras.alonzo.utxo",
+    "vibe.cardano.ledger.eras.babbage.collateral",
+    "vibe.cardano.ledger.eras.babbage.pparams",
+    "vibe.cardano.ledger.eras.babbage.rules.utxo",
+    "vibe.cardano.ledger.eras.babbage.rules.utxos",
+    "vibe.cardano.ledger.eras.babbage.translation",
+    "vibe.cardano.ledger.eras.babbage.tx_out",
+    "vibe.cardano.ledger.eras.babbage.utxo",
+    "vibe.cardano.ledger.eras.byron.binary",
+    "vibe.cardano.ledger.eras.byron.chain.common",
+    "vibe.cardano.ledger.eras.byron.chain.genesis_utxo",
+    "vibe.cardano.ledger.eras.conway._genesis_json",
+    "vibe.cardano.ledger.eras.conway._transition",
+    "vibe.cardano.ledger.eras.conway.governance._wire",
+    "vibe.cardano.ledger.eras.conway.governance.drep_pulser",
+    "vibe.cardano.ledger.eras.conway.governance.enact",
+    "vibe.cardano.ledger.eras.conway.governance.proposals",
+    "vibe.cardano.ledger.eras.conway.governance.state",
+    "vibe.cardano.ledger.eras.conway.rules.bbody",
+    "vibe.cardano.ledger.eras.conway.rules.cert",
+    "vibe.cardano.ledger.eras.conway.rules.certs",
+    "vibe.cardano.ledger.eras.conway.rules.deleg",
+    "vibe.cardano.ledger.eras.conway.rules.enact",
+    "vibe.cardano.ledger.eras.conway.rules.epoch",
+    "vibe.cardano.ledger.eras.conway.rules.gov",
+    "vibe.cardano.ledger.eras.conway.rules.govcert",
+    "vibe.cardano.ledger.eras.conway.rules.hard_fork",
+    "vibe.cardano.ledger.eras.conway.rules.new_epoch",
+    "vibe.cardano.ledger.eras.conway.rules.ratify",
+    "vibe.cardano.ledger.eras.conway.rules.tickf",
+    "vibe.cardano.ledger.eras.conway.rules.utxo",
+    "vibe.cardano.ledger.eras.conway.rules.utxos",
+    "vibe.cardano.ledger.eras.conway.scripts",
+    "vibe.cardano.ledger.eras.conway.translation",
+    "vibe.cardano.ledger.eras.conway.tx_info",
+    "vibe.cardano.ledger.eras.conway.tx_info_v1v2",
+    "vibe.cardano.ledger.eras.conway.tx_info_v3",
+    "vibe.cardano.ledger.eras.conway.tx_wits",
+    "vibe.cardano.ledger.eras.conway.utxo",
+    "vibe.cardano.ledger.eras.mary.translation",
+    "vibe.cardano.ledger.eras.mary.value",
+    "vibe.cardano.ledger.eras.shelley._genesis_json",
+    "vibe.cardano.ledger.eras.shelley.api.byron_translation",
+    "vibe.cardano.ledger.eras.shelley.api.forecast",
+    "vibe.cardano.ledger.eras.shelley.api.validation",
+    "vibe.cardano.ledger.eras.shelley.api.wallet",
+    "vibe.cardano.ledger.eras.shelley.governance",
+    "vibe.cardano.ledger.eras.shelley.incremental_stake",
+    "vibe.cardano.ledger.eras.shelley.pparams",
+    "vibe.cardano.ledger.eras.shelley.pulsing_reward",
+    "vibe.cardano.ledger.eras.shelley.rules.bbody",
+    "vibe.cardano.ledger.eras.shelley.rules.deleg",
+    "vibe.cardano.ledger.eras.shelley.rules.ledgers",
+    "vibe.cardano.ledger.eras.shelley.rules.pool",
+    "vibe.cardano.ledger.eras.shelley.rules.pool_reap",
+    "vibe.cardano.ledger.eras.shelley.rules.rupd",
+    "vibe.cardano.ledger.eras.shelley.rules.snap",
+    "vibe.cardano.ledger.eras.shelley.rules.tick",
+    "vibe.cardano.ledger.eras.shelley.rules.utxo",
+    "vibe.cardano.ledger.non_integral",
+    "vibe.cardano.ledger.state_store.ledger",
+    "vibe.cardano.ledger.state_store.load",
+    "vibe.cardano.ledger.state_store.rows",
+    "vibe.cardano.ledger.state_store.snapshots",
+    "vibe.cardano.ledger.state_store.views",
+    "vibe.cardano.mempool.tx_submission",
+    "vibe.cardano.network.blockfetch.server_codec",
+    "vibe.cardano.network.blockfetch_decision_genesis",
+    "vibe.cardano.network.blockfetch_server",
+    "vibe.cardano.network.handshake.node_to_node_version",
+    "vibe.cardano.network.handshake.node_to_node_versions",
+    "vibe.cardano.network.handshake.server",
+    "vibe.cardano.network.node_to_client.local_chain_sync.server",
+    "vibe.cardano.network.node_to_client.versions",
+    "vibe.cardano.network.peer_selection.governor.types",
+    "vibe.cardano.network.peer_selection.state",
+    "vibe.cardano.network.peer_selection.state.known_peers",
+    "vibe.cardano.network.peersharing_protocol",
+    "vibe.cardano.network.txsubmission.cardano_codec",
+    "vibe.cardano.node.cardano_config",
+    "vibe.cardano.node.genesis_config",
+    "vibe.cardano.node.kernel_api",
+    "vibe.cardano.node.parsers",
+    "vibe.cardano.node.pom",
+    "vibe.cardano.node.protocol._credentials",
+    "vibe.cardano.node.protocol._ghc_read",
+    "vibe.cardano.node.protocol.byron",
+    "vibe.cardano.node.protocol.cardano",
+    "vibe.cardano.node.protocol.checkpoints",
+    "vibe.cardano.node.protocol.shelley",
+    "vibe.cardano.node.topology",
+    "vibe.cardano.node.topology_json",
+    "vibe.cardano.protocol.tpraos.overlay",
+    "vibe.cardano.storage.chain_db.chain_sel",
+    "vibe.cardano.storage.immutable_db.stream",
+    "vibe.cardano.storage.ledger_db.diff",
+    "vibe.cardano.storage.ledger_db.ext_ledger",
+    "vibe.cardano.storage.ledger_db.forker",
+    # Third-party, imported inside a function by the modules above.
+    "yaml",
+)
+"""Modules the worker threads would import lazily, imported by :func:`_preimport_modules` (M7.7.12f row 22).
+
+Every module that an ``import`` reaches, transitively, from the mempool, the
+local state query, local tx-submission and local tx-monitor servers, the N2N
+inbound server's mini-protocol bundle, the ledger rules and the Plutus
+evaluation (the paths of the N2C/N2N workers, ``addBlockRunner`` and the
+mempool's sync), following top-level and function-local imports alike (a
+module loaded at top level can import lazily: the LSQ codec's
+``consensus.ledger.query`` imports ``query_answer`` inside ``answer_query``),
+less those the imports above already load. A lazy first import on a worker
+thread takes the import system's per-module lock (``_ModuleLock``) and the
+module's top-level code runs under it: a cancel that lands there (a worker's
+cancel, the registry's close) can leave that lock held, and the next thread
+to import the module deadlocks. Imported here, on the main thread before any
+thread starts, such an ``import`` is a ``sys.modules`` look-up. Haskell has no
+counterpart: GHC links and initialises every module before ``main`` runs.
+``tests/node/test_throw_safe_runtime.py`` recomputes the closure from the
+sources and fails if a module in it is not loaded after
+:func:`_preimport_modules`; the sqlite LedgerDB flavor (not selectable,
+D6), the test helpers and Mithril are left out.
+"""
 
 
 # ---------------------------------------------------------------------------
@@ -442,22 +584,23 @@ registry's own cancel wait is ``THREAD_CANCEL_GRACE_S``)."""
 class _ShutdownMask:
     """Python's stand-in for GHC's masking of the node's exit path.
 
-    In GHC the exception that ends the node propagates through ``catch``
-    handlers (``bracket`` releases, ``onExceptionIf`` in Recovery.hs:157-160,
-    the top-level ``catches`` in TopLevel.hs:135-160), and every handler runs
-    with asynchronous exceptions masked. The ``throwTo`` of a later ``SIGTERM``
-    or ``SIGINT`` (TopLevel.hs:101-105, GHC's ``install_interrupt_handler``)
-    therefore waits and is never delivered: the first exception decides the
-    clean marker and the exit status, and the ChainDB close finishes.
+        In GHC the exception that ends the node propagates through ``catch``
+        handlers (``bracket`` releases, ``onExceptionIf`` in Recovery.hs:157-160,
+        the top-level ``catches`` in TopLevel.hs:135-160), and every handler runs
+        with asynchronous exceptions masked. The ``throwTo`` of a later ``SIGTERM``
+        or ``SIGINT`` (TopLevel.hs:101-105, GHC's ``install_interrupt_handler``)
+        therefore waits and is never delivered: the first exception decides the
+        clean marker and the exit status, and the ChainDB close finishes.
 
-    CPython cannot mask, and its signal handlers run in the main thread
-    whichever thread the kernel picked, so ``pthread_sigmask`` on the main
-    thread would not hold them back. Instead the handlers check this flag:
-    once set, a signal is logged and dropped, and its handler is reset to the
-    default action, so a second one kills the process (``CatchOnce`` for
-    ``SIGTERM``; GHC's RTS also ends the process on a second ``^C``). The flag
-    is set by the handlers themselves before they raise, and by the shell as
-    soon as the main thread leaves its wait, and it stays set until exit.
+        CPython cannot mask, and its signal handlers run in the main thread
+        whichever thread the kernel picked, so ``pthread_sigmask`` on the main
+        thread would not hold them back. Instead the handlers check this flag:
+        once set, a signal is logged and dropped, and its handler is reset to the
+        default action, so a second one kills the process (``CatchOnce`` for
+        ``SIGTERM``; GHC's RTS also ends the process on a second ``^C``). The flag
+        is set by the handlers themselves before they hand their exception to the
+    ``vibe-signals`` relay (which throws it to the main thread), and by the shell as
+        soon as the main thread leaves its wait, and it stays set until exit.
     """
 
     def __init__(self) -> None:
@@ -477,9 +620,19 @@ def install_sig_term_handler() -> None:
     corruption, so the clean marker is written. While the node is already
     ending the signal is dropped (:class:`_ShutdownMask`).
 
+    The handler does not raise (M7.7.12f core-B): it hands ``SystemExit(0)``
+    to the ``vibe-signals`` relay thread, which throws it to the main thread
+    (``vibe.core.resource_registry.throw_to_main_from_signal``), as
+    ``throwSigTerm`` is a ``throwTo`` from the handler's own thread. A raised
+    exception bypassed every mask (the survey left the STM commit lock, a
+    ``MaskedLock`` or the main thread's mask depth behind after 32 to 58 of
+    300 start-up ``SIGTERM`` s); the throw waits while the main thread is
+    masked and wakes it when it blocks.
+
     Haskell: ``installSigTermHandler``/``throwSigTerm``
-    (TopLevel.hs:100-121), installed at Run.hs:188 and Run.hs:462.
+    (TopLevel.hs:101-121), installed at Run.hs:188 and Run.hs:462.
     """
+    install_signal_relay()
 
     def handler(signum: int, frame: object) -> None:
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -488,18 +641,22 @@ def install_sig_term_handler() -> None:
             return
         _SHUTDOWN_MASK.masked = True
         logger.info("Received SIGTERM: shutting down")
-        raise SystemExit(0)
+        throw_to_main_from_signal(SystemExit(0))
 
     signal.signal(signal.SIGTERM, handler)
 
 
 def _install_sig_int_handler() -> None:
-    """``SIGINT`` raises ``KeyboardInterrupt`` (GHC's ``UserInterrupt``), unless masked.
+    """``SIGINT`` throws ``KeyboardInterrupt`` (GHC's ``UserInterrupt``) to main, unless masked.
 
     The same as Python's default handler except while the node is ending
-    (:class:`_ShutdownMask`). Haskell: GHC's ``install_interrupt_handler``
-    (``GHC.TopHandler``), which throws ``UserInterrupt`` to the main thread.
+    (:class:`_ShutdownMask`), and except that the exception goes through the
+    ``vibe-signals`` relay as a throw to the main thread instead of being
+    raised in the handler (M7.7.12f core-B; see :func:`install_sig_term_handler`).
+    Haskell: GHC's ``install_interrupt_handler`` (``GHC.TopHandler``), which
+    throws ``UserInterrupt`` to the main thread.
     """
+    install_signal_relay()
 
     def handler(signum: int, frame: object) -> None:
         if _SHUTDOWN_MASK.masked:
@@ -507,7 +664,7 @@ def _install_sig_int_handler() -> None:
             logger.warning("Received SIGINT while the node is already ending: ignored")
             return
         _SHUTDOWN_MASK.masked = True
-        signal.default_int_handler(signum, frame)
+        throw_to_main_from_signal(KeyboardInterrupt())
 
     signal.signal(signal.SIGINT, handler)
 
@@ -522,12 +679,14 @@ def std_with_checked_db[A](
     The marker is checked first, before ``lock`` is created, because a
     directory with no marker must be empty. ``db_path`` is the database root
     (Haskell passes ``immutableDbPath``, the root when all DBs share one path).
+    The ``DbRootFS`` is also the marker's ``HasBlockIO``: vibe fsyncs a new
+    marker, Haskell does not (``db_marker`` module docstring).
 
     Haskell: ``stdWithCheckedDB`` (Node.hs:822-848).
     """
     mount_point = MountPoint(str(db_path))
     has_fs = DbRootFS(mount_point)
-    error = check_db_marker(has_fs, mount_point, network_magic)
+    error = check_db_marker(has_fs, mount_point, network_magic, has_fs)
     if error is not None:
         raise error
     with with_lock_db(mount_point):
@@ -547,14 +706,24 @@ class NodeThreads:
     are only cancelled at that point, and the link ignores their
     ``AsyncCancelled``, so the exception that ended the node decides the
     exit status and the clean marker.
+
+    Each thread's end is a ``TVar`` written by the ending thread itself, after
+    its outcome is recorded (the registry thread's done callback, which runs
+    masked), and :meth:`stop` waits for them in one STM ``retry`` (M7.7.12f
+    survey row 23). With a ``threading.Event`` per thread, a throw to the
+    main thread (a linked failure, the relayed ``SIGTERM``) that landed right
+    after the acquire in ``Event.wait`` left the event's lock held, and the
+    thread's own ``set`` then blocked forever, past the registry's cancel.
+    Haskell: an ``Async`` 's result ``TMVar``, filled by the thread under
+    ``mask`` and read with STM (``waitCatch``), under io-classes ``timeout``.
     """
 
     registry: ResourceRegistry
     shutdown: threading.Event = field(default_factory=threading.Event)
-    _stopped: list[threading.Event] = field(default_factory=list)
+    _stopped: list[TVar] = field(default_factory=list)
 
     def fork_linked_thread(self, label: str, body: Callable[[], object]) -> None:
-        stopped = threading.Event()
+        stopped = TVar(False)
 
         def run() -> object:
             try:
@@ -568,10 +737,11 @@ class NodeThreads:
                     exc,
                 )
                 return None
-            finally:
-                stopped.set()
 
-        self.registry.fork_linked_thread(label, run)
+        def ended() -> None:  # in the ending thread, masked, after its outcome
+            atomically(lambda tx: tx.write(stopped, True))
+
+        self.registry.fork_linked_thread(label, run).add_done_callback(ended)
         self._stopped.append(stopped)
 
     def fork_linked_task(
@@ -612,11 +782,25 @@ class NodeThreads:
             raise
 
     def stop(self, grace: float) -> None:
-        """Set ``shutdown`` and wait up to ``grace`` seconds for the threads to end."""
+        """Set ``shutdown`` and wait up to ``grace`` seconds for the threads to end.
+
+        Transactions blocked in ``retry`` (the forge loop's ``knownSlotWatcher``
+        read) are woken, so that they see ``shutdown`` at once rather than at
+        their next one-second re-check.
+        """
+        from vibe.core.stm import wake_retrying
+
         self.shutdown.set()
-        deadline = time.monotonic() + grace
-        for stopped in self._stopped:
-            stopped.wait(max(0.0, deadline - time.monotonic()))
+        wake_retrying()
+        stopped = list(self._stopped)
+
+        def all_stopped(tx: Transaction) -> bool:
+            for ended in stopped:
+                check(tx.read(ended))
+            return True
+
+        if stopped:
+            timeout(max(0.0, grace), all_stopped)
 
 
 _FOREVER = threading.Event()
@@ -779,9 +963,11 @@ def _open_node(
       entropy, ``newStdGen`` in ``stdLowLevelRunNodeArgsIO``, Node.hs:1080,
       :1101) split four times, in ``runWith``'s ``where`` order (Node.hs:481,
       :661-664): the GSM's anti thundering herd, peer selection, keep-alive,
-      the N2N apps, and the rest is ``snapshotDelayRng``. Only the last has a
-      user yet: the ChainDB's snapshot runner. The N2N apps make their own
-      (``n2n_apps.py``), peer selection and the GSM are not ported;
+      the N2N apps, and the rest is ``snapshotDelayRng``. Three have users:
+      peer selection's is the static-peer connector's redial fuzz, the N2N
+      apps' goes to ``mkApps`` (:func:`~vibe.cardano.node.n2n_apps.mk_initiator_apps`),
+      the rest to the ChainDB's snapshot runner. The keep-alive and GSM
+      generators are drawn and unused;
     * ``hasBeenCaughtUp <- GSM.newHasBeenCaughtUp`` (GSM.hs:590-591; ``runWith``,
       Node.hs:481, :514);
     * ``sanityCheckSnapshotPolicyArgs`` (Snapshots.hs:875-876) of the configured
@@ -804,7 +990,9 @@ def _open_node(
     (``PreSyncing``: no GSM is ported, see :mod:`vibe.cardano.node.gsm`), as
     ``initNodeKernel`` does first (NodeKernel.hs:229, :486-495), then starts the
     node's threads with ``start_threads`` (default
-    :func:`_start_node_threads`; tests pass a stub).
+    :func:`_start_node_threads` with the N2N apps' and peer selection's
+    generators bound; tests pass a stub, called as
+    ``start_threads(config, chain_db, threads)``).
     """
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.hardfork.combinator.ledger import era_ledger
@@ -844,9 +1032,9 @@ def _open_node(
     )
     root = random.Random() if rng is None else rng
     _gsm_anti_thundering_herd, rng1 = split_gen(root)
-    _peer_selection_rng, rng2 = split_gen(rng1)
+    peer_selection_rng, rng2 = split_gen(rng1)
     _keep_alive_rng, rng3 = split_gen(rng2)
-    _ntn_apps_rng, snapshot_delay_rng = split_gen(rng3)
+    ntn_apps_rng, snapshot_delay_rng = split_gen(rng3)
 
     has_been_caught_up = new_has_been_caught_up()
     maybe_validate = maybe_validate_all(last_shutdown_was_clean)
@@ -880,7 +1068,15 @@ def _open_node(
         def_args=defaults,
         customise=lambda args: delay_snapshots(maybe_validate(args)),
     )
-    start = _start_node_threads if start_threads is None else start_threads
+    start = (
+        functools.partial(
+            _start_node_threads,
+            ntn_apps_rng=ntn_apps_rng,
+            peer_selection_rng=peer_selection_rng,
+        )
+        if start_threads is None
+        else start_threads
+    )
 
     def start_node(threads: NodeThreads) -> None:
         stm.atomically(lambda tx: record_gsm_state(tx, has_been_caught_up, GsmState.PRE_SYNCING))
@@ -908,7 +1104,239 @@ def _ledger_db_backend_args(name: str) -> Any:
     raise ValueError(f"unknown LedgerDB backend {name!r}: 'in-memory' or 'sqlite'")
 
 
-def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads) -> None:
+def _trace_mempool(ev: object) -> None:
+    """``TraceMempool``'s tracer: the mempool's events at debug level (``TraceEventMempool``)."""
+    logger.debug("TraceMempool %r", ev)
+
+
+#: ``hfbtBackoffDelay = pure $ BackoffDelay 60`` (Node.hs:552).
+_BTIME_BACKOFF_DELAY_S = 60
+#: ``hfbtMaxClockRewind = secondsToNominalDiffTime 20`` (Node.hs:562).
+_BTIME_MAX_CLOCK_REWIND_S = 20
+
+
+def _show_utc_time(t: datetime) -> str:
+    """Haskell's ``show :: UTCTime -> String``: ``2026-12-29 01:02:03.5 UTC``.
+
+    ``time``'s ``Show UTCTime`` prints the date, the time of day with the
+    picoseconds' trailing zeros dropped (``showFixed True``), and ``UTC``;
+    ``datetime`` holds microseconds.
+    """
+    t = t.astimezone(UTC)
+    frac = f"{t.microsecond:06d}".rstrip("0")
+    return t.strftime("%Y-%m-%d %H:%M:%S") + (f".{frac}" if frac else "") + " UTC"
+
+
+def _show_nominal_diff_time(seconds: Fraction) -> str:
+    """Haskell's ``show :: NominalDiffTime -> String``: ``1.5s`` (``Pico``, ``showFixed True``)."""
+    pico = (abs(seconds) * 10**12).__floor__()
+    whole, frac = divmod(pico, 10**12)
+    digits = f"{frac:012d}".rstrip("0")
+    sign = "-" if seconds < 0 else ""
+    return f"{sign}{whole}" + (f".{digits}" if digits else "") + "s"
+
+
+def _blockchain_time_for_human(ev: Any) -> str:
+    """``forHuman`` of a ``TraceBlockchainTimeEvent UTCTime`` (Tracing/Consensus.hs:2020-2034)."""
+    from vibe.cardano.consensus.blockchain_time import (
+        TraceCurrentSlotUnknown,
+        TraceStartTimeInTheFuture,
+        TraceSystemClockMovedBack,
+    )
+
+    if isinstance(ev, TraceStartTimeInTheFuture):
+        return (
+            f"Waiting {_show_nominal_diff_time(ev.delay)} until genesis start time at "
+            f"{_show_utc_time(ev.system_start.utc)}"
+        )
+    if isinstance(ev, TraceCurrentSlotUnknown):
+        return (
+            "Too far from the chain tip to determine the current slot number for the time "
+            f"{_show_utc_time(ev.time)}"
+        )
+    if isinstance(ev, TraceSystemClockMovedBack):
+        return (
+            "The system wall clock time moved backwards, but within our tolerance "
+            f"threshold. Previous 'current' time: {_show_utc_time(ev.previous_time)}. "
+            f"New 'current' time: {_show_utc_time(ev.new_time)}"
+        )
+    return str(ev)
+
+
+def _blockchain_time_tracer(ev: Any) -> None:
+    """``blockchainTimeTracer``: each ``TraceBlockchainTimeEvent UTCTime``, logged as a warning.
+
+    Namespaces ``StartTimeInTheFuture``, ``CurrentSlotUnknown`` and
+    ``SystemClockMovedBack``, all of severity ``Warning`` (``MetaTrace
+    (TraceBlockchainTimeEvent t)``, vendor/ouroboros-consensus/tracing/
+    Ouroboros/Consensus/Tracing/Consensus.hs:2036-2044), with the
+    ``forHuman`` text (:2020-2034). The times are UTC: the hard fork clock's
+    events are mapped by :func:`_hard_fork_blockchain_time_tracer` first.
+    """
+    logger.warning(
+        "BlockchainTime.%s: %s",
+        type(ev).__name__.removeprefix("Trace"),
+        _blockchain_time_for_human(ev),
+    )
+
+
+def _hard_fork_blockchain_time_tracer(system_start: Any) -> Callable[[Any], None]:
+    """``hfbtTracer``: the ``RelativeTime`` events mapped to UTC, then ``blockchainTimeTracer``.
+
+    Haskell: ``contramap (fmap (fromRelativeTime systemStart))
+    (blockchainTimeTracer rnTraceConsensus)`` (Node.hs:558-561).
+    """
+    from vibe.cardano.consensus.blockchain_time import (
+        from_relative_time,
+        map_trace_blockchain_time_event,
+    )
+
+    def tracer(ev: Any) -> None:
+        _blockchain_time_tracer(
+            map_trace_blockchain_time_event(lambda t: from_relative_time(system_start, t), ev)
+        )
+
+    return tracer
+
+
+def _system_start(config: NodeConfig, cfg: Any) -> Any:
+    """``getSystemStart (configBlock cfg)`` (Node.hs:503-504).
+
+    The hard fork block's is ``getSameConfigValue getSystemStart``
+    (HardFork/Combinator/Node.hs:36), the same value in every era; Byron's
+    is ``gdStartTime`` of the Byron genesis (byron/Ouroboros/Consensus/Byron/
+    Node.hs:292-296). ``protocolInfoCardano``'s ``TopLevelConfig`` carries
+    the block config since M7.8.12e (``cardano_block_config``); for a config
+    built without one the Byron genesis start time of the node's
+    ``CardanoProtocolParams`` stands in for it: the value Haskell's Byron
+    block config gives.
+    """
+    from vibe.cardano.consensus.blockchain_time import SystemStart
+    from vibe.cardano.consensus.config.supports_node import get_system_start
+
+    if cfg.block is not None:
+        return get_system_start(cfg.block)
+    params = config.cardano_protocol_params
+    if params is None:
+        raise ValueError("the node's system start needs NodeConfig.cardano_protocol_params")
+    return SystemStart(params.byron_protocol_params.byron_genesis.system_start)
+
+
+def _system_time(config: NodeConfig, cfg: Any) -> Any:
+    """``systemTime = defaultSystemTime systemStart (blockchainTimeTracer ...)`` (Node.hs:506-510).
+
+    ``defaultSystemTime`` reads the OS clock and subtracts the system start;
+    it keeps no state, so the value :func:`_start_blockchain_time` builds
+    for the ``BlockchainTime`` and the one the chain-sync client's in-future
+    check reads (``realHeaderInFutureCheck llrnMaxClockSkew systemTime``,
+    Node.hs:591) are the same clock, as Haskell's one ``systemTime`` is.
+    """
+    from vibe.cardano.consensus.blockchain_time import default_system_time
+
+    return default_system_time(_system_start(config, cfg), _blockchain_time_tracer)
+
+
+def _current_slot_or_none(slot: Any) -> int | None:
+    """A ``CurrentSlot`` as the block-fetch kernel takes it: ``CurrentSlotUnknown`` is ``None``.
+
+    The kernel's ``getCurrentSlot btime`` (``initInternalState``,
+    NodeKernel.hs:463-532) gives ``CurrentSlot`` or ``CurrentSlotUnknown``;
+    :func:`~vibe.cardano.node.kernel_fetch.init_cardano_block_fetch_kernel`
+    takes an ``int``, or ``None`` for ``CurrentSlotUnknown``.
+    """
+    return slot if isinstance(slot, int) else None
+
+
+def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThreads) -> Any:
+    """Create the node's ``BlockchainTime``: ``hardForkBlockchainTime`` over the ChainDB's tip.
+
+    In ``runWith``'s order (Node.hs:503-510, :547-563): ``systemStart =
+    getSystemStart (configBlock cfg)``, ``systemTime = defaultSystemTime
+    systemStart``, then, once the ChainDB is open, ``hardForkBlockchainTime``
+    with ``hfbtBackoffDelay = BackoffDelay 60``, ``hfbtGetLedgerState =
+    ledgerState <$> ChainDB.getCurrentLedger chainDB``, ``hfbtLedgerConfig =
+    configLedger cfg``, the node's registry, ``hfbtTracer`` the UTC-mapped
+    ``blockchainTimeTracer`` and ``hfbtMaxClockRewind = 20``.
+
+    :func:`~vibe.cardano.consensus.blockchain_time.hard_fork_blockchain_time`
+    is asynchronous and forks its slot loop as a linked task of the registry
+    on the running event loop, so it runs in a linked thread with an event
+    loop of its own (``hardForkBlockchainTime``, the label of Haskell's linked
+    thread, HardFork.hs:82-84), which hands the ``BlockchainTime`` back and
+    then keeps its loop alive until shutdown. The caller blocks until then,
+    as ``runWith`` blocks in ``hardForkBlockchainTime`` (its
+    ``systemTimeWait``) until the system start, before the kernel and the
+    network start (Node.hs:547-591). An exception before the hand-over is
+    raised here, in the main thread, as in Haskell; one after it (a
+    ``SystemClockMovedBack``) is linked and ends the node.
+    """
+    from vibe.cardano.consensus.blockchain_time import (
+        BackoffDelay,
+        HardForkBlockchainTimeArgs,
+        hard_fork_blockchain_time,
+    )
+    from vibe.core.resource_registry import asyncio_run
+
+    pinfo = config.protocol_info
+    if pinfo is None:
+        raise ValueError("the node's BlockchainTime needs NodeConfig.protocol_info")
+    cfg = pinfo.pinfo_config
+    system_start = _system_start(config, cfg)
+    system_time = _system_time(config, cfg)
+    # The hand-over: empty until the slot loop's thread fills it with (True,
+    # BlockchainTime) or (False, exception); both sides go through STM (M7.7.12f
+    # survey row 23). A Future's Condition could be left held by the main thread
+    # when a throw landed right after its acquire in ``result``, and the thread's
+    # ``set_result`` then blocked forever. Haskell runs hardForkBlockchainTime in
+    # the main thread itself, so there is no hand-over to wait for.
+    handoff = TMVar()
+
+    async def backoff_delay() -> BackoffDelay:
+        return BackoffDelay(Fraction(_BTIME_BACKOFF_DELAY_S))
+
+    async def main() -> None:
+        try:
+            btime = await hard_fork_blockchain_time(
+                HardForkBlockchainTimeArgs(
+                    backoff_delay=backoff_delay,
+                    get_ledger_state=lambda: chain_db.get_current_ledger().ledger_state,
+                    ledger_config=cfg.ledger,
+                    registry=threads.registry,
+                    system_time=system_time,
+                    tracer=_hard_fork_blockchain_time_tracer(system_start),
+                    max_clock_rewind=Fraction(_BTIME_MAX_CLOCK_REWIND_S),
+                )
+            )
+        except Exception as exc:
+            failure = exc  # raised in the main thread, as in Haskell
+            atomically(lambda tx: put_tmvar(tx, handoff, (False, failure)))
+            return
+        atomically(lambda tx: put_tmvar(tx, handoff, (True, btime)))
+        # The slot loop is a task of this loop: keep it running until shutdown.
+        while not threads.shutdown.is_set():
+            await asyncio.sleep(0.1)
+
+    threads.fork_linked_thread("hardForkBlockchainTime", lambda: asyncio_run(main()))
+    while True:
+        # Bounded, so that a signal is handled meanwhile (_MAIN_WAIT_SLICE_S); a
+        # throw to the main thread ends the STM wait at once.
+        got = timeout(_MAIN_WAIT_SLICE_S, lambda tx: read_tmvar(tx, handoff))
+        if got is None:
+            continue
+        handed_over, value = got
+        if handed_over:
+            return value
+        raise value
+
+
+def _start_node_threads(
+    config: NodeConfig,
+    chain_db: Any,
+    threads: NodeThreads,
+    *,
+    ntn_apps_rng: random.Random | None = None,
+    peer_selection_rng: random.Random | None = None,
+) -> None:
     """Fork the node's threads as linked threads of the registry.
 
     Haskell forks them with ``forkLinkedThread`` in ``initNodeKernel``
@@ -918,37 +1346,116 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
     copy, GC, the LedgerDB task watcher and the snapshot runner) are already
     running: ``open_chain_db`` forked them on the same registry.
 
-    Since M7.6.9d the receive thread hands fetched blocks to the ported
-    ChainDB (``addBlockAsync`` through the block-fetch interface), the forge
-    loop reads its block context, ledger view and chain-dependent state from
-    it, and the N2N and N2C servers serve it (``aChainSyncServer``,
-    ``aBlockFetchServer``, local chain-sync and local state-query).
+    In ``initNodeKernel``'s order: the kernel's block-fetch state
+    (``initInternalState``, NodeKernel.hs:463-532:
+    :func:`~vibe.cardano.node.kernel_fetch.init_cardano_block_fetch_kernel`),
+    the mempool, the block-fetch decision loop on a linked thread of the
+    registry (forked by ``initNodeKernel``, NodeKernel.hs:229-381), then the
+    diffusion layer's threads with the N2N initiator apps (``mkApps``,
+    ``Ouroboros/Consensus/Network/NodeToNode.hs:759-797``, given the N2N
+    apps' generator of ``runWith``, Node.hs:481, :661-664): ``vibe-receive`` dials
+    the static peers, each connection's apps on a thread of their own, and
+    ``vibe-serve`` runs the N2N and N2C servers. Fetched blocks reach the
+    ChainDB from the block-fetch clients (``addFetchedBlock``, punished by
+    ``mkPunishThisThread``); the forge loop reads its block context, ledger
+    view and chain-dependent state from the ChainDB.
+
+    The mempool reads its ledger from the ChainDB (``chainDBLedgerInterface``,
+    M7.8.9) with the HFC ``LedgerConfig`` of ``config.protocol_info``, so
+    LocalTxSubmission and the N2N tx-submission inbound reach a mempool that
+    judges every tx by the Conway rules. Each outbound connection's
+    tx-submission client (``hTxSubmissionClient``, NodeToNode.hs:336-347;
+    M7.7.11b) announces and sends the transactions of that mempool.
+
+    Since M7.3.17b the node's time is the hard fork ``BlockchainTime``
+    (:func:`_start_blockchain_time`), created first, as ``runWith`` creates
+    ``btime`` in ``continueWithCleanChainDB`` before ``initNodeKernel``
+    (Node.hs:547-563): the forge loop runs on its known slots, and the
+    block-fetch kernel's fetch mode reads ``getCurrentSlot btime``
+    (``CurrentSlotUnknown`` is ``None``), as ``initNodeKernel``'s
+    ``initInternalState`` does (NodeKernel.hs:463-532).
+    Forge gate 1 reads the chain-sync candidates
+    (:class:`~vibe.cardano.node.kernel_fetch.CandidatePeerTip`, gap FORGE-6),
+    and its ``block_received_event`` is set by nothing: the forge loop ticks
+    on the slot, as ``forkBlockForging`` does (NodeKernel.hs:539-564).
     """
-    slot_config = SlotConfig(
-        system_start=config.system_start,
-        slot_length=config.slot_length,
-        epoch_length=config.epoch_length,
+    from . import n2n_trace
+    from .kernel_fetch import (
+        CandidatePeerTip,
+        init_cardano_block_fetch_kernel,
+        start_block_fetch_logic,
     )
-    slot_clock = SlotClock(slot_config)
-    logger.info("Current slot: %d", slot_clock.current_slot())
-    block_received = threading.Event()
+    from .n2n_apps import mk_initiator_apps, node_tx_submission_reader
+
+    btime = _start_blockchain_time(config, chain_db, threads)
+    current = btime.get_current_slot()
+    logger.info(
+        "Current slot: %s",
+        current if isinstance(current, int) else "unknown (the tip is past the safe zone)",
+    )
+    block_received = threading.Event()  # D11: no writer; the forge loop ticks on slots
     shutdown = threads.shutdown
 
-    # Shared TVar: best known peer tip block number.
-    # Written by peer_manager (receive thread); the forge loop reads it only
-    # for its initial peer-sync wait (FORGE-6 gate 1, interim).
-    from vibe.core.stm import TVar
+    if config.protocol_info is None:
+        raise ValueError("the node's kernel needs NodeConfig.protocol_info (protocolInfoCardano)")
+    top_level_config = config.protocol_info.pinfo_config
+    kernel = init_cardano_block_fetch_kernel(
+        chain_db,
+        top_level_config,
+        # getSystemStart (configBlock cfg), as the node's BlockchainTime reads it.
+        system_start=_system_start(config, top_level_config),
+        # The chain-sync client's in-future check reads the node's systemTime
+        # (realHeaderInFutureCheck defaultClockSkew systemTime, Node.hs:591, M7.7.13).
+        system_time=_system_time(config, top_level_config),
+        # getCurrentSlot btime; CurrentSlotUnknown is None.
+        get_current_slot=lambda _tx: _current_slot_or_none(btime.get_current_slot()),
+    )
 
-    peer_tip_tvar = TVar(0)
+    # Mempool: initNodeKernel's ``openMempool registry (chainDBLedgerInterface
+    # chainDB) (configLedger cfg) mempoolCapacityOverride mempoolTimeoutConfig
+    # (TraceMempool tracer)`` (ouroboros-consensus-diffusion
+    # Ouroboros/Consensus/NodeKernel.hs:499-506), which forks
+    # forkSyncStateOnTipPointChange as a linked watcher of the node's registry
+    # (Ouroboros/Consensus/Mempool/Init.hs:54-82): every tx is judged on the
+    # LedgerDB tip and revalidated on every tip change (M7.8.9).
+    from vibe.cardano.mempool.api import MEMPOOL_TIMEOUT_DEFAULTS, NoMempoolCapacityBytesOverride
+    from vibe.cardano.mempool.internal_state import chain_db_ledger_interface
+    from vibe.cardano.mempool.node_ledger import CARDANO_MEMPOOL_INSTANCES, open_node_mempool
 
-    # Mempool: openMempool in initNodeKernel (NodeKernel.hs:499-506), which
-    # forks forkSyncStateOnTipPointChange as a linked watcher of the node's
-    # registry (Ouroboros/Consensus/Mempool/Init.hs:54-86). It fails closed
-    # until M7.8.9 (vibe.cardano.mempool.node_ledger).
-    from vibe.cardano.mempool.node_ledger import open_node_mempool
+    mempool = open_node_mempool(
+        threads.registry,
+        chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db),
+        config.protocol_info.pinfo_config.ledger,
+        capacity_override=(
+            NoMempoolCapacityBytesOverride()
+            if config.mempool_capacity_override is None
+            else config.mempool_capacity_override
+        ),
+        timeout_config=(
+            MEMPOOL_TIMEOUT_DEFAULTS
+            if config.mempool_timeout_config is None
+            else config.mempool_timeout_config
+        ),
+        tracer=_trace_mempool,
+    )
 
-    mempool, _mempool_ledger = open_node_mempool(threads.registry, config.protocol_params)
-
+    start_block_fetch_logic(
+        threads.registry,
+        kernel,
+        decision_tracer=n2n_trace.decision_tracer,
+        client_state_tracer=n2n_trace.client_state_tracer,
+    )
+    # hTxSubmissionClient's reader: mapTxSubmissionMempoolReader
+    # txForgetValidated $ getMempoolReader getMempool (NodeToNode.hs:336-347),
+    # over the mempool opened above with the block's instances (M7.7.11b).
+    apps = mk_initiator_apps(
+        kernel,
+        ntn_apps_rng,
+        chain_sync_tracer=n2n_trace.chain_sync_tracer,
+        fetch_metrics_tracer=n2n_trace.fetch_metrics_tracer,
+        tx_submission_reader=node_tx_submission_reader(mempool, CARDANO_MEMPOOL_INSTANCES),
+        tx_outbound_tracer=n2n_trace.tx_outbound_tracer,
+    )
     # The node-wide known peers and the one PeerSharingAPI over them, given
     # to the receive thread's outbound connections and the serve thread's
     # inbound ones alike; the governor publishes the share set on its own
@@ -962,11 +1469,11 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
         lambda: _run_receive_thread(
             config,
             chain_db,
-            block_received,
+            mempool,
+            apps,
             shutdown,
-            slot_clock,
-            peer_tip_tvar,
-            threads.fork_linked_task,
+            threads,
+            peer_selection_rng,
             peer_selection,
         ),
     )
@@ -981,12 +1488,12 @@ def _start_node_threads(config: NodeConfig, chain_db: Any, threads: NodeThreads)
             "vibe-forge",
             lambda: forge_loop(
                 config=config,
-                slot_config=slot_config,
+                btime=btime,
                 shutdown_event=shutdown,
                 block_received_event=block_received,
                 chain_db=chain_db,
                 mempool=mempool,
-                peer_tip_tvar=peer_tip_tvar,
+                peer_tip_tvar=CandidatePeerTip(kernel.get_chain_sync_handles),
             ),
         )
     # The chainsel thread is the ChainDB's ``addBlockRunner`` (launchBgTasks,
@@ -1038,6 +1545,17 @@ def run_node(config: NodeConfig) -> NoReturn:
         byron_cfg = ByronCodecConfig(genesis.epoch_slots)
         register_byron_codecs(byron_cfg)
         register_byron_codec_config(byron_cfg)
+    # The Shelley-based eras' strict header and block decoders (with their
+    # transaction part decoders), the rest of ``CardanoCodecConfig``'s
+    # ``decodeNodeToNode`` and ``decodeDisk`` entries
+    # (ouroboros-consensus-cardano ``Shelley/Ledger/Block.hs:320-357``), once
+    # on this thread before any thread decodes a block: the registration
+    # checks then writes, so racing first uses on the app threads and the
+    # ChainDB's threads would collide.
+    from vibe.cardano.ledger.eras.block import register_block_decoders, register_header_decoders
+
+    register_header_decoders()
+    register_block_decoders()
     # initTraceDispatcher (Run.hs:248-257), after the protocol and before the
     # node opens anything: the PrometheusSimple endpoint when the root
     # namespace names one (kickoffPrometheusSimple, Tracing/API.hs:105,174-182),

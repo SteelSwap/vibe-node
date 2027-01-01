@@ -26,8 +26,19 @@
 # images by ID. The judge (the host's python3) then sets vibe's outcome
 # against Haskell's, the oracle; a vibe adoption of what Haskell rejects in a
 # header-stage case is expected-before-C2 (INJECTOR_AFTER_C2=1 makes it a
-# fail); every other disagreement fails.
+# fail), and in a case whose `pending` module (cases.json; M7.3.8g) has not
+# landed it is expected-pending; INJECTOR_LANDED (space-separated module IDs,
+# e.g. "M7.7.13") names the landed ones, which are then judged. Every other
+# disagreement fails.
 # INJECTOR_TIMEOUT (default 150) bounds each case in seconds.
+#
+# INJECTOR_LIVE=1 (M7.3.8i, VNODE-805) runs the live cases instead: first
+# infra/devnet/scripts/block_chain.py forges a chain in the toolbox image
+# (cardano-testnet create-env stamps a fresh systemStart; db-synthesizer
+# forges INJECTOR_LIVE_SLOTS slots, default 36000, an hour at 0.1 s, every
+# slot a pool leads; no keys are kept), then the injector's live-cases writes
+# its case file, and both victims run on that chain's genesis. All of it is
+# in $DEVNET_LOG_DIR/live (env/, immutable/, chain.json, cases.json).
 set -euo pipefail
 : "${DEVNET_LOG_DIR:?run as a battery step (DEVNET_LOG_DIR)}" "${COMPOSE_FILE:?run as a battery step (COMPOSE_FILE)}"
 # The battery runner exports the pinned set as absolute paths (battery.py
@@ -43,10 +54,36 @@ for v in "${victims[@]}"; do
 done
 mkdir -p "$DEVNET_LOG_DIR"
 
+cases_file=tests/conformance/vectors/injector/cases.json
+in_cases=/injector/cases.json
+in_env=/chain/env
+live_mount=()
+if [ "${INJECTOR_LIVE:-0}" = 1 ]; then
+    live="$DEVNET_LOG_DIR/live"
+    mkdir -p "$live"
+    if ! docker compose --profile injector run --rm --no-deps -T \
+        --user "$(id -u):$(id -g)" -e HOME=/tmp --entrypoint python3 \
+        -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$live:/live" \
+        injector /scripts/block_chain.py --out /live --no-snapshots \
+        --slots "${INJECTOR_LIVE_SLOTS:-36000}" >>"$DEVNET_LOG_DIR/run.log" 2>&1 \
+        || ! docker compose --profile injector run --rm --no-deps -T \
+        --user "$(id -u):$(id -g)" -v "$live:/live" \
+        injector live-cases --chain /live --out /live/cases.json >>"$DEVNET_LOG_DIR/run.log" 2>&1; then
+        printf '{"verdict": "void", "reason": "the live chain was not forged (run.log)"}\n' \
+            >"$DEVNET_LOG_DIR/summary.json"
+        echo "{}" >"$DEVNET_LOG_DIR/marks.json"
+        exit 2
+    fi
+    cases_file="$live/cases.json"
+    in_cases=/live/cases.json
+    in_env=/live/env
+    live_mount=(-v "$live:/live:ro")
+fi
+
 cases=("$@")
 [ ${#cases[@]} -gt 0 ] || read -r -a cases <<<"${INJECTOR_CASES:-}"
 [ ${#cases[@]} -gt 0 ] || mapfile -t cases < <(python3 -m vibe.tools.devnet.injector list \
-    --cases tests/conformance/vectors/injector/cases.json)
+    --cases "$cases_file")
 
 vibe_image="vibe-devnet-vibe-node:${VIBE_DEVNET_IMAGE_TAG:-local}"
 # The images the cases ran in, by ID (their tags move with every long-run build).
@@ -77,13 +114,18 @@ for v in "${victims[@]}"; do
     rc=0
     docker compose --profile injector run --rm --no-deps -T \
         --user "$(id -u):$(id -g)" \
-        -v "$DEVNET_LOG_DIR/$v:/out" \
-        "$service" run --victim "$v" --cases /injector/cases.json --env /chain/env --out /out \
+        -v "$DEVNET_LOG_DIR/$v:/out" ${live_mount[@]+"${live_mount[@]}"} \
+        "$service" run --victim "$v" --cases "$in_cases" --env "$in_env" --out /out \
         --timeout "${INJECTOR_TIMEOUT:-150}" --only "${cases[@]}" \
         >>"$DEVNET_LOG_DIR/run.log" 2>&1 || rc=$?
     echo "injector run ($v) exit $rc" >>"$DEVNET_LOG_DIR/run.log"
 done
 after=()
 [ "${INJECTOR_AFTER_C2:-0}" = 1 ] && after=(--after-c2)
+read -r -a landed_ids <<<"${INJECTOR_LANDED:-}"
+for m in ${landed_ids[@]+"${landed_ids[@]}"}; do
+    after+=(--landed "$m")
+done
 exec python3 -m vibe.tools.devnet.injector judge --out "$DEVNET_LOG_DIR" \
+    --cases "$cases_file" \
     --victims "${victims[@]}" ${after[@]+"${after[@]}"} --expect "${cases[@]}"

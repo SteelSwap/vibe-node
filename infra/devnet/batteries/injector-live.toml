@@ -1,0 +1,17 @@
+# M7.3.8i (VNODE-805): the injector's live cases, far_future_header and
+# near_future_header, on a chain Haskell forges at the step's start (a fresh
+# systemStart), against a fresh Haskell 11.2.4 victim and a fresh vibe-node
+# victim. Both are pending M7.7.13 (the ChainSync client's in-future check,
+# VNODE-574): INJECTOR_LANDED=M7.7.13 judges them. A live case waits for its
+# target's slot (about 30 s to 2 min), hence the longer per-case timeout.
+[battery]
+name = "injector-live"
+compose_files = ["infra/devnet/docker-compose.yml", "infra/devnet/injector/docker-compose.injector.yml"]
+build = ["vibe-node"]
+
+[[step]]
+name = "injector-live"
+run = "infra/devnet/scripts/battery_steps/injector.sh"
+kind = "passive"
+timeout_s = 3600
+env = { INJECTOR_LIVE = "1", INJECTOR_TIMEOUT = "300" }

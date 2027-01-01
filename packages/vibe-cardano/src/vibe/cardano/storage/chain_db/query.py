@@ -86,6 +86,7 @@ __all__ = [
     "get_any_known_block_component",
     "get_block_component",
     "get_current_chain",
+    "get_current_chain_and_header_state_history",
     "get_current_chain_with_time",
     "get_chain_sel_starvation",
     "get_current_ledger",
@@ -337,6 +338,32 @@ def get_past_ledger(cdb: ChainDbEnv[Any, Any], point: PointOrOrigin) -> Any | No
 def get_header_state_history(cdb: ChainDbEnv[Any, Any]) -> Any:
     """Haskell: ``getHeaderStateHistory = LedgerDB.getHeaderStateHistory . cdbLedgerDB`` (Query.hs:187-190)."""
     return cdb.cdb_ledger_db.get_header_state_history()
+
+
+def get_current_chain_and_header_state_history(cdb: ChainDbEnv[Any, Any]) -> tuple[Any, Any]:
+    """``getCurrentChain`` and ``getHeaderStateHistory`` of one selection, as one ``atomically`` reads them.
+
+    The chain-sync client's ``findIntersection`` reads the two in one
+    transaction (ouroboros-consensus
+    ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1050-1056``),
+    so the fragment it offers and the header states it validates from are
+    always of the same selection. ``switchTo`` commits the LedgerDB and
+    writes ``cdbChain`` inside the ``cdbChain`` lock (``FollowerEnv.lock``,
+    :func:`~vibe.cardano.storage.chain_db.chain_sel.switch_to`), so both
+    reads taken under that lock see one selection; the LedgerDB's volatile
+    suffix has the length of ``getCurrentChain``
+    (:func:`~vibe.cardano.storage.chain_db.impl.mk_ledger_db_get_volatile_suffix`).
+    Only the references are read under the lock; the history is built from
+    the sequence read there, after it is released
+    (:meth:`~vibe.cardano.storage.ledger_db.v2.impl.V2LedgerDB.header_state_history_reader`).
+
+    vibe-only: Haskell has no such ChainDB function; its pair is the
+    caller's own ``atomically $ (,) <$> getCurrentChain <*> getHeaderStateHistory``.
+    """
+    with cdb.cdb_chain.lock:
+        frag = get_current_chain(cdb)
+        build = cdb.cdb_ledger_db.header_state_history_reader()
+    return frag, build()
 
 
 def open_read_only_forker_at_point(cdb: ChainDbEnv[Any, Any], target: Target) -> Any:

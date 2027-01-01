@@ -207,6 +207,10 @@ class FakeChainDB[Blk, Hdr]:
     def get_header_state_history(self) -> Any:
         return self._ledger().get_header_state_history()
 
+    def get_current_chain_and_header_state_history(self) -> tuple[Any, Any]:
+        # One thread's two reads: the fake has no concurrent selection.
+        return self.get_current_chain(), self.get_header_state_history()
+
     def alloc_in_registry_read_only_forker_at_point(
         self, target: Target, registry: Any
     ) -> GetForkerError | tuple[Any, ReadOnlyForker[Any]]:

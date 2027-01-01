@@ -11,13 +11,18 @@ NK below):
   :func:`start_block_fetch_logic`;
 * ``getFetchClientRegistry``, ``getKeepAliveRegistry``, ``getChainSyncHandles``,
   ``getChainDB`` (NK:154-196): the fields of :class:`BlockFetchKernel`;
-* ``stdBfcSaltIO`` (``Node.hs:1042-1043``): :func:`new_bfc_salt`.
+* ``stdBfcSaltIO`` (``Node.hs:1042-1043``): :func:`new_bfc_salt`;
+* the Cardano instantiation of ``initInternalState``'s block-fetch part
+  (``CardanoBlock``'s ``blockFetchSize``, chain order and punishment):
+  :func:`init_cardano_block_fetch_kernel` and :func:`cardano_chain_comparison`.
 
-m7.7.12b builds this as a library: the per-peer initiator apps
+m7.7.12b built this as a library: the per-peer initiator apps
 (:mod:`vibe.cardano.node.n2n_apps`) read it, and the tests run it end to end
-over the real ChainSel. The node starts it at the m7.7.12c cutover; m7.8.18
-then folds :class:`BlockFetchKernel` into the node-kernel record
-(:mod:`vibe.cardano.node.kernel_api`), so the names are Haskell's.
+over the real ChainSel. Since the m7.7.12c cutover the node builds it with
+:func:`init_cardano_block_fetch_kernel` and starts the decision loop with
+:func:`start_block_fetch_logic`; m7.8.18 then folds :class:`BlockFetchKernel`
+into the node-kernel record (:mod:`vibe.cardano.node.kernel_api`), so the
+names are Haskell's.
 
 Implementation module (a ``__haskell_api__`` marker belongs only on the
 contract paths); Haskell counterpart named above.
@@ -27,7 +32,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
@@ -35,7 +40,9 @@ from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     BlockFetchConsensusInterfaceImpl,
     DiffusionPipeliningSupport,
     PipeliningPunishment,
+    PraosChainComparison,
     default_chain_db_view,
+    estimate_block_size,
     mk_block_fetch_consensus_interface,
     read_fetch_mode_default,
 )
@@ -54,7 +61,7 @@ from vibe.cardano.network.blockfetch_logic import (
     block_fetch_logic,
     default_block_fetch_configuration,
 )
-from vibe.cardano.network.chainsync_client import HeaderChecks, UnvalidatedHeaderChecks
+from vibe.cardano.network.chainsync_client import HeaderChecks
 from vibe.cardano.network.chainsync_client_state import (
     ChainSyncClientHandleCollection,
     new_chain_sync_client_handle_collection,
@@ -67,7 +74,10 @@ __all__ = [
     "BLOCK_FETCH_LOGIC_THREAD",
     "BlockFetchKernel",
     "CandidatePeerTip",
+    "any_peer_idling",
+    "cardano_chain_comparison",
     "init_block_fetch_kernel",
+    "init_cardano_block_fetch_kernel",
     "max_candidate_head_block_no",
     "new_bfc_salt",
     "start_block_fetch_logic",
@@ -99,8 +109,10 @@ class BlockFetchKernel:
         block_fetch_interface: ``blockFetchInterface`` of ``InternalState``.
         security_param: ``protocolSecurityParam (configConsensus
             getTopLevelConfig)``, the chain-sync client's ``k``.
-        header_checks: the chain-sync client's ``someHeaderInFutureCheck`` and
-            header validation (m7.7.13; the stand-in validates nothing).
+        header_checks: the chain-sync client's header checks over ``cfg``,
+            ``someHeaderInFutureCheck`` and the ``ChainDbView`` (M7.7.13:
+            :class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`
+            in the node); no default.
         get_diffusion_pipelining_support: ``getDiffusionPipeliningSupport``.
     """
 
@@ -110,7 +122,7 @@ class BlockFetchKernel:
     get_chain_sync_handles: ChainSyncClientHandleCollection[Any]
     block_fetch_interface: BlockFetchConsensusInterfaceImpl
     security_param: int
-    header_checks: HeaderChecks = field(default_factory=UnvalidatedHeaderChecks)
+    header_checks: HeaderChecks
     get_diffusion_pipelining_support: DiffusionPipeliningSupport = (
         DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON
     )
@@ -132,8 +144,8 @@ def init_block_fetch_kernel(
     get_ledger_state_judgement: Callable[[Transaction], LedgerStateJudgement] = (
         lambda _tx: LedgerStateJudgement.TOO_OLD
     ),
+    header_checks: HeaderChecks,
     block_fetch_chain_db_view: BlockFetchChainDbView | None = None,
-    header_checks: HeaderChecks | None = None,
     header_matches_block: Callable[[Any, Any], bool] | None = None,
     get_header: Callable[[Any], Any] | None = None,
 ) -> BlockFetchKernel:
@@ -195,8 +207,146 @@ def init_block_fetch_kernel(
         get_chain_sync_handles=var_chain_sync_handles,
         block_fetch_interface=block_fetch_interface,
         security_param=security_param,
-        header_checks=header_checks if header_checks is not None else UnvalidatedHeaderChecks(),
+        header_checks=header_checks,
         get_diffusion_pipelining_support=pipelining,
+    )
+
+
+def cardano_chain_comparison(bcfg: Any) -> PraosChainComparison[Any, Any, Any, Any]:
+    """The weight-free ``ChainComparison`` of ``CardanoBlock`` over ``HeaderWithTime``.
+
+    ``select_view`` is ``selectView bcfg . hwtHeader`` with the hard fork
+    ``selectView`` (block number, then ``HardForkTiebreakerView``), and the
+    order is ``ChainOrder (HardForkTiebreakerView (CardanoEras c))``: the
+    era's own tiebreaker within an era, ``hardForkChainSel`` across eras,
+    under ``projectChainOrderConfig bcfg`` (each era's
+    ``shelleyVRFTiebreakerFlavor``). These are the instances ChainSel runs at
+    (:func:`vibe.cardano.consensus.hardfork.cardano.chain_sel.cardano_chain_sel_config`),
+    so the fetch decision and chain selection order candidates alike. Byron
+    headers are DEFER-LOW: their select view raises ``ByronBlockNotSupported``
+    (gap entry "Byron headers have no tiebreaker view or tentative header
+    view", ``docs/specs/gaps/consensus.md``).
+
+    Haskell: ``mkChainComparison`` / ``plausibleCandidateChain`` /
+    ``compareCandidateChains`` in ``mkBlockFetchConsensusInterface``
+    (ouroboros-consensus
+    ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/BlockFetch/ClientInterface.hs:235-293``)
+    at ``blk ~ CardanoBlock c``; ``tiebreakerView`` and
+    ``projectChainOrderConfig`` of ``BlockSupportsProtocol (HardForkBlock xs)``
+    (``Ouroboros/Consensus/HardFork/Combinator/Protocol.hs:170-183``).
+    """
+    from vibe.cardano.consensus.hardfork.cardano import chain_sel
+
+    return PraosChainComparison(
+        select_view=lambda hwt: chain_sel.select_view(bcfg, hwt.hwt_header),
+        tiebreaker_order=chain_sel.CARDANO_CHAIN_ORDER,
+        chain_order_config=chain_sel.project_chain_order_config(bcfg),
+        compare_tiebreaker=chain_sel.CARDANO_CHAIN_ORDER.compare,
+    )
+
+
+def _prefer_theirs_over_ours(bcfg: Any) -> Callable[[Any, Any], bool]:
+    """``shouldSwitch . preferAnchoredCandidate bcfg emptyPerasWeightSnapshot ourFrag theirFrag``.
+
+    The test of ``checkPreferTheirsOverOurs`` (ouroboros-consensus
+    ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1840-1862``).
+    ``ourFrag`` holds our headers and ``theirFrag`` theirs with their slot
+    times; ``preferAnchoredCandidate`` reads both through ``getHeader1``, so
+    the select view here takes either. Our and their fragments intersect by
+    construction, the precondition of ``plausibleCandidateChain``, which this
+    then equals.
+    """
+    from vibe.cardano.consensus.hardfork.cardano import chain_sel
+    from vibe.cardano.consensus.header_validation import HeaderWithTime
+
+    def get_header1(h: Any) -> Any:
+        return h.hwt_header if isinstance(h, HeaderWithTime) else h
+
+    cmp = PraosChainComparison(
+        select_view=lambda h: chain_sel.select_view(bcfg, get_header1(h)),
+        tiebreaker_order=chain_sel.CARDANO_CHAIN_ORDER,
+        chain_order_config=chain_sel.project_chain_order_config(bcfg),
+        compare_tiebreaker=chain_sel.CARDANO_CHAIN_ORDER.compare,
+    )
+    return cmp.plausible_candidate_chain
+
+
+def init_cardano_block_fetch_kernel(
+    chain_db: Any,
+    top_level_config: Any,
+    *,
+    system_start: Any,
+    system_time: Any,
+    get_current_slot: Callable[[Transaction], int | None],
+) -> BlockFetchKernel:
+    """The node's :class:`BlockFetchKernel` for ``CardanoBlock`` over its ChainDB.
+
+    :func:`init_block_fetch_kernel` with the Cardano instances the node's
+    ``mkNodeKernelArgs`` and ``initInternalState`` pick by the block type:
+
+    * ``security_param``: ``protocolSecurityParam (configConsensus cfg)``,
+      the hard fork consensus config's ``k``;
+    * ``block_fetch_size``: ``blockFetchSize = estimateBlockSize``
+      (:func:`~vibe.cardano.consensus.miniprotocol.blockfetch.client_interface.estimate_block_size`,
+      on the bare header: the interface applies ``hwtHeader`` itself);
+    * ``mk_pipelining_punishment``: ``mkForDiffusionPipelining`` of
+      ``BlockSupportsDiffusionPipelining (CardanoBlock c)``, allocated per
+      fetch client;
+    * ``chain_comparison``: :func:`cardano_chain_comparison`;
+    * ``header_checks``: the chain-sync client's header checks (M7.7.13,
+      :func:`~vibe.cardano.network.chainsync_header_checks.cardano_chain_sync_header_checks`):
+      ``chainSyncFutureCheck = realHeaderInFutureCheck defaultClockSkew
+      systemTime`` (``Node.hs:591``, ``Node.hs:1143-1144``), the hard fork
+      ``ledgerViewForecastAt`` and ``validateHeader cfg``, over the ChainDB's
+      ``getPastLedger``, ``getIsInvalidBlock``, ``getCurrentChain`` and its
+      ``cdbChain`` lock (``chain_lock``, ``readLedgerState``'s one-selection re-read), with
+      ``checkPreferTheirsOverOurs``'s ``preferAnchoredCandidate``;
+    * ``get_header``: ``getHeader`` of ``GetHeader (HardForkBlock xs)``
+      (:func:`vibe.cardano.consensus.hardfork.cardano.chain_sel.get_header`,
+      Byron blocks included);
+    * ``disconnect``: the default ``mkPunishThisThread``.
+
+    ``system_start`` is ``getSystemStart (configBlock cfg)``; ``system_time``
+    the node's ``SystemTime`` (``defaultSystemTime systemStart``, the one its
+    ``BlockchainTime`` reads, ``Node.hs:503-510``); ``get_current_slot``
+    is ``getCurrentSlot btime`` (``None`` is ``CurrentSlotUnknown``), which
+    decides between bulk sync and deadline mode. The node passes the slot of
+    its hard-fork ``BlockchainTime`` (``_start_node_threads``, since M7.3.17b).
+
+    Haskell: ``mkNodeKernelArgs`` (ouroboros-consensus
+    ``ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node.hs:910-977``)
+    and ``initInternalState`` (NK:463-532).
+    """
+    from vibe.cardano.consensus.hardfork.cardano import chain_sel
+    from vibe.cardano.network.chainsync_header_checks import cardano_chain_sync_header_checks
+    from vibe.cardano.storage.chain_db.invalid_block_punishment import (
+        mk_for_diffusion_pipelining,
+    )
+
+    bcfg = top_level_config.block
+    return init_block_fetch_kernel(
+        chain_db,
+        bcfg,
+        security_param=top_level_config.protocol.k,
+        block_fetch_size=estimate_block_size,
+        mk_pipelining_punishment=lambda _tx: mk_for_diffusion_pipelining(
+            chain_sel.CARDANO_DIFFUSION_PIPELINING
+        ),
+        chain_comparison=cardano_chain_comparison(bcfg),
+        system_start=system_start,
+        get_current_slot=get_current_slot,
+        header_checks=cardano_chain_sync_header_checks(
+            top_level_config,
+            system_time,
+            get_past_ledger=chain_db.get_past_ledger,
+            get_is_invalid_block=chain_db.get_is_invalid_block,
+            get_current_chain=chain_db.get_current_chain,
+            get_tip_point=chain_db.get_tip_point,
+            chain_lock=chain_db.chain_lock,
+            prefer_theirs=_prefer_theirs_over_ours(bcfg),
+            pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON,
+        ),
+        get_header=chain_sel.get_header,
     )
 
 
@@ -225,7 +375,8 @@ def start_block_fetch_logic(
 
     ``config`` defaults to ``defaultBlockFetchConfiguration`` with a salt
     drawn now (:func:`new_bfc_salt`), the node's ``blockFetchConfiguration``
-    (``Node.hs:981``). ``peer_hash`` is the peer type's ``Hashable``
+    as ``mkNodeKernelArgs`` sets it (``Ouroboros/Consensus/Node.hs:938-981``).
+    ``peer_hash`` is the peer type's ``Hashable``
     instance: the default is Haskell's for the node's peer type,
     ``ConnectionId SockAddr``, and hashable's ``Int`` instance for the
     tests' ``int`` peers (:func:`~vibe.cardano.network.connection_id.peer_hash_with_salt`);
@@ -264,15 +415,16 @@ def max_candidate_head_block_no(
     """The largest head block number over the current chain-sync candidates, read in ``tx``.
 
     ``ORIGIN`` when no peer has a handle or every candidate is empty at
-    genesis. It reads ``csCandidate`` of each ``ChainSyncClientHandle``
-    (``getChainSyncHandles``, NodeKernel.hs:309-364), which
-    ``viewChainSyncState`` reads for the fetch decision.
+    genesis. It reads ``csCandidate`` of each peer's ``ChainSyncState``
+    through ``getChainSyncHandles`` (NodeKernel.hs:170), as
+    ``viewChainSyncState`` does for the fetch decision.
 
     No Haskell counterpart: Haskell's forge loop reads no peer state
-    (``NodeKernel/Forge.hs:72-149``). This is the feed of the forge loop's
-    gate 1 once the legacy chain-sync callbacks, which write
-    ``peer_tip_block_no_tvar``, are deleted at the m7.7.12c cutover
-    (coordinator's decision Q5(b)). Unlike that variable it is not
+    (``forkBlockForging`` runs ``forge`` on every slot of
+    ``knownSlotWatcher``, NodeKernel.hs:539-564). It is half of the feed of
+    the forge loop's gate 1 (:class:`CandidatePeerTip`), which replaced the
+    legacy chain-sync callbacks' ``peer_tip_block_no_tvar`` at the m7.7.12c
+    cutover (coordinator's decision Q5(b)). Unlike that variable it is not
     monotonic (a disconnect drops the peer's handle), it reads the headers a
     peer has sent and not the ``Tip`` it announced, and it stays
     unauthenticated until M7.7.13 validates headers or NET-15a (VNODE-644)
@@ -288,18 +440,46 @@ def max_candidate_head_block_no(
     return best
 
 
+def any_peer_idling(handles: ChainSyncClientHandleCollection[Any], tx: Transaction) -> bool:
+    """Whether some peer's chain-sync client is idle, read in ``tx``.
+
+    ``csIdling`` of a peer's ``ChainSyncState`` (``Client/State.hs:60``) is
+    set when the client receives ``MsgAwaitReply`` (``idlingStart``) and
+    cleared when the peer sends again: the peer has sent every header it
+    has, so its candidate is its whole selected chain. vibe-only, for
+    :class:`CandidatePeerTip`.
+    """
+    return any(tx.read(h.csch_state).cs_idling for h in handles.cschc_map(tx).values())
+
+
 @dataclass(frozen=True, slots=True)
 class CandidatePeerTip:
-    """The ``peer_tip_tvar`` forge gate 1 reads, fed by :func:`max_candidate_head_block_no`.
+    """The ``peer_tip_tvar`` forge gate 1 reads: the candidates' best block, once a peer idles.
 
-    ``value`` is the gate's encoding: a block number, ``0`` when there is
-    none (``ORIGIN``), as the legacy ``peer_tip_block_no_tvar`` starts. The
-    m7.7.12c cutover passes it where the legacy variable is passed today.
+    ``value`` is the gate's encoding: ``0`` until at least one peer's
+    chain-sync client is idle (:func:`any_peer_idling`), then the largest
+    candidate head block number (:func:`max_candidate_head_block_no`), ``0``
+    for ``ORIGIN``. The gate opens when ``value > 0`` and our chain has
+    reached it. Without the idling condition, a restarted node's candidates
+    are rolled back to the intersection, about our own tip, right after
+    ``MsgIntersectFound``, so the gate could open before the peer's remaining
+    headers arrive and the node would forge on a stale tip. An idle peer has
+    sent all of its headers, so its candidate is its selected chain, as the
+    legacy ``peer_tip_block_no_tvar`` (the ``Tip`` the peer announced) was.
+    The reads are one transaction.
+
+    No Haskell counterpart (see :func:`max_candidate_head_block_no`); gap
+    entry FORGE-6, ``docs/specs/gaps/block_production.md``.
     """
 
     handles: ChainSyncClientHandleCollection[Any]
 
     @property
     def value(self) -> int:
-        bn = atomically(lambda tx: max_candidate_head_block_no(self.handles, tx))
+        def stm(tx: Transaction) -> WithOrigin[BlockNo]:
+            if not any_peer_idling(self.handles, tx):
+                return ORIGIN
+            return max_candidate_head_block_no(self.handles, tx)
+
+        bn = atomically(stm)
         return 0 if isinstance(bn, Origin) else bn

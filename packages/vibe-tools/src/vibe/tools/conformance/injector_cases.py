@@ -1,4 +1,4 @@
-"""The prepared-chain injector's cases over the M7.0.11c chain (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c).
+"""The prepared-chain injector's cases over the M7.0.11c chain (M7.3.8, M7.3.8c, M7.3.8h, M7.3.9b(b), M7.3.13c).
 
 :mod:`vibe.tools.devnet.injector` serves these to a live Haskell node and to
 vibe-node over N2N chain-sync and block-fetch. The header cases are the first blocks of the
@@ -92,7 +92,8 @@ victim back to the last shared block between them, see its docstring):
   constructor, Client.hs:2213-2218). The tip stays at block 7.
 * ``dup_header_repeat``: block 5's header sent twice (the second held until
   the first is fetched): the ChainSync client's envelope check on the
-  repeated header, ``UnexpectedBlockNo``; the tip stays at block 5.
+  repeated header, ``UnexpectedBlockNo``; the tip stays at block 5. Pending
+  M7.7.13 (see "Pending modules" below).
 * ``dup_rollback_reserve``: blocks 0-5, a rollback to block 3, then blocks 4
   and 5 again: legal, the tip stays at block 5.
 
@@ -147,6 +148,76 @@ M7.3.13c (VNODE-516), the hard-fork combinator's era checks:
   (HardFork/Combinator/Block.hs:62-71) and the block-fetch client throws
   ``BlockFetchProtocolFailureInvalidBody``.
 
+M7.3.8h (VNODE-804), header cases for the ChainSync client's checks
+(M7.7.13's devnet acceptance, VNODE-574):
+
+* ``kes_sig_bitflip``: block 5's KES signature at its full 448 bytes with
+  the first bit of its Ed25519 signature flipped, so the header decodes
+  (unlike ``kes_sig_truncated``) and Praos's KES check refuses it:
+  ``InvalidKesSignatureOCERT`` (``doValidateKESSignature``, Praos.hs:646;
+  the constructor, Praos.hs:375).
+* ``leader_value_too_big``: block 5 re-signed one slot later with its VRF
+  evaluated for that slot (``rs_slot``), a slot its pool does not lead:
+  ``VRFLeaderValueTooBig`` (``doValidateVRFSignature``, Praos.hs:600; the
+  constructor, Praos.hs:356). Haskell's e7 verdict for ``rs_slot`` at block 5
+  is that constructor (``offline_classes``).
+* ``known_invalid_header``: block 5 with its body size + 1 (``rs_body_size``,
+  which the ledger refuses: ``WrongBlockBodySizeBBODY``), then block 6
+  re-signed on top of it, its header held until block 5 is fetched. With
+  diffusion pipelining the tip of a candidate is forgiven for being invalid
+  (``invalidBlockRejector`` drops it, ChainSync/Client.hs:2120-2150), so
+  block 5 alone is no disconnect (the ``rs_body_size`` case). Block 6 is:
+  ``checkKnownInvalid`` (Client.hs:1652-1692) finds its previous hash
+  invalid, or the rejector finds block 5 below the tip, and the client
+  disconnects with ``InvalidBlock`` (traced ``"exception":"InvalidBlock
+  ..."``, ouroboros-consensus tracing/Ouroboros/Consensus/Tracing/Consensus.hs:273-276;
+  ChainDB's own ``"kind":"InvalidBlock"`` trace is not that). The case
+  expects the disconnect (``disconnect``: the injector counts the victim
+  closing its connection after the crafted header), and the judge compares
+  vibe's disconnect with Haskell's as well as the verdict and tip.
+
+Pending modules (``pending``, M7.3.8g). A case may name the module whose
+landing makes Haskell's rejection a must-pass for vibe; until the judge is
+told it landed (``judge --landed M``), a vibe adoption of what Haskell
+rejects there is ``expected-pending``, not ``fail``. The header-stage cases,
+each by where Haskell rejects and whether vibe's C2 path reaches that check:
+
+* ``dup_header_repeat``: ``pending = "M7.7.13"`` (chain-sync client header
+  validation, VNODE-574). Haskell refuses the repeated header only in the
+  ChainSync client: ``checkValid`` (Client.hs:1900-1933) runs
+  ``HeaderStateHistory.validateHeader`` (HeaderStateHistory.hs:227-247) on
+  the candidate, whose tip is already block 5, and ``validateEnvelope``
+  (HeaderValidation.hs:377-380) throws ``UnexpectedBlockNo (BlockNo 6)
+  (BlockNo 5)``; the client disconnects with ``HeaderError``. The block is
+  valid, so no ChainDB check can refuse it: ``addBlock`` ignores a block
+  already in the VolatileDB (``IgnoreBlockAlreadyInVolatileDB``,
+  ChainDB/Impl/ChainSel.hs:436-438). vibe's chain-sync client runs
+  ``UnvalidatedHeaderChecks`` until M7.7.13, so the C2 train leaves vibe
+  adopting silently (the C2 battery measured it).
+* ``rs_block_no``, ``rs_slot_parent``, ``rs_prev_hash``, ``rs_header_size``,
+  ``rs_block_size`` and the M7.3.9b(b) Praos cases: no ``pending``. Haskell
+  refuses them in the ChainSync client, but the same ``validateEnvelope``
+  and Praos checks run again when ChainSel validates the block on top of
+  its parent (the extended ledger's ``validateHeader``), and vibe's C2
+  ChainDB rejects each one there with the same verdict and tip (the
+  M7.3.8c smoke: all pass). A vibe adoption is a real disagreement.
+* ``fork_beyond_k``: no ``pending``. ``NoMoreIntersection`` comes from
+  ``checkTime``'s intersection check, which vibe's chain-sync client keeps
+  without M7.7.13 (``UnvalidatedHeaderChecks.check_time``), and ChainSel
+  never rolls back past k (the smoke: pass).
+* ``wrong_era_header``: no ``pending``. The C2 battery measured vibe
+  refusing it on the C2 path (pass), so ``--after-c2`` judges it.
+* ``kes_sig_truncated`` (``decode``): no ``pending``; the strict chain-sync
+  codec refuses it, as the smoke measured.
+* ``kes_sig_bitflip``, ``leader_value_too_big``: no ``pending``, like the
+  other Praos cases (ChainSel's ``validateHeader`` refuses them on vibe's C2
+  path too).
+* ``known_invalid_header``: ``pending = "M7.7.13"``. No ChainDB check
+  disconnects a peer; vibe's ChainDB refuses block 6 (its parent is invalid)
+  and keeps block 4, but only the ChainSync client's ``checkKnownInvalid``
+  and ``invalidBlockRejector`` drop the connection, which is what the case
+  judges.
+
 ``python -m vibe.tools.conformance.injector_cases`` writes
 ``tests/conformance/vectors/injector/cases.json``; ``--check`` rebuilds it
 and compares. Test tooling only: nothing here is on the live path.
@@ -198,6 +269,7 @@ _MODULE_3_8C = ("M7.3.8c", ["VNODE-645"])
 _MODULE_3_5 = ("M7.3.5", ["CPH-3", "VNODE-554"])
 _MODULE_3_13C = ("M7.3.13c", ["VNODE-516"])
 _MODULE_7_7_9 = ("M7.7.9", ["VNODE-679"])
+_MODULE_3_8H = ("M7.3.8h", ["VNODE-804", "VNODE-574"])
 
 HV = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs"
 EC = "ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/EnvelopeChecks.hs"
@@ -209,6 +281,10 @@ BFC = "ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs"
 BBODY = "eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Bbody.hs"
 AVF = "eras/alonzo/impl/src/Cardano/Ledger/Alonzo/BlockBody/Internal.hs:277-291 alignedValidFlags"
 CSC = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs"
+HSH = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderStateHistory.hs"
+#: The module whose landing makes a ChainSync-client-only rejection must-pass:
+#: M7.7.13, chain-sync client header validation (VNODE-574).
+_PENDING_CHAIN_SYNC_HEADERS = "M7.7.13"
 CHAINSEL = "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs"
 HFC_LEDGER = (
     "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Ledger.hs"
@@ -368,6 +444,23 @@ def kes_truncated(chain: R.ResignChain, index: int) -> Crafted:
     return Crafted(raw, b.header_offset, len(new), False)
 
 
+def kes_bitflip(chain: R.ResignChain, index: int) -> Crafted:
+    """Block ``index`` with the first bit of its KES signature flipped (448 bytes, well-formed).
+
+    The flipped bit is in the innermost Ed25519 signature (the Sum KES
+    signature's first 64 bytes), so the signature still decodes and only
+    its verification fails.
+    """
+    b = chain.blocks[index]
+    h = b.header
+    sig_at = len(h) - KES_SIGNATURE_SIZE
+    if h[sig_at - 3 : sig_at] != b"\x59\x01\xc0":
+        raise ValueError(f"block {index}: no 448-byte KES signature at the header's end")
+    new = h[:sig_at] + bytes([h[sig_at] ^ 0x80]) + h[sig_at + 1 :]
+    raw = R.replace_header(b.raw, b.header_offset, b.header_size, new)
+    return Crafted(raw, b.header_offset, len(new), False)
+
+
 def header_size_pad(chain: R.ResignChain, index: int, max_bh: int) -> int:
     """The VRF-output padding that makes block ``index``'s header just over ``max_bh`` bytes."""
     pad = max_bh + 1 - chain.blocks[index].header_size
@@ -498,12 +591,16 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
         phases: list[list[int]] | None = None,
         holds: list[list[int]] | None = None,
         tip: int | None = None,
+        pending: str = "",
+        disconnect: str = "",
     ) -> None:
         expect: dict[str, Any] = {"verdict": verdict}
         if verdict in ("reject", "observe") and (stage or needles):
             expect.update(stage=stage, needles=list(needles))
         if tip is not None:
             expect["tip"] = tip
+        if disconnect:
+            expect["disconnect"] = disconnect
         row: dict[str, Any] = {
             "name": name,
             "module": mod[0],
@@ -518,6 +615,8 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
             row["phases"] = phases
         if holds:
             row["holds"] = holds
+        if pending:
+            row["pending"] = pending
         cases.append(row)
 
     def mut(kind: str) -> Callable[[R.Forge, R.MutationContext], R.Forge]:
@@ -603,6 +702,27 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
             [resigned(chain, t, mut(kind), valid=False)], "reject", where,
             "header", (needle,))  # fmt: skip
 
+    # -- M7.3.8h: the ChainSync client's checks (M7.7.13's acceptance) -------
+    add("kes_sig_bitflip", _MODULE_3_8H,
+        "the KES signature at full length, the first bit of its Ed25519 signature flipped", t,
+        [kes_bitflip(chain, t)], "reject", f"{PRAOS}:646 doValidateKESSignature", "header",
+        ("InvalidKesSignatureOCERT",))  # fmt: skip
+    add("leader_value_too_big", _MODULE_3_8H,
+        R.MUTATIONS["rs_slot"].what + ": a slot the pool does not lead", t,
+        [resigned(chain, t, mut("rs_slot"), valid=False)], "reject",
+        f"{PRAOS}:600 doValidateVRFSignature (checkLeaderNatValue)", "header",
+        ("VRFLeaderValueTooBig",))  # fmt: skip
+    bad5 = resigned(chain, t, mut("rs_body_size"), valid=False)
+    on_bad = resigned(chain, t + 1, None, valid=False, prev_hash=bad5.hash)
+    exc = '"exception":"InvalidBlock'
+    add("known_invalid_header", _MODULE_3_8H,
+        f"block {t} with its body size + 1 (the ledger refuses it), then block {t + 1} "
+        f"re-signed on top of it, held until block {t} is fetched: the victim drops the "
+        "connection", t, [bad5, on_bad], "reject",
+        f"{CSC}:1652-1692 checkKnownInvalid, 2103-2150 invalidBlockRejector (InvalidBlock)",
+        "header", (exc, "WrongBlockBodySizeBBODY"), holds=[[0, t + 1]],
+        pending=_PENDING_CHAIN_SYNC_HEADERS, disconnect=exc)  # fmt: skip
+
     # -- M7.3.8c: prepared chains (forks, duplicates, an invalid ledger block) --
     # Pool indices below: the genuine prefix first (0 .. prefix-1), then the
     # case's own blocks in order. k (securityParam) is 5.
@@ -632,9 +752,16 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
         f"a rollback of {deep} blocks, past k = {k}; the victim keeps block {deep}",
         deep + 1, b1, "reject", nmi, "header", ("NoMoreIntersection",),
         phases=[a7, [0, *range(deep + 1, deep + 1 + len(b1))]], tip=deep)  # fmt: skip
+    # Pending M7.7.13 (VNODE-574): only the ChainSync client's checkValid
+    # (Client.hs:1900-1933, validateEnvelope on the candidate) refuses the
+    # repeat; ChainSel ignores a block already in the VolatileDB
+    # (ChainSel.hs:436-438). See "Pending modules" in the module docstring.
     add("dup_header_repeat", _MODULE_3_8C,
-        f"blocks 0-{t}, then block {t}'s header again", t + 1, [], "reject", env, "header",
-        ("UnexpectedBlockNo",), phases=[[*a5, t]], holds=[[0, t + 1]], tip=t)  # fmt: skip
+        f"blocks 0-{t}, then block {t}'s header again", t + 1, [], "reject",
+        f"{CSC}:1900-1933 checkValid; {HSH}:227-247 validateHeader; {HV}:377-380 "
+        "validateEnvelope", "header",
+        ("UnexpectedBlockNo",), phases=[[*a5, t]], holds=[[0, t + 1]], tip=t,
+        pending=_PENDING_CHAIN_SYNC_HEADERS)  # fmt: skip
     add("dup_rollback_reserve", _MODULE_3_8C,
         f"blocks 0-{t}, a rollback to block 3, then blocks 4-{t} served again: nothing changes",
         t + 1, [], "accept", cs, phases=[a5, a5[:4], a5], tip=t)  # fmt: skip
@@ -730,9 +857,10 @@ def build(chain_dir: Path = CHAIN, foreign: Path = FOREIGN_BODY) -> dict[str, An
 
     return {
         "what": (
-            "the crafted-header injector's cases (M7.3.8, M7.3.9b(b)): the first blocks of the "
-            "M7.0.11c re-signing chain, then each case's crafted blocks, re-signed with the "
-            "chain's throwaway pool keys"
+            "the prepared-chain injector's cases (M7.3.8c; M7.3.8, M7.3.8h, M7.3.9b(b), "
+            "M7.3.13c, M7.3.5): the first blocks of the M7.0.11c re-signing chain, then each case's "
+            "crafted blocks, re-signed with the chain's throwaway pool keys; a case's pending "
+            "names the module whose landing makes its rejection must-pass for vibe"
         ),
         "generator": "python -m vibe.tools.conformance.injector_cases",
         "fixture": str(chain_dir.relative_to(REPO)),

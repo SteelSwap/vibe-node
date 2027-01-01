@@ -1,4 +1,4 @@
-"""The node's mempool: failing closed, and its wiring into N2N and N2C (m7.8.7c, m7.8.7d).
+"""The node's mempool wiring into N2N and N2C (m7.8.7c, m7.8.7d, M7.8.9), over a stand-in ledger.
 
 Haskell expectations, with their sources (ouroboros-consensus 88ae3dbc under
 ``vendor/ouroboros-consensus/``; ``Update.hs``, ``Common.hs`` and ``Init.hs``
@@ -19,10 +19,12 @@ are ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Mempool/``
   ``localTxSubmissionServer`` (``MiniProtocol/LocalTxSubmission/Server.hs:30-36``);
 * ``Network/NodeToNode.hs:364-374`` (the V1 inbound's reader and writer).
 
-The fail-closed verdict (every transaction rejected) is Elder's decision on
-VNODE-551 until M7.8.9 (``docs/specs/gaps/mempool.md``); a test-only
-instance that accepts every tx stands in for the ledger where a test needs a
-tx in the mempool.
+The ledger is the shared stand-in (``vibe.cardano.testing.fakes.mempool_ledger``):
+a fixed tip and instances that either refuse every tx with a per-transaction
+``MempoolFailClosed`` (no N2C reply) or accept every tx. The node's own mempool
+over the ChainDB and the real Conway rules is tested in
+``tests/network/n2c/test_local_tx_submission_live.py`` and the tx differentials;
+here the wiring is what is checked.
 """
 
 from __future__ import annotations
@@ -61,6 +63,14 @@ from vibe.cardano.network.txsubmission.cardano_codec import (
 from vibe.cardano.network.txsubmission.mempool import map_tx_submission_mempool_reader
 from vibe.cardano.node.kernel_api import get_mempool_reader, get_mempool_writer
 from vibe.cardano.serialization.gentx import GenTx, decode_gentxid, encode_gentx
+from vibe.cardano.testing.fakes.mempool_ledger import (
+    STAND_IN_REFUSAL,
+    FixedTipLedger,
+    FixedTipLedgerState,
+    StandInCardanoMempoolInstances,
+    StandInMempoolConfig,
+    open_stand_in_mempool,
+)
 from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.runner import ProtocolRunner
 from vibe.core.resource_registry import ExceptionInLinkedThread, ResourceRegistry, with_registry
@@ -112,7 +122,7 @@ def _wait(pred: Any, timeout: float = 10.0) -> None:
 
 
 # --------------------------------------------------------------------------
-# Failing closed
+# A ledger that refuses every tx (the per-transaction MempoolFailClosed)
 # --------------------------------------------------------------------------
 
 
@@ -138,22 +148,22 @@ def _snapshot(mp: MempoolImpl) -> Any:
     return atomically(mp.get_snapshot)
 
 
-def test_fail_closed_mempool_rejects_every_tx_and_admits_none() -> None:
+def test_refusing_ledger_rejects_every_tx_and_admits_none() -> None:
     """Every golden and every devnet submission, remote or local: ``MempoolTxRejected``, snapshot empty."""
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         for tx in _all_txs():
             for who in (REMOTE, LOCAL):
                 result = mp.add_tx(who, tx)
                 assert isinstance(result, MempoolTxRejected)
-                assert result.tx is tx and result.err is nl.FAIL_CLOSED
+                assert result.tx is tx and result.err is STAND_IN_REFUSAL
         snap = _snapshot(mp)
         assert snap.snapshot_txs == []
         assert not any(snap.snapshot_has_tx(INST.tx_id(tx)) for tx in _all_txs())
         assert snap.snapshot_mempool_size.ms_num_txs == 0
 
 
-def test_fail_closed_n2n_writer_rejects_and_the_inbound_keeps_going() -> None:
+def test_n2n_writer_rejects_and_the_inbound_keeps_going() -> None:
     """N2N: the V1 inbound pulls every tx, the writer rejects them all, the session ends cleanly at ``MsgDone``.
 
     ``mempoolAddTxs`` answers ``(accepted, [(txid, ())])`` (NodeKernel.hs:611-634);
@@ -217,7 +227,7 @@ def test_fail_closed_n2n_writer_rejects_and_the_inbound_keeps_going() -> None:
         return traces, err
 
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         traces, err = asyncio.run(main(reg, mp))
         assert err is None
         added = [t for t in traces if isinstance(t, v1.TraceTxInboundAddedToMempool)]
@@ -229,11 +239,11 @@ def test_fail_closed_n2n_writer_rejects_and_the_inbound_keeps_going() -> None:
         assert _snapshot(mp).snapshot_txs == []
 
 
-def test_fail_closed_local_submission_sends_no_reply() -> None:
-    """N2C: the fail-closed refusal is never put on the wire; each run ends with no reply, nothing is admitted.
+def test_per_tx_refusal_local_submission_sends_no_reply() -> None:
+    """N2C: the per-transaction refusal is never put on the wire; each run ends with no reply, nothing is admitted.
 
     ``addLocalTxs`` answers ``MempoolTxRejected`` (LocalTxSubmission/Server.hs:30-36),
-    but the node cannot state Haskell's ``ApplyTxErr`` for it, so
+    but for a ``MempoolFailClosed`` the node cannot state Haskell's ``ApplyTxErr``, so
     ``run_local_tx_submission_server`` (``aTxSubmissionServer``,
     NodeToClient.hs:455-465) raises ``MempoolFailClosedNoReply`` and the mux
     closes the connection (m7.8.10b; docs/specs/gaps/mempool.md). The codec is
@@ -264,7 +274,7 @@ def test_fail_closed_local_submission_sends_no_reply() -> None:
         return [await one(mp, tx) for tx in _shelley_based_txs()]
 
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         results = asyncio.run(main(mp))
         assert _snapshot(mp).snapshot_txs == []
     assert len(results) == len(_shelley_based_txs()) == 10
@@ -274,26 +284,8 @@ def test_fail_closed_local_submission_sends_no_reply() -> None:
 
 
 # --------------------------------------------------------------------------
-# With a tx in the mempool: a test-only instance that accepts every tx
+# With a tx in the mempool: a stand-in ledger that accepts every tx
 # --------------------------------------------------------------------------
-
-
-class _AcceptingCardanoMempool(nl.FailClosedCardanoMempool):
-    """Test-only: every tx is valid, measured by its wire size (stands in for the M7.8.9 ledger)."""
-
-    def apply_tx(self, cfg: Any, wti: Any, slot: int, tx: Any, st: Any) -> tuple[Any, Any]:
-        return st, tx
-
-    def tx_measure_phase1(self, cfg: Any, st: Any, tx: Any) -> Any:
-        return AlonzoMeasure(ByteSize32(nl.tx_wire_size(tx)), ExUnitsNatural(0, 0))
-
-    def tx_measure_phase2(self, cfg: Any, st: Any, tx: Any) -> Any:
-        return RefScriptSize.zero()
-
-    def reapply_txs(self, cfg: Any, slot: int, txs: Any, st: Any) -> Any:
-        from vibe.cardano.consensus.ledger.supports_mempool import ReapplyTxsResult
-
-        return ReapplyTxsResult((), tuple(txs), st)
 
 
 _UNIT = TxMeasure(
@@ -303,10 +295,10 @@ _UNIT = TxMeasure(
 
 def _accepting_mempool(reg: ResourceRegistry) -> MempoolImpl:
     return open_mempool(
-        _AcceptingCardanoMempool(),
+        StandInCardanoMempoolInstances(accept=True),
         reg,
-        nl.InterimNodeLedger().interface,
-        nl.NodeMempoolConfig(_UNIT),
+        FixedTipLedger().interface,
+        StandInMempoolConfig(_UNIT),
         NoMempoolCapacityBytesOverride(),
         None,
         lambda _ev: None,
@@ -330,7 +322,7 @@ class _LtmClient:
             ltm_server.local_tx_monitor_server_peer(
                 ltm_codec.default_codec_local_tx_monitor(CARDANO_NODE_TO_CLIENT_VERSION_19),
                 _End(self.s2c, self.c2s),
-                ltm_cserver.local_tx_monitor_server(mp, reg, nl.FailClosedCardanoMempool()),
+                ltm_cserver.local_tx_monitor_server(mp, reg, StandInCardanoMempoolInstances()),
             )
         )
 
@@ -497,28 +489,28 @@ def test_tx_monitor_acquire_waits_off_the_loop_while_the_state_is_held() -> None
         return reply, ticks
 
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         reply, ticks = asyncio.run(main(reg, mp))
     assert (reply, ticks) == (b"\x82\x02\x00", 20)
 
 
 # --------------------------------------------------------------------------
-# The sync watcher over the interim ledger
+# The sync watcher over a fixed-tip ledger
 # --------------------------------------------------------------------------
 
 
 def test_watcher_follows_the_ledger_tip() -> None:
     """``forkSyncStateOnTipPointChange`` (Init.hs:54-82): a linked watcher; the slot is ``succ`` of the tip slot."""
     events: list[Any] = []
-    ledger = nl.InterimNodeLedger()
+    ledger = FixedTipLedger()
     with with_registry() as reg:
-        mp, got_ledger = nl.open_node_mempool(reg, interim_ledger=ledger, tracer=events.append)
+        mp, got_ledger = open_stand_in_mempool(reg, ledger=ledger, tracer=events.append)
         assert got_ledger is ledger
         assert SYNC_WATCHER_LABEL in {t.name for t in threading.enumerate()}
         _wait(lambda: sum(isinstance(e, TraceMempoolSynced) for e in events) >= 2)
         assert _snapshot(mp).snapshot_slot_no == 0  # Origin: minimumPossibleSlotNo
         tip = Point(1358, b"\xd8" * 32)
-        atomically(lambda t: t.write(ledger.var, nl.NodeMempoolLedgerState(tip)))
+        atomically(lambda t: t.write(ledger.var, FixedTipLedgerState(tip)))
         _wait(lambda: _snapshot(mp).snapshot_slot_no == 1359)
         _wait(lambda: sum(isinstance(e, TraceMempoolSynced) for e in events) >= 4)
         n = len(events)
@@ -529,10 +521,10 @@ def test_watcher_follows_the_ledger_tip() -> None:
 
 def test_watcher_failure_takes_the_registry_owner_down() -> None:
     """``forkLinkedWatcher``: the watcher is linked, so its exception reaches the node (Init.hs:66-67)."""
-    ledger = nl.InterimNodeLedger()
+    ledger = FixedTipLedger()
     with pytest.raises(ExceptionInLinkedThread) as info:
         with with_registry() as reg:
-            nl.open_node_mempool(reg, interim_ledger=ledger)
+            open_stand_in_mempool(reg, ledger=ledger)
             atomically(lambda t: t.write(ledger.var, object()))  # get_tip fails on it
             time.sleep(5)
     assert info.value.label == SYNC_WATCHER_LABEL  # type: ignore[attr-defined]
@@ -584,7 +576,7 @@ def test_bundle_hands_the_inbound_the_node_reader_and_writer(
         await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 10)
 
     with with_registry() as reg:
-        mp, _ = nl.open_node_mempool(reg)
+        mp, _ = open_stand_in_mempool(reg)
         asyncio.run(main(mp))
     assert seen["accepted"] == ([], [(INST.tx_id(_gentx("Conway")), ())])
     assert seen["has"] is False
@@ -593,15 +585,20 @@ def test_bundle_hands_the_inbound_the_node_reader_and_writer(
 
 
 def test_node_no_longer_imports_the_legacy_mempool() -> None:
-    """``run.py`` opens the M7 mempool; the pre-M7 module and ``LedgerTxValidator`` are gone from the node."""
+    """``run.py`` opens the M7 mempool over the ChainDB; the pre-M7 modules and ``LedgerTxValidator`` are gone.
+
+    The structural check (an AST check of the call) is the C2 gate,
+    ``test_gate_node_mempool_over_the_chain_db``.
+    """
     import vibe.cardano.node.run as run
 
     src = Path(run.__file__).read_text()
     assert "mempool.mempool" not in src and "LedgerTxValidator" not in src
-    assert "open_node_mempool(threads.registry" in src
+    assert "chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db)" in src
     mempool_pkg = Path(run.__file__).parents[1] / "mempool"
     assert not (mempool_pkg / "mempool.py").exists()
     assert not (mempool_pkg / "types.py").exists()
+    assert not (mempool_pkg / "validator.py").exists()
 
 
 class _End:

@@ -6,8 +6,9 @@ and ``ChainDB.API.Types.InvalidBlockPunishment``. Plan module 6.1 (M7 rework §2
 The ``ChainDB`` record is copied field by field, in Haskell order, names in
 ``snake_case`` (``addBlockAsync`` → ``add_block_async``). The Peras fields
 (``getPerasWeightSnapshot`` … ``getTimeResolutionContextHandle``,
-API.hs:454-500) are NEW (plan §7.2) and absent; LoE (``GetLoEFragment``) is
-NEW too. ``Follower`` and ``ChainType`` live in
+API.hs:454-500) are NEW (plan §7.2) and absent. The Limit on Eagerness types
+(``LoE``, ``GetLoEFragment``) are here since M7.6.10 (Genesis mode,
+docs/development/genesis-mode.md). ``Follower`` and ``ChainType`` live in
 :mod:`~vibe.cardano.storage.chain_db.follower`, ``Iterator`` and
 ``UnknownRange`` in :mod:`~vibe.cardano.storage.chain_db.iterator`.
 
@@ -37,7 +38,6 @@ Implementation: plan modules 6.5 (followers, iterators), 6.6 (ChainSel,
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -83,10 +83,14 @@ __all__ = [
     "ClosedDBError",
     "ClosedFollowerError",
     "FailedToAddBlock",
+    "GetLoEFragment",
     "InvalidBlockPunishment",
     "InvalidIteratorRange",
     "Invalidity",
     "LgrDbFailure",
+    "LoE",
+    "LoEDisabled",
+    "LoEEnabled",
     "PeerSentAnInvalidBlockException",
     "SuccesfullyAddedBlock",
     "WithPoint",
@@ -183,26 +187,32 @@ class PeerSentAnInvalidBlockException(Exception):
 def mk_punish_this_thread() -> InvalidBlockPunishment:
     """A punishment that kills the calling (peer) thread.
 
-    The calling thread's id is taken now (``myThreadId``); enacting throws a
+    The calling thread is taken now (``myThreadId``); enacting throws a
     new :class:`PeerSentAnInvalidBlockException` to that thread
     (``throwTo``), whichever thread enacts it (the chain-selection thread).
     The throw is the resource registry's asynchronous exception
     (``vibe.core.resource_registry``, m7.8.16): it honours that module's
-    masks, a throw to a thread that has ended does nothing, and a throw to
-    the calling thread itself raises at once, as in GHC. The whole thread is
-    the target, as Haskell's peer threads are; a caller on an asyncio event
-    loop shared with other peers must therefore run its block fetch client in
-    a thread of its own.
+    masks, and a throw to the calling thread itself raises at once, as in
+    GHC. The handle pins the thread, not its OS ident
+    (``vibe.core.resource_registry.ThreadId``, M7.7.12f core-A): a throw
+    after the thread has ended does nothing, as GHC's ``throwTo`` to a
+    finished thread, even when CPython has given the ident to a new thread
+    by then (survey row 1). The caller must be a registry thread, as the
+    node's block fetch client is (``my_thread_id`` raises
+    ``AssertionError`` otherwise). The whole thread is the target, as
+    Haskell's peer threads are; a caller on an asyncio event loop shared
+    with other peers must therefore run its block fetch client in a thread
+    of its own.
 
     Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.Types.InvalidBlockPunishment.mkPunishThisThread`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API/Types/InvalidBlockPunishment.hs:48-53).
     """
-    tid = threading.get_ident()
+    # Lazy: a contract imports only the standard library and contracts at import time.
+    from vibe.core.resource_registry import my_thread_id
+
+    tid = my_thread_id()
 
     async def _enact(_invalidity: Invalidity) -> None:
-        # Lazy: a contract imports only the standard library and contracts at import time.
-        from vibe.core.resource_registry import _throw_to
-
-        _throw_to(tid, PeerSentAnInvalidBlockException())
+        tid.throw_to(PeerSentAnInvalidBlockException())
 
     return _Punishment(_enact)
 
@@ -268,6 +278,49 @@ class ChainSelectionPromise(Protocol):
     async def wait_chain_selection_promise(self) -> None:
         """Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.waitChainSelectionPromise`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:622-627)."""
         ...
+
+
+# --- The Limit on Eagerness (M7.6.10) -----------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class LoEDisabled:
+    """The LoE is off: chain selection does not hold the selection back.
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.LoEDisabled``, a constructor of ``data LoE a`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:1141-1147).
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class LoEEnabled[A]:
+    """The LoE is on, with its value (the LoE fragment, or ``None`` for ``LoE ()``).
+
+    Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.LoEEnabled``, a constructor of ``data LoE a`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:1141-1147).
+    """
+
+    value: A
+
+
+type LoE[A] = LoEDisabled | LoEEnabled[A]
+"""Whether the Limit on Eagerness is on, and its value: isomorphic to ``Maybe a``.
+
+The LoE tip is the youngest header on every candidate fragment; the LoE keeps
+the selection on the LoE tip's chain and at most ``k`` blocks past it. The
+Genesis Density Disconnector resolves the stalls it causes.
+
+Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.LoE`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:1141-1147).
+"""
+
+#: ``LoEDisabled``, the one value; ``defaultSpecificArgs`` (Args.hs:126-139) makes it the default.
+LOE_DISABLED = LoEDisabled()
+
+type GetLoEFragment[H] = Callable[[], LoE[AnchoredFragment[HeaderWithTime[H]]]]
+"""The action that reads the current LoE fragment, anchored at a recent immutable point.
+
+Python shape: a function the chain-selection thread calls; it must not block.
+
+Haskell: ``Ouroboros.Consensus.Storage.ChainDB.API.GetLoEFragment`` (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/API.hs:1149-1152).
+"""
 
 
 @dataclass(frozen=True, slots=True)

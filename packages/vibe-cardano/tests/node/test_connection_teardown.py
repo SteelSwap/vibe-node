@@ -17,6 +17,11 @@ Before m7.7.3's fix, vibe logged the failure and ended only that
 mini-protocol: the bearer, keep-alive and the other protocols ran on, and a
 chain-sync client that timed out left the node with a live connection and
 no chain-sync.
+
+Since m7.7.12c the outbound initiators are the M7 apps under the per-connection
+runner: a client's time limit tearing its connection down is tested in
+``test_n2n_apps.py`` and ``test_n2n_connection.py``; here the responder side
+and the static-peer connector's wait on the connection.
 """
 
 from __future__ import annotations
@@ -25,11 +30,9 @@ import asyncio
 
 import pytest
 
-from vibe.cardano.network import chainsync_protocol as csp
-from vibe.cardano.network.chainsync import ORIGIN, Point, Tip, encode_intersect_found
 from vibe.cardano.network.keepalive import KEEP_ALIVE_PROTOCOL_ID
 from vibe.cardano.network.txsubmission.codec import TX_SUBMISSION_N2N_ID
-from vibe.cardano.node import inbound_server, peer_manager
+from vibe.cardano.node import inbound_server, static_peers
 from vibe.cardano.node.miniprotocol_bundle import (
     launch_initiator_bundle,
     launch_responder_bundle,
@@ -45,7 +48,6 @@ from vibe.core.protocols.limits import (
 
 pytestmark = pytest.mark.unit
 
-TIP = Tip(point=Point(slot=10, hash=b"\x11" * 32), block_number=5)
 GEN_TX_ID = bytes.fromhex("82065820") + bytes(range(32))  # GenTxId_Conway golden shape
 
 
@@ -89,23 +91,6 @@ async def test_a_clean_or_closing_exit_does_not(coro) -> None:
     assert not failed.is_set()
 
 
-async def test_chain_sync_client_timeout_fails_the_connection(monkeypatch) -> None:
-    """The chain-sync client's 10 s StNext StCanAwait limit, as peer_manager runs it."""
-    monkeypatch.setattr(csp, "SHORT_WAIT", 0.05)
-    ch = MiniProtocolChannel(protocol_id=2, is_initiator=True)
-    _feed(ch, encode_intersect_found(ORIGIN, TIP))
-
-    async def _noop(*_a) -> None:
-        pass
-
-    failed = asyncio.Event()
-    run = csp.run_chain_sync(ch, [ORIGIN], _noop, _noop)
-    await asyncio.wait_for(
-        run_miniprotocol(run, "chain-sync", "peer", role="Initiator", failed=failed), 5
-    )
-    assert failed.is_set()
-
-
 def _channels(is_initiator: bool) -> dict[int, MiniProtocolChannel]:
     return {
         p: MiniProtocolChannel(protocol_id=p, is_initiator=is_initiator)
@@ -145,9 +130,14 @@ async def test_responder_size_limit_fails_the_connection() -> None:
 
 
 async def test_initiator_decoder_failure_fails_the_connection() -> None:
-    """A wrong key in tx-submission StIdle (waitForever) fails at once."""
+    """A wrong key in keep-alive's ``StServer`` fails at once.
+
+    The inbound duplex connection's initiator bundle runs the keep-alive client
+    only (its tx-submission client runs on the connections vibe dials since
+    M7.7.11b); the client pings at once, then reads the bad reply.
+    """
     channels = _channels(is_initiator=True)
-    _feed(channels[TX_SUBMISSION_N2N_ID], b"\x82\x05")
+    _feed(channels[KEEP_ALIVE_PROTOCOL_ID], b"\x82\x05")
     failed = asyncio.Event()
     tasks = await launch_initiator_bundle(channels, asyncio.Event(), peer_info="t", failed=failed)
     try:
@@ -170,23 +160,38 @@ async def test_inbound_connection_ends_when_a_miniprotocol_fails() -> None:
     mux_task.cancel()
 
 
-async def test_outbound_connection_ends_when_a_miniprotocol_fails() -> None:
-    """``peer_manager``'s loop stops waiting on the mux; it then disconnects
-    and reconnects with its backoff.
+async def test_outbound_connection_ends_when_a_responder_fails() -> None:
+    """The static-peer connector stops waiting on the connection when a responder fails;
+    it then closes the mux (which ends the initiator side) and redials with its delay.
     """
     mux_task = asyncio.create_task(asyncio.sleep(3600))
     failed = asyncio.Event()
-    waiter = asyncio.create_task(peer_manager._wait_mux_or_failure(mux_task, failed))
+    waiter = asyncio.create_task(
+        static_peers._wait_connection_end(asyncio.Event(), mux_task, failed)
+    )
     await asyncio.sleep(0)
     assert not waiter.done()
     failed.set()
-    assert await asyncio.wait_for(waiter, 2) is False
+    assert await asyncio.wait_for(waiter, 2) is static_peers._ConnectionEnd.FAILED
     mux_task.cancel()
 
 
-async def test_outbound_mux_end_is_still_seen() -> None:
+async def test_outbound_mux_end_and_runner_end_are_seen() -> None:
+    """The mux's end (its exception stays on the task) and the runner's end each end the wait."""
+
     async def _mux() -> None:
         raise MuxClosedError("bearer closed")
 
+    mux_task = asyncio.create_task(_mux())
+    end = await static_peers._wait_connection_end(asyncio.Event(), mux_task, asyncio.Event())
+    assert end is static_peers._ConnectionEnd.MUX
     with pytest.raises(MuxClosedError):
-        await peer_manager._wait_mux_or_failure(asyncio.create_task(_mux()), asyncio.Event())
+        mux_task.result()
+    done = asyncio.Event()
+    done.set()
+    idle = asyncio.create_task(asyncio.sleep(3600))
+    assert (
+        await static_peers._wait_connection_end(done, idle, asyncio.Event())
+        is static_peers._ConnectionEnd.RUNNER
+    )
+    idle.cancel()

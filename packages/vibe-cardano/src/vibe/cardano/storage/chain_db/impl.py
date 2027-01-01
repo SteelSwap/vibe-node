@@ -34,8 +34,11 @@ no LoE or Peras fields"):
 * ``runWithTempRegistry`` tracks only the LedgerDB's resources (Impl.hs
   :186-190): a failure after the LedgerDB opened closes it.
 * Peras (``PerasCertDB``, ``PerasVoteDB`` and every ``*Peras*`` field of
-  the record) and the LoE are absent (plan §7.2); ``chain_sel_async``
-  (``ChainSelReprocessLoEBlocks``) exists only for the LoE and raises.
+  the record) is absent (plan §7.2). The LoE is in (M7.6.10): ``cdbsLoE`` is
+  run once before initial chain selection, which gets only its shape
+  (Impl.hs:219-230), the action becomes ``cdbLoE`` (Impl.hs:282), and
+  ``chain_sel_async`` queues a ``ChainSelReprocessLoEBlocks``
+  (``triggerChainSelectionAsync``, Impl.hs:296).
 * ``intTryTakeSnapshot`` (m7.6.7c) is the LedgerDB's ``tryTakeSnapshot``
   then ``tryServeSnapshotRequestNow`` (Impl.hs:354-359).
 """
@@ -58,7 +61,13 @@ from vibe.cardano.network.blockfetch.consensus_interface import Fingerprint, Wit
 from vibe.cardano.storage.chain_db import background as Background
 from vibe.cardano.storage.chain_db import chain_sel as ChainSel
 from vibe.cardano.storage.chain_db import query as Query
-from vibe.cardano.storage.chain_db.api import AddBlockPromise, InvalidBlockPunishment
+from vibe.cardano.storage.chain_db.api import (
+    AddBlockPromise,
+    ChainSelectionPromise,
+    InvalidBlockPunishment,
+    LoEDisabled,
+    LoEEnabled,
+)
 from vibe.cardano.storage.chain_db.args import ChainDbArgs
 from vibe.cardano.storage.chain_db.chain_sel_types import (
     InitChainSelTraceEvent,
@@ -231,9 +240,18 @@ def open_db_internal(
             tracer(InitChainSelTraceEvent(ev))
 
         init_chain_sel_tracer(StartedInitChainSelection())
+        # ``initialLoE <- Args.cdbsLoE cdbSpecificArgs`` (Impl.hs:219), passed
+        # as ``void initialLoE`` (Impl.hs:229): only whether it is enabled.
+        initial_loe = specific.loe()
         chain = _run_to_completion(
             ChainSel.initial_chain_selection(
-                immutable_db, volatile_db, lgr_db, init_chain_sel_tracer, cfg, var_invalid
+                immutable_db,
+                volatile_db,
+                lgr_db,
+                init_chain_sel_tracer,
+                cfg,
+                var_invalid,
+                initial_loe if isinstance(initial_loe, LoEDisabled) else LoEEnabled(None),
             )
         )
         init_chain_sel_tracer(InitialChainSelected())
@@ -422,12 +440,9 @@ class ChainDbRecord:
         """``addBlockAsync = getEnv2 h ChainSel.addBlockAsync``."""
         return await get_env(self.handle, ChainSel.add_block_async, punish, blk)
 
-    async def chain_sel_async(self) -> Any:
-        """``chainSelAsync``: ``ChainSelReprocessLoEBlocks`` exists only for the LoE (NEW, plan §7.2)."""
-        self._get_env()
-        raise NotImplementedError(
-            "chainSelAsync: the Limit on Eagerness is not ported (plan §7.2)"
-        )
+    async def chain_sel_async(self) -> ChainSelectionPromise:
+        """``chainSelAsync = getEnv h ChainSel.triggerChainSelectionAsync`` (Impl.hs:296)."""
+        return await get_env(self.handle, ChainSel.trigger_chain_selection_async)
 
     def get_current_chain(self, tx: stm.Transaction | None = None) -> AnchoredFragment[Any]:
         """``getCurrentChain = getEnvSTM h Query.getCurrentChain``; inside ``tx`` when given (m7.6.9c)."""
@@ -454,6 +469,24 @@ class ChainDbRecord:
     def get_header_state_history(self) -> Any:
         """``getHeaderStateHistory = getEnvSTM h Query.getHeaderStateHistory``."""
         return get_env(self.handle, Query.get_header_state_history)
+
+    def get_current_chain_and_header_state_history(self) -> tuple[Any, Any]:
+        """vibe-only: ``getCurrentChain`` and ``getHeaderStateHistory`` of one selection (``findIntersection``'s ``atomically``)."""
+        return get_env(self.handle, Query.get_current_chain_and_header_state_history)
+
+    def chain_lock(self) -> Any:
+        """vibe-only: the ``cdbChain`` lock (``FollowerEnv.lock``), a re-entrant lock.
+
+        ``switchTo`` publishes the LedgerDB and writes ``cdbChain`` inside it
+        (:func:`~vibe.cardano.storage.chain_db.chain_sel.switch_to`), so
+        :meth:`get_current_chain` and :meth:`get_past_ledger` read under it see
+        one selection, as one ``atomically`` would. The chain-sync client's
+        ``readLedgerState`` re-reads under it
+        (:class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`);
+        Haskell reads both in one STM transaction
+        (``MiniProtocol/ChainSync/Client.hs:1800-1825``).
+        """
+        return get_env(self.handle, lambda e: e.cdb_chain.lock)
 
     def alloc_in_registry_read_only_forker_at_point(self, target: Any, registry: Any) -> Any:
         """``getEnv2 h Query.allocInRegistryReadOnlyForkerAtPoint``."""

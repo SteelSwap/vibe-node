@@ -36,9 +36,13 @@ ouroboros-consensus 88ae3dbc), never vibe's own encoder's output:
   (``protocols/tests-lib/Ouroboros/Network/Protocol/LocalTxMonitor/Test.hs:57-58,
   135-201``) with the example client and server of ``Examples.hs:24-113``.
 
-The fail-closed node mempool admits nothing until m7.8.9, so a test-only
-instance that accepts every transaction stands in for the ledger where a test
-needs transactions in the mempool (as in ``tests/mempool/test_mempool_node_wiring.py``).
+The mempool here runs over the shared stand-in ledger
+(``vibe.cardano.testing.fakes.mempool_ledger``): a fixed tip at the frozen
+session's slot, the capacity of the session's protocol parameters, and
+instances that refuse every tx or (subclassed here) accept every tx, so the
+server's answers are checked without a ledger state at the session's tip. The
+node's own mempool over the ChainDB is tested in
+``tests/network/n2c/test_local_tx_submission_live.py``.
 """
 
 from __future__ import annotations
@@ -88,6 +92,13 @@ from vibe.cardano.network.node_to_client.local_tx_monitor import type as ltm
 from vibe.cardano.network.node_to_client.version import NodeToClientVersion
 from vibe.cardano.network.txsubmission.cardano_codec import decode_node_to_node_gentx
 from vibe.cardano.serialization.gentx import GenTx, decode_gentx
+from vibe.cardano.testing.fakes.mempool_ledger import (
+    FixedTipLedger,
+    FixedTipLedgerState,
+    StandInCardanoMempoolInstances,
+    StandInMempoolConfig,
+    capacity_unit_of_protocol_params,
+)
 from vibe.core.protocols.limits import DecoderFailure
 from vibe.core.protocols.runner import ChannelReader
 from vibe.core.resource_registry import ResourceRegistry, with_registry
@@ -247,14 +258,14 @@ class _Session:
 
 def _node_mempool(
     reg: ResourceRegistry, pp: dict[str, Any], tip_slot: int, override: Any = NO
-) -> tuple[MempoolImpl, nl.InterimNodeLedger]:
-    """The node's fail-closed mempool at the devnet parameters, its ledger tip at ``tip_slot``."""
-    ledger = nl.InterimNodeLedger(nl.NodeMempoolLedgerState(Point(tip_slot, HASH)))
+) -> tuple[MempoolImpl, FixedTipLedger]:
+    """A refusing stand-in mempool at the devnet parameters, its ledger tip at ``tip_slot``."""
+    ledger = FixedTipLedger(FixedTipLedgerState(Point(tip_slot, HASH)))
     mp = open_mempool(
-        nl.FailClosedCardanoMempool(),
+        StandInCardanoMempoolInstances(),
         reg,
         ledger.interface,
-        nl.NodeMempoolConfig(nl.interim_capacity_unit(pp)),
+        StandInMempoolConfig(capacity_unit_of_protocol_params(pp)),
         override,
         MEMPOOL_TIMEOUT_DEFAULTS,
         lambda _ev: None,
@@ -262,8 +273,8 @@ def _node_mempool(
     return mp, ledger
 
 
-class _Accepting(nl.FailClosedCardanoMempool):
-    """Test-only: every tx is valid (stands in for the m7.8.9 ledger).
+class _Accepting(StandInCardanoMempoolInstances):
+    """Test-only: every tx is valid (a stand-in for the Conway ledger).
 
     A tx of wire size ``w`` measures ``w`` bytes, ``7w``/``11w`` ExUnits
     memory/steps and ``3w`` reference-script bytes, so every metric of
@@ -296,13 +307,13 @@ UNIT = TxMeasure(
 
 def _accepting_mempool(
     reg: ResourceRegistry, tip_slot: int = 1326
-) -> tuple[MempoolImpl, nl.InterimNodeLedger]:
-    ledger = nl.InterimNodeLedger(nl.NodeMempoolLedgerState(Point(tip_slot, HASH)))
+) -> tuple[MempoolImpl, FixedTipLedger]:
+    ledger = FixedTipLedger(FixedTipLedgerState(Point(tip_slot, HASH)))
     mp = open_mempool(
         _Accepting(),
         reg,
         ledger.interface,
-        nl.NodeMempoolConfig(UNIT),
+        StandInMempoolConfig(UNIT),
         NO,
         MEMPOOL_TIMEOUT_DEFAULTS,
         lambda _ev: None,
@@ -380,7 +391,7 @@ async def _replay(sess: _Session, rows: list[dict[str, Any]]) -> None:
 def test_frozen_live_session_through_the_server() -> None:
     """T1: the 11.2.4 node's answers to Acquire, GetSizes, GetMeasures, NextTx, HasTx, Release, Done.
 
-    The mempool is the node's (fail closed, empty) at the parameters of
+    The mempool is a refusing stand-in (empty) at the parameters of
     ``capacity_devnet.json`` (the session's, test_capacity.py
     ``test_frozen_session_shares_the_devnet_pparams``), its ledger at the
     session's tip slot 1326, so ``snapshotSlotNo`` is 1327 (``820219052f``).
@@ -391,7 +402,7 @@ def test_frozen_live_session_through_the_server() -> None:
 
     async def main(reg: ResourceRegistry) -> None:
         mp, _ = _node_mempool(reg, pp, meta["tip"]["slot"])
-        await _replay(_Session(mp, reg, nl.FailClosedCardanoMempool()), _frozen_rows())
+        await _replay(_Session(mp, reg, StandInCardanoMempoolInstances()), _frozen_rows())
 
     with with_registry() as reg:
         asyncio.run(main(reg))
@@ -416,13 +427,15 @@ def test_live_sizes_and_measures_with_overrides(case: dict[str, Any]) -> None:
 
     async def main(reg: ResourceRegistry) -> None:
         mp, _ = _node_mempool(reg, case["protocol_parameters"], case["tip"]["slot"], override)
-        await _replay(_Session(mp, reg, nl.FailClosedCardanoMempool()), case["local_tx_monitor"])
+        await _replay(
+            _Session(mp, reg, StandInCardanoMempoolInstances()), case["local_tx_monitor"]
+        )
 
     with with_registry() as reg:
         asyncio.run(main(reg))
 
 
-class _LiveConway(nl.FailClosedCardanoMempool):
+class _LiveConway(StandInCardanoMempoolInstances):
     """Test-only: a valid Conway tx without scripts, measured as Haskell's ``txMeasure`` does.
 
     Conway's ``txMeasurePhase1`` is ``txMeasureAlonzo`` and its
@@ -470,13 +483,13 @@ def test_live_conway_instance_counts_per_tx_overhead() -> None:
     babbage = _gentx("Babbage")
 
     async def main(reg: ResourceRegistry) -> None:
-        ledger = nl.InterimNodeLedger(nl.NodeMempoolLedgerState(Point(1326, HASH)))
+        ledger = FixedTipLedger(FixedTipLedgerState(Point(1326, HASH)))
         inst = _LiveConway()
         mp = open_mempool(
             inst,
             reg,
             ledger.interface,
-            nl.NodeMempoolConfig(UNIT),
+            StandInMempoolConfig(UNIT),
             NO,
             MEMPOOL_TIMEOUT_DEFAULTS,
             lambda _ev: None,
@@ -517,13 +530,13 @@ def test_ltm_mempool_live_session_replays() -> None:
     ]
 
     async def main(reg: ResourceRegistry) -> None:
-        ledger = nl.InterimNodeLedger(nl.NodeMempoolLedgerState(Point(meta["tip"]["slot"], HASH)))
+        ledger = FixedTipLedger(FixedTipLedgerState(Point(meta["tip"]["slot"], HASH)))
         inst = _LiveConway()
         mp = open_mempool(
             inst,
             reg,
             ledger.interface,
-            nl.NodeMempoolConfig(nl.interim_capacity_unit(meta["protocol_parameters"])),
+            StandInMempoolConfig(capacity_unit_of_protocol_params(meta["protocol_parameters"])),
             NO,
             MEMPOOL_TIMEOUT_DEFAULTS,
             lambda _ev: None,
@@ -751,9 +764,7 @@ def test_await_acquire_wakes_on_a_slot_change() -> None:
         assert await sess.ask(ACQUIRE) == _acquired(1327)
         await sess.send(AWAIT_ACQUIRE)
         assert await sess.silent(0.3)
-        atomically(
-            lambda t: t.write(ledger.var, nl.NodeMempoolLedgerState(Point(1400, b"\x77" * 32)))
-        )
+        atomically(lambda t: t.write(ledger.var, FixedTipLedgerState(Point(1400, b"\x77" * 32))))
         assert await sess.reply() == _acquired(1401)
         assert await sess.ask(NEXT_TX) == _reply_next_tx(_golden("GenTx_Conway"))
         await sess.send(RELEASE)

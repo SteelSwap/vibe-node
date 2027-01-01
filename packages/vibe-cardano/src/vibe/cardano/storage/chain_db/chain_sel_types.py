@@ -1,4 +1,4 @@
-"""The chain-selection parts of ``ChainDB.Impl.Types``: invalid blocks, the queue, ``cdbChain``, traces.
+r"""The chain-selection parts of ``ChainDB.Impl.Types``: invalid blocks, the queue, ``cdbChain``, traces.
 
 Haskell: ``Ouroboros.Consensus.Storage.ChainDB.Impl.Types``
 (vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/Types.hs,
@@ -12,13 +12,14 @@ What is here, in Haskell order:
   ``vibe.core.stm`` ``TVar`` since m7.6.9c);
 * ``InvalidBlocks`` and ``InvalidBlockInfo`` (T:539-574);
 * ``ChainSelQueue``, ``BlockToAdd``, ``ChainSelMessage`` and their operations
-  (T:576-797). Only the ``ChainSelAddBlock`` message is ported:
-  ``ChainSelReprocessLoEBlocks`` (the Limit on Eagerness) and
-  ``ChainSelAddPerasCert`` are NEW (plan §7.2);
+  (T:576-797). The ``ChainSelAddBlock`` and ``ChainSelReprocessLoEBlocks``
+  messages are ported (the second, the Limit on Eagerness's, since M7.6.10:
+  docs/development/genesis-mode.md); ``ChainSelAddPerasCert`` is NEW (plan
+  §7.2; 11.2.4 runs no Peras);
 * the chain-selection trace types (T:802-1158): ``TraceAddBlockEvent``,
   ``SelectionChangedInfo``, ``TraceValidationEvent``,
   ``TracePipeliningEvent``, ``TraceInitChainSelEvent`` and
-  ``TraceChainSelStarvationEvent``, without the LoE and Peras constructors.
+  ``TraceChainSelStarvationEvent``, without the Peras constructors.
 
 Python shapes of the STM pieces (the storage gap entry "ChainDB and LedgerDB
 publish state through one immutable snapshot swap, not STM"):
@@ -33,6 +34,13 @@ publish state through one immutable snapshot swap, not STM"):
   :class:`ChainSelQueue` under one lock, so a write and its point insertion are
   one step as in ``addBlockToAdd``'s transaction. Writers (peer tasks) await
   space; the reader is the chain-selection thread, which blocks.
+
+Their locks are :class:`~vibe.core.resource_registry.MaskedLock`\ s and the
+sections that stand for one Haskell transaction run masked
+(``withMVarMasked``), and the thread waits are STM ``retry`` waits on a
+``vibe.core.stm`` ``TVar`` (M7.7.12f, survey rows 6b, 13 and 14; Elder's D3
+(b), 2026-12-30): a ``throwTo`` can neither leave a lock held nor stop a
+section half way, which an STM transaction cannot be in Haskell.
 """
 
 # Haskell counterpart: Ouroboros.Consensus.Storage.ChainDB.Impl.Types. An
@@ -41,7 +49,6 @@ publish state through one immutable snapshot swap, not STM"):
 from __future__ import annotations
 
 import asyncio
-import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Mapping, Sequence
@@ -66,9 +73,11 @@ from vibe.cardano.storage.chain_db.api import (
     AddBlockResult,
     FailedToAddBlock,
     InvalidBlockPunishment,
+    LoE,
 )
 from vibe.cardano.storage.chain_db.follower_impl import FollowerEnv
-from vibe.core import stm
+from vibe.core import stm, timer
+from vibe.core.resource_registry import MaskedLock
 
 __all__ = [
     "CHAIN_WAIT_RECHECK_S",
@@ -77,11 +86,13 @@ __all__ = [
     "AddBlockValidation",
     "AddedBlockToQueue",
     "AddedBlockToVolatileDB",
+    "AddedReprocessLoEBlocksToQueue",
     "AddedToCurrentChain",
     "BlockToAdd",
     "ChainSelAddBlock",
     "ChainSelMessage",
     "ChainSelQueue",
+    "ChainSelReprocessLoEBlocks",
     "ChainSelStarvationEvent",
     "ChainSelStarvationTraceEvent",
     "ChainSelectionLoEDebug",
@@ -101,6 +112,7 @@ __all__ = [
     "OutdatedTentativeHeader",
     "PipeliningEvent",
     "PoppedBlockFromQueue",
+    "PoppedReprocessLoEBlocksFromQueue",
     "PoppingFromQueue",
     "PromiseVar",
     "RisingEdge",
@@ -117,6 +129,7 @@ __all__ = [
     "Var",
     "WeightedSelectView",
     "add_block_to_add",
+    "add_reprocess_loe_blocks",
     "check_internal_chain",
     "close_chain_sel_queue",
     "get_chain_sel_message",
@@ -126,7 +139,7 @@ __all__ = [
     "processed_chain_sel_message",
 ]
 
-#: How often :meth:`ChainVar.wait` re-checks its condition without a
+#: How often :meth:`ChainVar.wait_async` re-checks its condition without a
 #: ``cdbChain`` write (vibe-only), seconds.
 CHAIN_WAIT_RECHECK_S = 1.0
 
@@ -137,13 +150,18 @@ CHAIN_WAIT_RECHECK_S = 1.0
 
 
 class Var[A]:
-    """A ``StrictTVar`` over an immutable value: lock-free reads, swaps under a leaf lock."""
+    """A ``StrictTVar`` over an immutable value: lock-free reads, swaps under a leaf lock.
+
+    The leaf lock is a :class:`~vibe.core.resource_registry.MaskedLock`
+    (M7.7.12f row 13): each write is one store under it, done or not done
+    whatever lands, as a ``writeTVar`` commits or does not.
+    """
 
     __slots__ = ("_lock", "_value")
 
     def __init__(self, value: A) -> None:
         self._value = value
-        self._lock = threading.Lock()
+        self._lock = MaskedLock()
 
     def read(self) -> A:
         """``readTVar``: the published value (one reference, never torn)."""
@@ -183,24 +201,31 @@ class PromiseVar[A]:
     :meth:`put` is a bug and raises.
     """
 
-    __slots__ = ("_done", "_full", "_lock", "_value", "_waiters")
+    __slots__ = ("_filled", "_full", "_lock", "_value", "_waiters")
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._lock = MaskedLock()
         self._full = False
         self._value: A | None = None
-        self._done = threading.Event()
+        # Thread waiters ``retry`` on this ``TVar`` (M7.7.12f row 13: the
+        # ``threading.Event`` it replaces could be left with its lock held).
+        self._filled = stm.TVar(False)
         self._waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
 
     def try_put(self, value: A) -> bool:
-        """``tryPutTMVar``: fill the variable if empty; ``False`` if it was full."""
-        with self._lock:
+        """``tryPutTMVar``: fill the variable if empty; ``False`` if it was full.
+
+        One masked section, as the ``atomically`` it stands for: a throw
+        cannot leave the variable full with its waiters never woken.
+        """
+        filled = self._filled
+        with self._lock.masked():
             if self._full:
                 return False
             self._value, self._full = value, True
             waiters, self._waiters = self._waiters, []
-            self._done.set()
-        _wake_all(waiters)
+            stm.atomically(lambda tx: tx.write(filled, True))
+            _wake_all(waiters)
         return True
 
     def put(self, value: A) -> None:
@@ -224,9 +249,22 @@ class PromiseVar[A]:
             await ev.wait()
 
     def read_blocking(self, timeout: float | None = None) -> A:
-        """``readTMVar`` from a thread; raises ``TimeoutError`` after ``timeout`` seconds."""
-        if not self._done.wait(timeout):
-            raise TimeoutError("promise variable not filled")
+        """``readTMVar`` from a thread; raises ``TimeoutError`` after ``timeout`` seconds.
+
+        An STM ``retry`` on the filled ``TVar`` (with ``timeout``, io-classes'
+        ``timeout`` over it): interruptible, masked or not.
+        """
+        if not self._full:
+            filled = self._filled
+
+            def ready(tx: stm.Transaction) -> bool:
+                stm.check(tx.read(filled))
+                return True
+
+            if timeout is None:
+                stm.atomically(ready, max_retries=stm.BLOCKING)
+            elif timer.timeout(max(timeout, 0.0), ready) is None:
+                raise TimeoutError("promise variable not filled")
         return self._value  # type: ignore[return-value]
 
 
@@ -287,16 +325,18 @@ class ChainVar[H]:
     ``copyToImmutableDB``'s ``removeFromChain``.
     ``newTVarWithInvariantIO checkInternalChain`` (Impl.hs:244) becomes the
     check in :meth:`write`. A thread that would ``retry`` until ``cdbChain``
-    changes may also wait with :meth:`wait`.
+    changes may also wait with :meth:`wait`, an STM ``retry`` on the
+    ``TVar`` (M7.7.12f row 6b: the ``threading.Condition`` over
+    ``FollowerEnv.lock`` it replaces left that lock held when a throw landed
+    in its wait).
 
     Haskell: ``cdbChain :: StrictTVar m (InternalChain blk)`` (T:300).
     """
 
-    __slots__ = ("_changed", "_env", "_tvar")
+    __slots__ = ("_env", "_tvar")
 
     def __init__(self, env: FollowerEnv[Any, H], ic: InternalChain[H]) -> None:
         self._env = env
-        self._changed = threading.Condition(env.lock)
         self._tvar = stm.TVar(ic)
         self.write(ic)
 
@@ -306,8 +346,8 @@ class ChainVar[H]:
         return self._env
 
     @property
-    def lock(self) -> threading.RLock:
-        """The lock of the ChainDB's STM sections (``FollowerEnv.lock``)."""
+    def lock(self) -> MaskedLock:
+        """The lock of the ChainDB's STM sections (``FollowerEnv.lock``, re-entrant)."""
         return self._env.lock
 
     @property
@@ -324,7 +364,11 @@ class ChainVar[H]:
         return tx.read(self._tvar)  # type: ignore[no-any-return]
 
     def write(self, ic: InternalChain[H]) -> None:
-        """``writeTVar cdbChain``: one ``vibe.core.stm`` commit of ``ic``; wake followers and waiters."""
+        """``writeTVar cdbChain``: one ``vibe.core.stm`` commit of ``ic``; wake followers and waiters.
+
+        The commit wakes the threads waiting in :meth:`wait` (an STM
+        ``retry`` on the ``TVar``).
+        """
         problem = check_internal_chain(ic)
         if problem is not None:
             raise AssertionError(problem)
@@ -338,25 +382,31 @@ class ChainVar[H]:
             # at the first attempt.
             stm.atomically(commit)
             self._env.write_chain(ic.ic_without_time)
-            self._changed.notify_all()
 
     def wait[R](self, ready: Callable[[InternalChain[H]], R | None]) -> R:
         """Block the calling thread until ``ready(cdbChain)`` is not ``None``; return it.
 
-        An STM ``check`` / ``retry`` loop over ``cdbChain``: ``ready`` runs
-        under the lock, so what it reads besides ``cdbChain`` (the
-        ImmutableDB tip, for ``waitForImmutableBlock``) is read in the same
-        section. Re-checks at least every second, so that a change made
-        without a ``cdbChain`` write is seen and an asynchronous exception
-        thrown into the waiting thread lands (the period of
-        ``vibe.core.stm.atomically``'s ``retry``).
+        ``atomically $ readTVar cdbChain >>= maybe retry return . ready``: a
+        ``vibe.core.stm`` transaction that reads the ``TVar`` and retries
+        while ``ready`` gives ``None``. ``ready`` runs inside the
+        transaction (masked, so it must not block); a ``cdbChain`` it reads
+        again outside the transaction (``Query.get_current_chain``, as
+        ``copyToImmutableDB``'s wait does) is checked at the commit, which
+        retries if the ``TVar`` moved. Woken by every ``cdbChain`` commit,
+        re-checked at least every second (``atomically``'s ``retry``), so a
+        change made without a ``cdbChain`` write is seen too; interruptible,
+        masked or not.
+
+        Haskell: ``copyToImmutableDBRunner``'s wait (Background.hs:270-279).
         """
-        with self._changed:
-            while True:
-                r = ready(self.read())
-                if r is not None:
-                    return r
-                self._changed.wait(timeout=CHAIN_WAIT_RECHECK_S)
+
+        def ready_or_retry(tx: stm.Transaction) -> R:
+            r = ready(self.read_stm(tx))
+            if r is None:
+                raise stm.RetryTransaction
+            return r
+
+        return stm.atomically(ready_or_retry, max_retries=stm.BLOCKING)
 
     async def wait_async[R](self, ready: Callable[[InternalChain[H]], R | None]) -> R:
         """:meth:`wait` for a coroutine: the event loop keeps running while it waits.
@@ -422,15 +472,28 @@ class BlockToAdd[Blk]:
 class ChainSelAddBlock[Blk]:
     """Haskell: constructor ``ChainSelAddBlock !(BlockToAdd m blk)`` of ``ChainSelMessage`` (T:611-612).
 
-    The other constructors (``ChainSelAddPerasCert``, ``ChainSelReprocessLoEBlocks``)
-    are NEW (plan §7.2).
+    ``ChainSelAddPerasCert`` is NEW (plan §7.2).
     """
 
     block_to_add: BlockToAdd[Blk]
 
 
-type ChainSelMessage = ChainSelAddBlock[Any]
-"""Haskell: ``data ChainSelMessage m blk`` (T:610-622), its ``ChainSelAddBlock`` constructor only."""
+@dataclass(frozen=True, slots=True)
+class ChainSelReprocessLoEBlocks:
+    """Reprocess the blocks the LoE postponed; ``var_processed`` is the ``ChainSelectionPromise``'s.
+
+    It shares the FIFO with the blocks, so it sees every block queued before
+    it, and it has no point (it is not in the queue's multiset).
+
+    Haskell: constructor ``ChainSelReprocessLoEBlocks !(StrictTMVar m ())`` of
+    ``ChainSelMessage`` (T:618-621).
+    """
+
+    var_processed: PromiseVar[None]
+
+
+type ChainSelMessage = ChainSelAddBlock[Any] | ChainSelReprocessLoEBlocks
+"""Haskell: ``data ChainSelMessage m blk`` (T:610-621), without ``ChainSelAddPerasCert``."""
 
 
 class _AddBlockPromise[Blk]:
@@ -472,7 +535,8 @@ class ChainSelQueue:
         if capacity < 1:
             raise ValueError("the queue capacity must be positive (newTBQueue)")
         self.capacity = capacity
-        self._lock = threading.Lock()
+        # Masked sections below stand for Haskell's transactions (M7.7.12f row 13).
+        self._lock = MaskedLock()
         self._items: deque[ChainSelMessage] = deque()
         self._points: Counter[RealPoint] = Counter()
         self._space_waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = []
@@ -483,20 +547,25 @@ class ChainSelQueue:
         with self._lock:
             return len(self._items)
 
-    async def _write(self, msg: ChainSelMessage, pt: RealPoint) -> int:
-        """``writeTBQueue`` and the ``MultiSet.insert``, one step; returns the new length."""
+    async def _write(self, msg: ChainSelMessage, pt: RealPoint | None) -> int:
+        """``writeTBQueue`` and the ``MultiSet.insert``, one step; returns the new length.
+
+        ``pt`` is ``None`` for a message without a point
+        (``ChainSelReprocessLoEBlocks``: ``addReprocessLoEBlocks`` inserts none, T:689-705).
+        """
         while True:
-            with self._lock:
+            with self._lock.masked():
                 if len(self._items) < self.capacity:
                     self._items.append(msg)
-                    self._points[pt] += 1
+                    if pt is not None:
+                        self._points[pt] += 1
                     n = len(self._items)
+                    self._bump()
                 else:
                     n = 0
                     ev = asyncio.Event()
                     self._space_waiters.append((asyncio.get_running_loop(), ev))
             if n:
-                self._bump()
                 return n
             await ev.wait()
 
@@ -518,7 +587,7 @@ class ChainSelQueue:
 
     def try_read(self) -> ChainSelMessage | None:
         """``tryReadTBQueue``."""
-        with self._lock:
+        with self._lock.masked():
             return self._pop_locked() if self._items else None
 
     def read_blocking(self) -> ChainSelMessage:
@@ -535,15 +604,15 @@ class ChainSelQueue:
 
     def flush(self) -> list[ChainSelMessage]:
         """``flushTBQueue``: take every message."""
-        with self._lock:
+        with self._lock.masked():
             out = list(self._items)
             self._items.clear()
             waiters, self._space_waiters = self._space_waiters, []
-        _wake_all(waiters)
+            _wake_all(waiters)
         return out
 
     def _delete_point(self, pt: RealPoint) -> None:
-        with self._lock:
+        with self._lock.masked():
             n = self._points[pt] - 1
             if n > 0:
                 self._points[pt] = n
@@ -590,6 +659,36 @@ async def add_block_to_add[Blk](
     return _AddBlockPromise(written, processed)
 
 
+class _ChainSelectionPromise:
+    """``ChainSelectionPromise`` over a reprocess message's variable (``readTMVar``)."""
+
+    __slots__ = ("_processed",)
+
+    def __init__(self, processed: PromiseVar[None]) -> None:
+        self._processed = processed
+
+    async def wait_chain_selection_promise(self) -> None:
+        await self._processed.read()
+
+
+async def add_reprocess_loe_blocks(
+    tracer: Callable[[Any], None], queue: ChainSelQueue
+) -> _ChainSelectionPromise:
+    """Queue a ``ChainSelReprocessLoEBlocks``; waits while the queue is full.
+
+    ``tracer`` takes ``TraceAddBlockEvent``s: ``AddedReprocessLoEBlocksToQueue
+    RisingEdge`` before and ``FallingEdgeWith`` the new queue length after.
+    No point enters the multiset.
+
+    Haskell: ``addReprocessLoEBlocks`` (T:689-705).
+    """
+    processed: PromiseVar[None] = PromiseVar()
+    tracer(AddedReprocessLoEBlocksToQueue(RisingEdge()))
+    size = await queue._write(ChainSelReprocessLoEBlocks(processed), None)
+    tracer(AddedReprocessLoEBlocksToQueue(FallingEdgeWith(size)))
+    return _ChainSelectionPromise(processed)
+
+
 def get_chain_sel_message(
     starvation_tracer: Callable[[ChainSelStarvationEvent], None],
     starvation_var: Var[ChainSelStarvation],
@@ -609,29 +708,37 @@ def get_chain_sel_message(
     if prev is not ChainSelStarvationOngoing():
         starvation_tracer(ChainSelStarvationEvent(RisingEdge()))
     msg = queue.read_blocking()
-    # terminateStarvationMeasure: only a ChainSelAddBlock ends it with a point.
-    pt = block_real_point(msg.block_to_add.block_to_add)
-    starvation_tracer(ChainSelStarvationEvent(FallingEdgeWith(pt)))
-    starvation_var.write(ChainSelStarvationEndedAt(time.monotonic()))
+    # terminateStarvationMeasure: only a ChainSelAddBlock ends it (T:737-744);
+    # a ChainSelReprocessLoEBlocks leaves the starvation ongoing.
+    if isinstance(msg, ChainSelAddBlock):
+        pt = block_real_point(msg.block_to_add.block_to_add)
+        starvation_tracer(ChainSelStarvationEvent(FallingEdgeWith(pt)))
+        starvation_var.write(ChainSelStarvationEndedAt(time.monotonic()))
     return msg
 
 
 def close_chain_sel_queue(queue: ChainSelQueue) -> None:
-    """Flush the queue and fail every flushed block's ``block_processed`` promise.
+    """Flush the queue and deliver every flushed message's promise.
 
-    Haskell: ``closeChainSelQueue`` (T:747-759): ``tryPutTMVar
-    (varBlockProcessed ab) (FailedToAddBlock "Queue flushed")``.
+    A block's ``block_processed`` gets ``FailedToAddBlock "Queue flushed"``;
+    a reprocess message's promise gets ``()``.
+
+    Haskell: ``closeChainSelQueue`` (T:747-759).
     """
     for msg in queue.flush():
-        msg.block_to_add.var_block_processed.try_put(FailedToAddBlock("Queue flushed"))
+        if isinstance(msg, ChainSelReprocessLoEBlocks):
+            msg.var_processed.try_put(None)
+        else:
+            msg.block_to_add.var_block_processed.try_put(FailedToAddBlock("Queue flushed"))
 
 
 def processed_chain_sel_message(queue: ChainSelQueue, msg: ChainSelMessage) -> None:
-    """Drop the processed block's point from the multiset.
+    """Drop the processed block's point from the multiset (a reprocess message has none).
 
     Haskell: ``processedChainSelMessage`` (T:762-774).
     """
-    queue._delete_point(block_real_point(msg.block_to_add.block_to_add))
+    if isinstance(msg, ChainSelAddBlock):
+        queue._delete_point(block_real_point(msg.block_to_add.block_to_add))
 
 
 def member_chain_sel_queue(queue: ChainSelQueue) -> Callable[[RealPoint], bool]:
@@ -771,6 +878,18 @@ class PoppedBlockFromQueue:
 
 
 @dataclass(frozen=True, slots=True)
+class AddedReprocessLoEBlocksToQueue:
+    """Haskell: ``AddedReprocessLoEBlocksToQueue (Enclosing' Word)`` (T:929)."""
+
+    edge: RisingEdge | FallingEdgeWith[int]
+
+
+@dataclass(frozen=True, slots=True)
+class PoppedReprocessLoEBlocksFromQueue:
+    """Haskell: ``PoppedReprocessLoEBlocksFromQueue`` (T:931)."""
+
+
+@dataclass(frozen=True, slots=True)
 class AddedBlockToVolatileDB:
     """Haskell: ``AddedBlockToVolatileDB (RealPoint blk) BlockNo IsEBB Enclosing`` (T:933).
 
@@ -808,15 +927,14 @@ class StoreButDontChange:
 
 @dataclass(frozen=True, slots=True)
 class ChainSelectionLoEDebug:
-    """The current chain and the LoE fragment; ``loe`` is ``None`` for ``LoEDisabled``.
+    """The current chain and the sanitised LoE fragment (its headers without the time).
 
-    The LoE is NEW (plan §7.2), so ``loe`` is always ``None``.
-
-    Haskell: ``ChainSelectionLoEDebug (AnchoredFragment (Header blk)) (LoE ...)`` (T:944).
+    Haskell: ``ChainSelectionLoEDebug (AnchoredFragment (Header blk)) (LoE
+    (AnchoredFragment (Header blk)))`` (T:944).
     """
 
     cur_chain: AnchoredFragment[Any]
-    loe: None = None
+    loe: LoE[AnchoredFragment[Any]]
 
 
 @dataclass(frozen=True, slots=True)

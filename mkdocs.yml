@@ -93,6 +93,7 @@ nav:
     - Milestones: development/milestones.md
     - "M7 Rework Plan": development/rework-plan.md
     - "Haskell-Fidelity Review": development/haskell-fidelity-review.md
+    - "Genesis Mode Design (M7.3.19)": development/genesis-mode.md
     - Architecture Blueprint: development/architecture-blueprint.md
     - Data Architecture: development/data-architecture.md
     - "Value-Type Benchmarks (A8)": development/benchmarks/value-types.md
@@ -117,6 +118,10 @@ nav:
       - Block Production: development/subsystems/block-production.md
     - Development Log:
       - Journal: development/devlog/index.md
+      - "2026-12-30 — M7.7.12f: throw-safe locks, storage (lane S6)": development/devlog/2026-12-30-m7-7-12f-throw-safe-locks-storage.md
+      - "2026-12-30 — M7.7.12f: throw-safe locks, the network sites": development/devlog/2026-12-30-m7-7-12f-throw-safe-locks-network.md
+      - "2026-12-30 — M7.7.12f: throw-safe locks, the core pieces": development/devlog/2026-12-30-m7-7-12f-throw-safe-locks-core.md
+      - "2026-12-30 — M7.7.12f: throw-safe locks, the runtime (S2 and S8)": development/devlog/2026-12-30-m7-7-12f-throw-safe-locks-runtime.md
       - "2026-12-29 — M7.7.12e: keep-alive's MsgDone and the test's peer": development/devlog/2026-12-29-m7-7-12e-close-at-once-keepalive-done.md
       - "2026-12-29 — M7.2.2b: Haskell's open and stream, judged apart": development/devlog/2026-12-29-m7-2-2b-db-analyser-older-chunk-cases.md
       - "2026-12-25 — M7.2.7b: the ImmutableDB cutover lands": development/devlog/2026-12-25-imm-cutover-on-main.md
@@ -140,6 +145,7 @@ nav:
       - "2026-12-27 — M7.6.7c: the snapshot runner serves the queue": development/devlog/2026-12-27-m7-6-7c-snapshot-runner.md
       - "2026-12-28 — M7.6.4e: a Haskell snapshot restores into the ledger store": development/devlog/2026-12-28-m7-6-4e-sqlite-store-restore.md
       - "2026-12-28 — M7.7.5d: peer sharing refuses a 2^63 list length": development/devlog/2026-12-28-m7-7-5d-peer-sharing-list-len-bound.md
+      - "2026-12-28 — M7.8.8b: TPraos-era forging": development/devlog/2026-12-28-m7-8-8b-tpraos-forging.md
       - "2026-12-25 — M7.8.15a: the forge's leadership step": development/devlog/2026-12-25-m7-8-15a-forge-leadership.md
       - "2026-12-22 — M7 Rework, Day Two": development/devlog/2026-12-22-m7-rework-day-two.md
       - "2026-12-20 — State of the Node": development/devlog/2026-12-20-state-of-the-node.md

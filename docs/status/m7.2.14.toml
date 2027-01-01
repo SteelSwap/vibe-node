@@ -1,0 +1,5 @@
+module = "m7.2.14"
+vnode = "VNODE-803"
+state = "merged"
+closes = []
+summary = "An injectable clock for the Genesis components (M7.3.19): vibe.core.timer's register_delay, timeout, thread_delay, get_monotonic_time_ns, get_current_time_ns and atomically_with_monotonic_time take an optional Clock and default to REAL_CLOCK, which is the behaviour from before (IOLike IO). vibe.core.sim_clock.SimClock is the IOSim role: nanosecond virtual time, tracked threads, run_until_quiescent, advance firing each timer at its deadline, run with deadlock detection, told of STM retry waits through a new vibe.core.stm.set_retry_observer hook that no production code installs. Audit: the GSM and the LoP need registerDelay, threadDelay, getMonotonicTime, getCurrentTime and atomicallyWithMonotonicTime, all now in vibe.core.timer; no existing call site was rerouted (the chain-sync client's time.monotonic at its roll-forward is the header-metrics arrival time, CSC:1496, and the LoP's clock reads are in the 14b bucket handlers). Not Haskell-verified on its own: its evidence is the Genesis replays that run under it."

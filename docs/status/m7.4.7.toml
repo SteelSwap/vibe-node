@@ -24,3 +24,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differ
 [[evidence]]
 label = "evalTimelock truth tables and the differential against a transcription of go/isValidMOf (packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/ledger/eras/allegra/test_eval_timelock.py"
+
+[[evidence]]
+label = "M7.5.9d's V1/V2 scripts used for the certifying, voting and proposing purposes (scripts needed with AsIxItem redeemers): Haskell's e7 applyTx verdict and every byte but the held BadTranslation payload, on three production paths"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/differential/tx/test_v1v2_context_haskell.py"

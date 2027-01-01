@@ -16,38 +16,51 @@ per peer a real mux pair whose other end serves a scheduled ``NodeState``
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import cbor2
 import pytest
 
+from vibe.cardano.consensus.block.real_point import RealPoint
+from vibe.cardano.consensus.header_validation import HeaderEnvelopeFailure, UnexpectedBlockNo
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     DiffusionPipeliningSupport,
 )
 from vibe.cardano.network import blockfetch_client_state as bcs
 from vibe.cardano.network import chainsync_protocol as csp
-from vibe.cardano.network.block import block_point
+from vibe.cardano.network.block import ORIGIN, block_point, encode_point, encode_tip
 from vibe.cardano.network.blockfetch_client_registry import read_fetch_clients_status
 from vibe.cardano.network.blockfetch_client_state import AddedFetchRequest
 from vibe.cardano.network.blockfetch_decision import FetchDeclineChainNotPlausible
 from vibe.cardano.network.blockfetch_state import PeersFetch
 from vibe.cardano.network.chainsync_client import (
+    REJECT_INVALID_BLOCKS_LABEL,
     AskedToTerminate,
     ControlMessage,
+    HeaderError,
+    InvalidBlock,
     NoMoreIntersection,
     RolledBackPastIntersection,
 )
 from vibe.cardano.network.chainsync_protocol import ChainSyncStateToken
 from vibe.cardano.network.keepalive_registry import read_peer_gsvs
 from vibe.cardano.network.peer_gsv import DEFAULT_GSV
+from vibe.cardano.network.txsubmission import codec as tsc
+from vibe.cardano.network.txsubmission import simple_mempool as sm
+from vibe.cardano.node.n2n_connection import MUX, InitiatorConnection
+from vibe.cardano.node.static_peers import shuts_down_node
 from vibe.cardano.storage.chain_db.api import PeerSentAnInvalidBlockException
+from vibe.cardano.storage.chain_db.chain_sel import _add_invalid_block
 from vibe.core.protocols.limits import ExceededTimeLimit, ProtocolTimeLimitsWithRnd
-from vibe.core.resource_registry import AsyncCancelled, with_registry
+from vibe.core.resource_registry import AsyncCancelled, ExceptionInLinkedThread, with_registry
 from vibe.core.stm import atomically
 
 
@@ -535,24 +548,370 @@ def test_close_at_once_tears_the_connection_down(
 
 
 # ---------------------------------------------------------------------------
+# 10. M7.7.13: a chain-sync client exception drops the peer's whole connection
+# ---------------------------------------------------------------------------
+#
+# A ChainSyncClientException ends the client's thread (``disconnect = throwIO``, C:897);
+# the mux records the mini-protocol's exception (``jobHandler``, network-mux
+# ``network-mux/src/Network/Mux.hs:441-447``) and its monitor fails the whole mux with it
+# (``MiniProtocolException``: ``muxStatus`` ``Failed``, ``throwIO``, Mux.hs:614-621), so
+# every other mini-protocol of the connection ends too. The node's rethrow policy maps the
+# exception to ``ShutdownPeer``, also inside ``ExceptionInLinkedThread``
+# (``consensusRethrowPolicy``, ouroboros-consensus
+# ``ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/RethrowPolicy.hs:50-144``:
+# ``ChainSyncClientException`` is ``theyBuggyOrEvil`` at :117, the nested dispatch at
+# :119-122, ``theyBuggyOrEvil = ShutdownPeer`` at :139): the peer goes, the node stays.
+
+
+def _scripted_chain_sync(monkeypatch: pytest.MonkeyPatch, tree: Any, script: list[Any]) -> None:
+    """Serve ``script`` to the peer whose block tree is ``tree``, one ``MsgRollForward`` per
+    ``MsgRequestNext``, whatever its headers are; other peers get the scheduled server.
+
+    The script's last header is the tip it announces. ``MsgFindIntersect`` is answered at
+    Origin (the node's chain is empty when the client starts). Once the script is spent it
+    answers ``MsgAwaitReply`` and waits.
+    """
+    scheduled = H.chain_sync_server
+
+    async def server(channel: Any, served: Any, sent: list[Any]) -> None:
+        if served.tree is not tree:
+            await scheduled(channel, served, sent)
+            return
+        reader = H._CborReader(channel)
+        tip = encode_tip(H._tip_of(script[-1]))
+        left = list(script)
+        while True:
+            msg = await reader.next()
+            if msg == [7]:  # MsgDone
+                return
+            if msg[0] == 4:  # MsgFindIntersect
+                assert ORIGIN in [H._point_of_term(p) for p in msg[1]], msg
+                await channel.send(b"\x83\x05" + encode_point(ORIGIN) + tip)
+                continue
+            assert msg == [0], msg  # MsgRequestNext
+            if not left:
+                await channel.send(b"\x81\x01")  # MsgAwaitReply
+                await asyncio.Event().wait()
+            b = left.pop(0)
+            sent.append(("RollForward", block_point(b)))
+            await channel.send(H._cs_roll_forward(b, H._tip_of(script[-1])))
+
+    monkeypatch.setattr(H, "chain_sync_server", server)
+
+
+def _record_runs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """Record how every ``InitiatorConnection.run`` ends: ``("returned", outcomes)`` or
+    ``("raised", exc)``; a raise is re-raised.
+    """
+    runs: list[tuple[str, Any]] = []
+    run = InitiatorConnection.run
+
+    def recording(self: InitiatorConnection) -> Any:
+        try:
+            out = run(self)
+        except BaseException as exc:
+            runs.append(("raised", exc))
+            raise
+        runs.append(("returned", out))
+        return out
+
+    monkeypatch.setattr(InitiatorConnection, "run", recording)
+    return runs
+
+
+def _candidate_head(node: Any, pid: int) -> Any:
+    """The head of peer ``pid``'s chain-sync candidate (``csCandidate`` of its handle), if registered."""
+    handle = atomically(node.kernel.get_chain_sync_handles.cschc_map).get(pid)
+    if handle is None:
+        return None
+    return atomically(lambda tx: tx.read(handle.csch_state)).cs_candidate.head_point()
+
+
+def _assert_the_connection_dropped(peer: Any, failure: BaseException) -> None:
+    """The connection ended on ``failure``: every app ended, the mux ended and was closed."""
+    assert peer.connection is not None
+    assert peer.connection.failure is failure, peer.connection.results()
+    assert set(peer.outcomes) == set(H.APPS), peer.outcomes
+    assert MUX in peer.connection.results()
+    assert peer._mux is not None and peer._mux.is_closed
+
+
+def test_a_header_error_drops_the_whole_connection_and_the_node_runs_on(
+    registry: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G19 ``dup_header_repeat`` over a real connection: the peer serves blocks 0-5, then
+    block 5's header again. The chain-sync client raises ``HeaderError`` (``UnexpectedBlockNo
+    6 5``, ``validateEnvelope``, HeaderValidation.hs:377-389) through ``disconnect = throwIO``
+    (C:897, C:1928-1932). The connection's runner ends the whole connection on it, as the mux
+    fails on a mini-protocol exception (Mux.hs:614-621): the block-fetch, keep-alive and
+    tx-submission threads end too and the mux is closed. The rethrow policy says
+    ``ShutdownPeer`` (``consensusRethrowPolicy``, RethrowPolicy.hs:117, 139), so the node runs
+    on: its ChainDB adopts a second peer's longer chain afterwards.
+
+    Fails if the drop does not happen: an app that swallows the exception keeps the
+    connection up, and :meth:`H.Peer.wait_ended` times out.
+    """
+    node = H.Node(registry)
+    c = H.chain(6)
+    tree = H.BlockTree(c)
+    _scripted_chain_sync(monkeypatch, tree, [*c, c[5]])
+    peer = node.connect(H.Peer(1, tree, H.banal(c[5])))
+    peer.wait_ended(30)
+    cs = peer.outcomes["ChainSyncClient"]
+    exc = cs.error
+    assert isinstance(exc, HeaderError), peer.outcomes
+    assert exc.point == block_point(c[5])
+    assert isinstance(exc.error, HeaderEnvelopeFailure), exc.error
+    assert exc.error.error == UnexpectedBlockNo(expected=6, actual=5)
+    assert [p for k, p in peer.served_log if k == "RollForward"] == [
+        *(block_point(b) for b in c),
+        block_point(c[5]),
+    ]
+    _assert_the_connection_dropped(peer, exc)
+    assert shuts_down_node(exc) is False
+    _assert_left_cleanly(node, peer)
+
+    # The node runs on: a second peer's chain, one block past c[5], is adopted.
+    more = H.chain(1, after=c[5])
+    other = node.connect(H.Peer(2, H.BlockTree(c + more), H.banal(more[0])))
+    node.wait_tip(more[0], 30)
+    assert node.db.selection() == c + more
+    assert other.outcomes == {} and not other.ended.is_set()
+    assert node.handles() == {2}
+
+
+def test_an_invalid_block_in_the_candidate_drops_the_connection_through_the_linked_watcher(
+    registry: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``invalidBlockRejector`` (C:2103-2163) over a real connection, pipelining on.
+
+    The peer serves five headers and withholds their blocks, so its candidate holds all five.
+    Marking the candidate's tip invalid does nothing: under ``DiffusionPipeliningOn`` the tip
+    may be tentative and is skipped (``drop 1``, C:2139-2152). Marking the header before it
+    invalid (``addInvalidBlock``, ouroboros-consensus
+    ``.../Storage/ChainDB/Impl/ChainSel.hs:1364-1370``) wakes the ``rejectInvalidBlocks`` watcher,
+    which raises ``InvalidBlock`` through its ``disconnect`` (C:2155-2162). ``withWatcher``
+    runs it in a ``withAsync`` thread ``link``-ed to the client (ouroboros-consensus
+    ``Ouroboros/Consensus/Util/STM.hs:218-221``), so the client dies with
+    ``ExceptionInLinkedThread "ChainSync.Client.rejectInvalidBlocks" (InvalidBlock ..)``, and
+    the connection ends on it (Mux.hs:614-621). In vibe the wrapper is a ``SystemExit``
+    subclass: the connection's runner records it and returns, nothing re-raises it into the
+    peer's thread or the test's, and the rethrow policy looks through it to ``ShutdownPeer``
+    (RethrowPolicy.hs:119-122, 139).
+
+    Fails if the drop does not happen: an app that swallows the exception keeps the
+    connection up, and :meth:`H.Peer.wait_ended` times out.
+    """
+    runs = _record_runs(monkeypatch)
+    node = H.Node(registry, pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON)
+    trunk = H.chain(5)
+    tree = H.BlockTree(trunk)
+    peer = node.connect(H.Peer(1, tree, H.NodeState(tip=trunk[-1], header=trunk[-1])))
+    H.wait_until(
+        lambda: _candidate_head(node, 1) == block_point(trunk[-1]),
+        30,
+        "the candidate reaches the peer's tip",
+    )
+    assert node.db.tip() == H.pt(None)
+    invalid = node.db.cdb.cdb_invalid
+
+    def mark(b: Any, reason: str) -> None:
+        _add_invalid_block(invalid, reason, RealPoint(b.header.slot, b.header.hash))
+
+    mark(trunk[-1], "the tip")
+    time.sleep(1.5)  # past the watcher's 1 s re-check, should the wake be missed
+    assert peer.outcomes == {} and not peer.ended.is_set(), peer.outcomes
+
+    mark(trunk[-2], "behind the tip")
+    peer.wait_ended(30)
+    exc = peer.outcomes["ChainSyncClient"].error
+    assert isinstance(exc, ExceptionInLinkedThread), peer.outcomes
+    assert isinstance(exc, SystemExit)
+    assert exc.label == REJECT_INVALID_BLOCKS_LABEL
+    inner = exc.exception
+    assert isinstance(inner, InvalidBlock), inner
+    assert inner.point == block_point(trunk[-2])
+    assert inner.hash == trunk[-2].header.hash
+    assert inner.reason == "behind the tip"
+    _assert_the_connection_dropped(peer, exc)
+    assert shuts_down_node(exc) is False
+    # the runner returned the outcomes: the SystemExit did not escape it
+    assert [kind for kind, _ in runs] == ["returned"], runs
+    assert runs[0][1]["ChainSyncClient"].error is exc
+    _assert_left_cleanly(node, peer)
+
+    # The node runs on: a second peer's chain, short of the invalid blocks, is adopted.
+    other = node.connect(H.Peer(2, H.BlockTree(trunk[:3]), H.banal(trunk[2])))
+    node.wait_tip(trunk[2], 30)
+    assert other.outcomes == {} and not other.ended.is_set()
+    assert node.handles() == {2}
+
+
+# ---------------------------------------------------------------------------
+# aTxSubmission2Client (M7.7.11b): the fourth app relays the node's mempool
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Tx:
+    """``Tx TxId`` of ouroboros-network's tests: an id and an advertised size."""
+
+    txid: int
+    size: int = 100
+
+
+def _enc_tx(tx: _Tx) -> bytes:
+    return cbor2.dumps([tx.txid, tx.size])
+
+
+def _dec_tx(d: Any) -> _Tx:
+    d.decode_list_len_of(2)
+    return _Tx(d.decode_int(), d.decode_word32())
+
+
+#: ``txSubmissionCodec2`` of the Haskell tests (``Serialise`` txids and txs).
+_TX_CODEC = tsc.codec_tx_submission2(cbor2.dumps, lambda d: d.decode_int(), _enc_tx, _dec_tx)
+
+
+class _RecordingWriter:
+    """The peer's ``TxSubmissionMempoolWriter``: it takes every tx, in order."""
+
+    def __init__(self) -> None:
+        self.added: list[_Tx] = []
+        self._lock = threading.Lock()
+
+    def tx_id(self, tx: _Tx) -> int:
+        return tx.txid
+
+    async def mempool_add_txs(self, txs: list[_Tx]) -> tuple[list[int], list[tuple[int, Any]]]:
+        with self._lock:
+            self.added.extend(txs)
+        return [t.txid for t in txs], []
+
+    def seen(self) -> list[_Tx]:
+        with self._lock:
+            return list(self.added)
+
+
+def _append(mp: Any, txs: list[_Tx]) -> None:
+    """Add ``txs`` at the end of a ``Mempool.Simple`` in one transaction (as its tests ``modifyTVar``)."""
+
+    def stm(t: Any) -> None:
+        ms = t.read(mp.var)
+        seq = ms.mempool_seq + tuple(sm.WithIndex(ms.next_idx + i, tx) for i, tx in enumerate(txs))
+        t.write(
+            mp.var,
+            sm.MempoolSeq(ms.mempool_set | {tx.txid for tx in txs}, seq, ms.next_idx + len(txs)),
+        )
+
+    atomically(stm)
+
+
+def test_tx_submission_client_relays_the_mempool_and_ends_on_terminate(registry: Any) -> None:
+    """``aTxSubmission2Client`` (NTN:935-956) on its own thread, against a Haskell-style inbound.
+
+    The peer runs the V1 inbound (``Inbound/V1.hs``) with no init delay; the node's client
+    (``txSubmissionOutbound`` over the reader, ``maxUnacknowledgedTxIds = 10``) announces the
+    mempool's transactions and sends the ones the inbound asks for, in mempool order. Two
+    added while the inbound's blocking ``MsgRequestTxIds`` waits wake the client's wait (in
+    the app's own thread, on the mempool ``TVar``). ``Terminate`` on the hot variable
+    (``deactivatePeerConnection``, PeerStateActions.hs:996-1004) ends that wait: the client
+    answers ``MsgDone`` and returns (``NoInitiatorResult``), the inbound reads the
+    ``MsgDone``, and keep-alive runs on.
+
+    The test deactivates, then closes, because a close alone races, in Haskell as here.
+    ``Terminate`` to every variable also ends keep-alive. Its ``unregister`` throws
+    ``AsyncCancelled`` to a fetch client still registered (``bracketKeepAliveClient``,
+    ouroboros-network ``Ouroboros/Network/KeepAlive/Registry.hs:66-96``). The kill shuts
+    the mux down (``miniProtocolKilled``, ``network-mux/src/Network/Mux.hs:547-579``), and
+    its ``cancelGroup`` cancels a tx-submission client that has not yet answered
+    ``MsgDone``. That branch is ``test_close_at_once_tears_the_connection_down``'s. A
+    close-only version of this test failed once in CI (2026-12-30, the client
+    ``AsyncCancelled`` with the fetch client killed).
+    """
+    first = [_Tx(i) for i in range(1, 4)]
+    later = [_Tx(i) for i in range(4, 6)]
+    mp = sm.new(lambda tx: tx.txid, first)
+    node = H.Node(
+        registry,
+        tx_submission_reader=lambda _reg: sm.get_reader(
+            lambda tx: tx.txid, lambda tx: tx.size, mp
+        ),
+        tx_codec=_TX_CODEC,
+    )
+    trunk = H.chain(3)
+    writer = _RecordingWriter()
+    peer = node.connect(
+        H.Peer(1, H.BlockTree(trunk), H.banal(trunk[-2]), tx_codec=_TX_CODEC, tx_writer=writer)
+    )
+    H.wait_until(lambda: writer.seen() == first, 10, "the inbound adds the first three")
+    _append(mp, later)
+    H.wait_until(lambda: writer.seen() == first + later, 10, "the inbound adds the later two")
+    assert "TxSubmissionClient" not in peer.outcomes
+    node.wait_tip(trunk[-2])
+    peer.control.hot.write(ControlMessage.TERMINATE)
+    peer.set_state(H.banal(trunk[-1]))  # chain-sync reads the control message on its next message
+    H.wait_until(
+        lambda: (
+            {"ChainSyncClient", "BlockFetchClient", "TxSubmissionClient"} <= set(peer.outcomes)
+        ),
+        10,
+        "the hot apps end",
+    )
+    outs = peer.connection.results()  # every outcome, the mux's included
+    out = outs["TxSubmissionClient"]
+    assert out.error is None and out.result is None, outs
+    H.wait_until(
+        lambda: ("TxSubmissionDone", None) in peer.served_log, 5, "the inbound reads MsgDone"
+    )
+    assert "KeepAliveClient" not in peer.outcomes and not peer.ended.is_set(), outs
+    peer.control.terminate()
+    peer.wait_ended(10)
+    assert peer.outcomes["TxSubmissionClient"] == out
+
+
+# ---------------------------------------------------------------------------
 # Measurement (recorded in docs/development/subsystems/miniprotocols-n2n.md; not a gate)
 # ---------------------------------------------------------------------------
 
 
+# The peer's own thread, its overview thread, the node's mux thread, the four app threads
+# and the chain-sync client's rejectInvalidBlocks watcher (withWatcher, Client.hs:381-384).
+PEER_THREADS = 8
+
+
 def test_measure_threads_and_rss_per_peer(registry: Any) -> None:
-    """Threads and RSS of 1 and of 10 connected peers, each with its three app threads."""
+    """Threads and RSS of 1 and of 10 connected peers, each with its four app threads.
+
+    Per peer the harness also runs the peer's own thread, its overview thread and the
+    node's mux thread, and the chain-sync client runs its rejectInvalidBlocks watcher in a
+    thread of its own, so a peer adds eight threads here; on the node a connection adds
+    the four app threads, the watcher and the connection's runner thread.
+    """
     node = H.Node(registry)
     trunk = H.chain(3)
     tree = H.BlockTree(trunk)
-    base_threads, base_rss = threading.active_count(), H.rss_bytes()
+    # Only the threads this test starts: a thread an earlier test left on this worker may
+    # end at any time, which would move a process-wide count (threading.active_count).
+    base = set(threading.enumerate())
+
+    def ours() -> int:
+        return len(set(threading.enumerate()) - base)
+
+    base_threads, base_rss = 0, H.rss_bytes()
     node.connect(H.Peer(1, tree, H.banal(trunk[-1])))
     node.wait_tip(trunk[-1])
     H.wait_until(lambda: node.handles() == {1}, 5, "peer 1 registered")
-    one_threads, one_rss = threading.active_count(), H.rss_bytes()
+    # A peer's chain-sync handle registers before all of its app threads have started,
+    # so a count taken right then can miss one under load (6.9/peer on the runner): wait
+    # until each peer's eight threads are up before measuring.
+    H.wait_until(lambda: ours() == PEER_THREADS, 5, f"peer 1's {PEER_THREADS} threads")
+    one_threads, one_rss = ours(), H.rss_bytes()
     for pid in range(2, 11):
         node.connect(H.Peer(pid, tree, H.banal(trunk[-1])))
     H.wait_until(lambda: node.handles() == set(range(1, 11)), 10, "10 peers registered")
-    ten_threads, ten_rss = threading.active_count(), H.rss_bytes()
+    H.wait_until(lambda: ours() == 10 * PEER_THREADS, 10, f"10 peers' {10 * PEER_THREADS} threads")
+    ten_threads, ten_rss = ours(), H.rss_bytes()
     print(
         "\nper-peer measurement:"
         f" threads base={base_threads} one={one_threads} ten={ten_threads}"

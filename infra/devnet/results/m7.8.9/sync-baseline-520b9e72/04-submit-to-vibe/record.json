@@ -1,0 +1,183 @@
+{
+ "argv": [
+  "infra/devnet/scripts/battery_steps/submit_to_vibe.sh"
+ ],
+ "commit": "520b9e7284ac77249af49a2408f8c383f4522a2a",
+ "ended_utc": "2026-12-29T19:16:26.551Z",
+ "env": {
+  "active_slots_coeff": 0.05,
+  "epoch_length": 500,
+  "expected_header_protocol_version": [
+   11,
+   6
+  ],
+  "genesis_protocol_version": {
+   "major": 10,
+   "minor": 0
+  },
+  "profile": "conway",
+  "security_param": 5,
+  "slot_length": 0.1,
+  "system_start": "2026-12-29T18:34:29Z",
+  "testnet_magic": 42
+ },
+ "exit": 1,
+ "group": "",
+ "images": {
+  "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "vibe-relay": "sha256:01e7301d92f3afd987adeb86065b0e04b79981f7217481dbe0db4d1c2a6d6d01"
+ },
+ "index": 4,
+ "kind": "state-changing",
+ "marks": {},
+ "name": "submit-to-vibe",
+ "needles": {
+  "haskell-node-1": {
+   "Exception": 4,
+   "Traceback": 0
+  },
+  "vibe-relay": {
+   "Exception": 0,
+   "Traceback": 0
+  }
+ },
+ "reason": "11 of 15 differ from haskell-node-1: fanout, valid, valid-chained, sig-flip, dup-witness, expired-ttl, wrong-network, double-spend, resubmit, unregistered-drep, valid-after",
+ "started_utc": "2026-12-29T19:16:24.550Z",
+ "summary": {
+  "detail": {
+   "cases": 15,
+   "haskell": "haskell-node-1",
+   "mempool_mismatches": [
+    "fanout",
+    "valid",
+    "valid-chained",
+    "sig-63",
+    "sig-65",
+    "sig-flip",
+    "vkey-31",
+    "dup-witness",
+    "trailing-bytes",
+    "expired-ttl",
+    "wrong-network",
+    "double-spend",
+    "resubmit",
+    "unregistered-drep",
+    "valid-after"
+   ],
+   "reason": "11 of 15 differ from haskell-node-1: fanout, valid, valid-chained, sig-flip, dup-witness, expired-ttl, wrong-network, double-spend, resubmit, unregistered-drep, valid-after",
+   "runner_exit": 1,
+   "table": [
+    {
+     "case": "fanout",
+     "haskell": "MsgAcceptTx",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "valid",
+     "haskell": "MsgAcceptTx",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "valid-chained",
+     "haskell": "MsgAcceptTx",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "sig-63",
+     "haskell": "connection_closed",
+     "match": true,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "sig-65",
+     "haskell": "connection_closed",
+     "match": true,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "sig-flip",
+     "haskell": "MsgRejectTx:81820681820182018158206d504dbe9f5e30474b1351d5dec6429f15fe9bf9765bbc",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "vkey-31",
+     "haskell": "connection_closed",
+     "match": true,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "dup-witness",
+     "haskell": "MsgAcceptTx",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "trailing-bytes",
+     "haskell": "connection_closed",
+     "match": true,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "expired-ttl",
+     "haskell": "MsgRejectTx:818206818201820083028280811961ad196212",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "wrong-network",
+     "haskell": "MsgRejectTx:8182068182018200830700d9010281581d61b2d9c4d4fcfba84f2173bf6db163f3ec",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "double-spend",
+     "haskell": "MsgRejectTx:8182068182077844416c6c20696e7075747320617265207370656e742e205472616e",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "resubmit",
+     "haskell": "MsgRejectTx:8182068182077844416c6c20696e7075747320617265207370656e742e205472616e",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "unregistered-drep",
+     "haskell": "MsgRejectTx:8182068182028201820182058200581c0553125c792f8eeb9158c70e194e4120f50b",
+     "match": false,
+     "vibe": "connection_closed"
+    },
+    {
+     "case": "valid-after",
+     "haskell": "MsgAcceptTx",
+     "match": false,
+     "vibe": "connection_closed"
+    }
+   ],
+   "verdict": "fail",
+   "verdict_mismatches": [
+    "fanout",
+    "valid",
+    "valid-chained",
+    "sig-flip",
+    "dup-witness",
+    "expired-ttl",
+    "wrong-network",
+    "double-spend",
+    "resubmit",
+    "unregistered-drep",
+    "valid-after"
+   ],
+   "vibe": "vibe-relay"
+  },
+  "reason": "11 of 15 differ from haskell-node-1: fanout, valid, valid-chained, sig-flip, dup-witness, expired-ttl, wrong-network, double-spend, resubmit, unregistered-drep, valid-after",
+  "verdict": "fail"
+ },
+ "verdict": "fail",
+ "voided_by": null
+}

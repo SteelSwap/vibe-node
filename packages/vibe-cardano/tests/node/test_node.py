@@ -3,8 +3,7 @@
 Tests cover:
 - NodeConfig construction
 - PoolKeys dataclass (decoded credentials, no cold signing key)
-- SlotClock timing (with short slot_length for fast tests)
-- PeerManager connect/disconnect/reconnect
+- StaticPeerConnector's peer list and the static peers of a config
 - N2N and N2C miniprotocol bundle registration
 - Forge loop structure (mock leadership check)
 - run_node entering the run shell
@@ -17,7 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from vibe.cardano.consensus.slot_arithmetic import SlotConfig
+from vibe.cardano.consensus.blockchain_time import CURRENT_SLOT_UNKNOWN
 from vibe.cardano.network.node_to_node import node_to_node_protocols
 from vibe.cardano.node.config import NodeConfig, PeerAddress, PoolKeys
 from vibe.cardano.node.inbound_server import (
@@ -26,25 +25,13 @@ from vibe.cardano.node.inbound_server import (
 from vibe.cardano.node.inbound_server import (
     setup_n2c_mux as _setup_n2c_mux,
 )
-from vibe.cardano.node.run import (
-    PeerManager,
-    SlotClock,
-)
+from vibe.cardano.node.static_peers import StaticPeer, StaticPeerConnector, static_peers
+from vibe.cardano.testing.fakes.clock import FakeBlockchainTime
 from vibe.core.multiplexer import Bearer
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def fast_slot_config() -> SlotConfig:
-    """SlotConfig with 10ms slots for fast testing."""
-    return SlotConfig(
-        system_start=datetime.now(UTC),
-        slot_length=0.01,
-        epoch_length=100,
-    )
 
 
 def _make_pool_keys() -> PoolKeys:
@@ -87,8 +74,6 @@ def sample_config(sample_pool_keys: PoolKeys) -> NodeConfig:
     """A NodeConfig for testing."""
     return NodeConfig(
         network_magic=2,  # preview
-        slot_length=0.01,
-        epoch_length=100,
         security_param=10,
         active_slot_coeff=0.05,
         system_start=datetime.now(UTC),
@@ -143,101 +128,109 @@ class TestNodeConfig:
 
 
 # ---------------------------------------------------------------------------
-# SlotClock tests
+# StaticPeerConnector tests
 # ---------------------------------------------------------------------------
 
 
-class TestSlotClock:
-    """Tests for the SlotClock timing mechanism."""
-
-    def test_current_slot(self, fast_slot_config: SlotConfig) -> None:
-        """current_slot returns slot 0 immediately after system_start."""
-        clock = SlotClock(fast_slot_config)
-        slot = clock.current_slot()
-        # With 10ms slots and system_start=now, we should be at slot 0 or 1.
-        assert slot >= 0
-
-    @pytest.mark.asyncio
-    async def test_wait_for_next_slot(self, fast_slot_config: SlotConfig) -> None:
-        """wait_for_next_slot returns the next slot after a short wait."""
-        clock = SlotClock(fast_slot_config)
-        before = clock.current_slot()
-        slot = await clock.wait_for_next_slot()
-        assert slot >= before + 1
-
-    @pytest.mark.asyncio
-    async def test_wait_for_slot_past(self, fast_slot_config: SlotConfig) -> None:
-        """wait_for_slot returns immediately for a past slot."""
-        clock = SlotClock(fast_slot_config)
-        result = await clock.wait_for_slot(0)
-        assert result == 0
-
-    @pytest.mark.asyncio
-    async def test_wait_for_slot_fires_at_boundary(self, fast_slot_config: SlotConfig) -> None:
-        """wait_for_slot with a near-future slot completes quickly."""
-        clock = SlotClock(fast_slot_config)
-        current = clock.current_slot()
-        target = current + 2
-
-        import time
-
-        start = time.monotonic()
-        result = await clock.wait_for_slot(target)
-        elapsed = time.monotonic() - start
-
-        assert result == target
-        # With 10ms slots, waiting 2 slots should take ~20ms.
-        # Allow generous tolerance for CI.
-        assert elapsed < 0.5
-
-    def test_stop(self, fast_slot_config: SlotConfig) -> None:
-        """stop() sets the stopped flag."""
-        clock = SlotClock(fast_slot_config)
-        assert clock._stopped is False
-        clock.stop()
-        assert clock._stopped is True
-
-    def test_slot_config_property(self, fast_slot_config: SlotConfig) -> None:
-        """slot_config property exposes the underlying config."""
-        clock = SlotClock(fast_slot_config)
-        assert clock.slot_config is fast_slot_config
+def _connector(config: NodeConfig, peers: list[StaticPeer] | None = None) -> StaticPeerConnector:
+    return StaticPeerConnector(
+        peers if peers is not None else static_peers(config),
+        network_magic=config.network_magic,
+        peer_sharing=config.peer_sharing,
+    )
 
 
-# ---------------------------------------------------------------------------
-# PeerManager tests
-# ---------------------------------------------------------------------------
-
-
-class TestPeerManager:
-    """Tests for PeerManager connection management."""
+class TestStaticPeerConnector:
+    """The static-peer connector's peer list (the connections: test_resilience.py and
+    test_outbound_n2n_connection.py).
+    """
 
     def test_add_peer(self, relay_config: NodeConfig) -> None:
         """add_peer registers a peer."""
-        pm = PeerManager(relay_config)
-        addr = PeerAddress(host="10.0.0.1", port=3001)
-        pm.add_peer(addr)
-        assert "10.0.0.1:3001" in pm.peer_ids
+        connector = _connector(relay_config, [])
+        connector.add_peer(PeerAddress(host="192.0.2.1", port=3001))
+        assert "192.0.2.1:3001" in connector.peer_ids
 
     def test_add_peer_deduplicate(self, relay_config: NodeConfig) -> None:
         """Adding the same peer twice doesn't create duplicates."""
-        pm = PeerManager(relay_config)
-        addr = PeerAddress(host="10.0.0.1", port=3001)
-        pm.add_peer(addr)
-        pm.add_peer(addr)
-        assert len(pm.peer_ids) == 1
+        addr = PeerAddress(host="192.0.2.1", port=3001)
+        connector = _connector(relay_config, [StaticPeer(addr), StaticPeer(addr)])
+        connector.add_peer(addr)
+        assert connector.peer_ids == ["192.0.2.1:3001"]
 
     def test_initial_connected_count(self, relay_config: NodeConfig) -> None:
         """No peers are connected initially."""
-        pm = PeerManager(relay_config)
-        pm.add_peer(PeerAddress(host="10.0.0.1", port=3001))
-        assert pm.connected_count == 0
+        connector = _connector(
+            relay_config, [StaticPeer(PeerAddress(host="192.0.2.1", port=3001))]
+        )
+        assert connector.connected_count == 0
 
     @pytest.mark.asyncio
     async def test_stop_without_start(self, relay_config: NodeConfig) -> None:
         """stop() is safe to call even if start() was never called."""
-        pm = PeerManager(relay_config)
-        pm.add_peer(PeerAddress(host="10.0.0.1", port=3001))
-        await pm.stop()  # Should not raise.
+        connector = _connector(
+            relay_config, [StaticPeer(PeerAddress(host="192.0.2.1", port=3001))]
+        )
+        await connector.stop()  # Should not raise.
+
+    def test_static_peers_are_the_config_peers_with_isPeerTrustable(self) -> None:
+        """Every ``config.peers`` address once, in order; trustable only for a local root of
+        an ``IsTrustable`` group (``isPeerTrustable``, cardano-diffusion
+        ``Cardano/Network/PeerSelection/State/LocalRootPeers.hs:46-54``): the first group
+        listing a peer decides, and a group whose valency comes to 0 is dropped
+        (``fromGroups``, ``Ouroboros/Network/PeerSelection/State/LocalRootPeers.hs:159-180``).
+        Public roots and bootstrap peers are never trustable.
+        """
+        import json
+
+        from vibe.cardano.node.__main__ import topology_peers
+        from vibe.cardano.node.topology_json import either_decode
+
+        ap = lambda host: {"address": host, "port": 3001}  # noqa: E731
+        topology = either_decode(
+            json.dumps(
+                {
+                    "localRoots": [
+                        {
+                            "accessPoints": [ap("192.0.2.1"), ap("192.0.2.2")],
+                            "advertise": False,
+                            "trustable": True,
+                            "valency": 2,
+                        },
+                        {
+                            "accessPoints": [ap("192.0.2.2"), ap("192.0.2.3")],
+                            "advertise": False,
+                            "trustable": False,
+                            "valency": 2,
+                        },
+                        {
+                            "accessPoints": [ap("192.0.2.4")],
+                            "advertise": False,
+                            "trustable": True,
+                            "valency": 0,
+                        },
+                    ],
+                    "publicRoots": [{"accessPoints": [ap("192.0.2.5")], "advertise": False}],
+                    "bootstrapPeers": [ap("192.0.2.6")],
+                    "useLedgerAfterSlot": -1,
+                }
+            ).encode()
+        )
+        assert not isinstance(topology, str), topology
+        config = NodeConfig(network_magic=42, peers=topology_peers(topology), topology=topology)
+        got = {str(p.address): p.trustable for p in static_peers(config)}
+        assert list(got) == [f"192.0.2.{i}:3001" for i in range(1, 7)]
+        assert got == {
+            "192.0.2.1:3001": True,
+            "192.0.2.2:3001": True,
+            "192.0.2.3:3001": False,
+            "192.0.2.4:3001": False,
+            "192.0.2.5:3001": False,
+            "192.0.2.6:3001": False,
+        }
+        # no topology (a peers list from the command line): nothing is trustable
+        bare = NodeConfig(network_magic=42, peers=config.peers + config.peers)
+        assert [p.trustable for p in static_peers(bare)] == [False] * 6
 
 
 # ---------------------------------------------------------------------------
@@ -298,16 +291,17 @@ class TestForgeLoop:
         from vibe.cardano.node.forge_loop import forge_loop
 
         config = NodeConfig(network_magic=2, pool_keys=None)
-        slot_config = SlotConfig(
-            system_start=datetime.now(UTC),
-            slot_length=0.01,
-            epoch_length=100,
-        )
         shutdown = threading.Event()
         block_received = threading.Event()
 
         # Should return immediately (no pool keys).
-        forge_loop(config, slot_config, shutdown, block_received, chain_db=None)
+        forge_loop(
+            config,
+            FakeBlockchainTime(CURRENT_SLOT_UNKNOWN),
+            shutdown,
+            block_received,
+            chain_db=None,
+        )
 
     def test_forge_loop_respects_shutdown(self) -> None:
         """Forge loop exits when shutdown_event is set."""
@@ -318,16 +312,16 @@ class TestForgeLoop:
         from .forge_harness import FakeChainDb, loop_config
 
         config = loop_config(_make_pool_keys())
-        slot_config = SlotConfig(
-            system_start=config.system_start,
-            slot_length=config.slot_length,
-            epoch_length=config.epoch_length,
-        )
         shutdown = threading.Event()
-        # Set shutdown immediately — forge loop should exit promptly.
+        # Set shutdown immediately — forge loop should exit promptly, even
+        # with the slot unknown (its knownSlotWatcher read would retry).
         shutdown.set()
         forge_loop(
-            config, slot_config, shutdown, threading.Event(), chain_db=FakeChainDb(lambda: 100)
+            config,
+            FakeBlockchainTime(CURRENT_SLOT_UNKNOWN),
+            shutdown,
+            threading.Event(),
+            chain_db=FakeChainDb(lambda: 100),
         )
         # If we get here, the forge loop exited cleanly.
 
@@ -338,11 +332,14 @@ class TestForgeLoop:
         from vibe.cardano.node.forge_loop import forge_loop
 
         config = NodeConfig(network_magic=2, pool_keys=_make_pool_keys())
-        slot_config = SlotConfig(
-            system_start=datetime.now(UTC), slot_length=0.01, epoch_length=100
-        )
         with pytest.raises(ValueError, match="protocol_info"):
-            forge_loop(config, slot_config, threading.Event(), threading.Event(), chain_db=None)
+            forge_loop(
+                config,
+                FakeBlockchainTime(CURRENT_SLOT_UNKNOWN),
+                threading.Event(),
+                threading.Event(),
+                chain_db=None,
+            )
 
 
 # ---------------------------------------------------------------------------

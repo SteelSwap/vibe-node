@@ -307,6 +307,32 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
     entrypoint: ["python3", "/opt/gov/cost_model_governance.py"]
 
+  # The M7.8.9 node-to-client runner (scripts/submit_to_vibe.py; the
+  # battery steps submit_to_vibe.sh and sync_measure.sh): python3 and
+  # cardano-cli 11.2.4 with every node's socket read-only at
+  # /sockets/<service>/node.socket (a Unix socket connects on a read-only
+  # mount), so the same bytes go to vibe and to a Haskell node. It reads the
+  # devnet's throwaway keys in place from the env volume and prints no key.
+  tx-submit:
+    profiles: [submit]
+    image: vibe-devnet-init:11.2.4
+    restart: "no"
+    depends_on:
+      devnet-init:
+        condition: service_completed_successfully
+    volumes:
+      - env:/env:ro
+      - node1:/sockets/haskell-node-1:ro
+      - node2:/sockets/haskell-node-2:ro
+      - node3:/sockets/vibe-node:ro
+      - relay:/sockets/vibe-relay:ro
+      - standin:/sockets/vibe-uv-standin:ro
+      - ./scripts:/opt/submit:ro
+      - ../ledger-oracle/scripts:/opt/ledger-oracle:ro
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    entrypoint: ["python3"]
+
   # One-shot helpers (python3 + the toolbox binaries) on the devnet network.
   probe:
     profiles: [probe]

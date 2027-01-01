@@ -741,6 +741,7 @@ check that the base's layers are a prefix of the build's (`images.json`).
 | amd64 | `sha256:b43e91389f5cf0395b17bdb5bf95e4f0ae416eb8f48f6f5eebde830a51dd655a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit ee1eab9f (the same five layers as da1ba95a's build; only the revision label differs) | `tests/conformance/vectors/plutus/cost-model-governance/records.jsonl`, `cost_model_governance.meta.json` (M7.5.8 PLU-9, VNODE-498) |
 | amd64 | `sha256:50c86098cc34622586669d7e8f3f7151f6e22b4105b6fd944250051038111143` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 49703f07 (the same five layers as da1ba95a's build; only the revision label differs) | `tests/conformance/vectors/ledger/v3_reject/cases.jsonl`, `run.json`, `meta.json` (M7.5.9b, VNODE-564) |
 | amd64 | `sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit a5ebddd9 (`scripts/chaindb_capture.sh`, 2026-12-28; `chain.meta.json`'s `devnet_init_built_from_node_image`, from the run's `facts.json`, records that the base's layers are a prefix of its own) | `tests/conformance/vectors/chaindb/devnet-live-forks/` (`capture.meta.json`), `tests/conformance/vectors/block/devnet-live-chain/` (`chain.meta.json`; its db-analyser snapshots and `env/`) (M7.0.11c) |
+| amd64 | `sha256:a7d8d3ec3bdee020dab6c6d16961e45d9e23c55a4be687f4459282f968c9fd8a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 10288666 (its revision label and per-commit tag; created 2026-12-31). Its five layers start with the base's three, its fourth (the release's `/opt/cardano-node`) is the same layer as the earlier 2026-12-30 build d48239d3's, and only its fifth (the image's own `/opt/devnet` scripts, unused by these runs, which mount the commit's `infra/devnet/scripts` and `packages/vibe-tools/src`) differs | `infra/devnet/results/m7.0.16b/` (`runs.json`, each scenario's `chains.json` and `run/result.json`; M7.0.16b, VNODE-802) |
 | arm64 | `sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1` | `sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496` (containerd store) | a local build outside the slots from the tree of commit c49011c6 (M7.0.6: its `/opt/devnet` scripts are that commit's, without the later `probe_tip.py`; containerd image store, created 2026-12-22T00:27Z); its five layers start with the base's three. It holds the release's `cardano-node` 11.2.4, `cardano-cli` 11.7.0.0 and `db-analyser` (git rev `206291115de9cc2c6661827e60748468062f421b`) | `tests/conformance/vectors/consensus/praos-header-replay-preview/` (`replay.meta.json`; m7.3.9b, VNODE-683), `praos-header-replay-preview-pv11-cut/`, `praos-header-replay-preview-pv11-tip/`, `praos-header-replay/chain.json` (m7.3.9b); `tests/conformance/vectors/network/n2c_cli_vibe.json` (m7.8.1c); `tests/conformance/vectors/node/genesis/errors.json` (m7.3.7); `tests/conformance/vectors/serialization/preview-history/summary.json`; the two db-analyser snapshots of `tests/conformance/vectors/ledger/preview-epoch-1519-script-data-hash/` (its README; m7.1.10b); `tests/conformance/vectors/block/devnet-resign-chain/` (`chain.meta.json`; M7.0.11c, `scripts/block_chain.py --keep-keys`: the chain, its snapshots and its three pools' throwaway keys); `tests/conformance/vectors/block/devnet-conway-chain/` (`chain.meta.json`) and `tests/conformance/vectors/chaindb/devnet-conway-forks/` (`capture.meta.json`; M7.0.11e); `tests/conformance/vectors/ledger/epoch-boundary/chain/` (`chain.meta.json`; M7.4.13c) |
 
 **Image tags and `--require-image-commit`.** Three images are built from the
@@ -2610,7 +2611,7 @@ replace vibe-relay's `--config` and `--topology` for the soak. That driver
 adds it to `COMPOSE_FILE` for its own calls. The M7.0.12b s2 cases are not
 in the battery: they have no driver yet and stay a scenario hold.
 
-## Prepared-chain injector (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c)
+## Prepared-chain injector (M7.3.8, M7.3.8c, M7.3.8h, M7.3.8i, M7.3.9b(b), M7.3.13c)
 
 `vibe.tools.devnet.injector` is a test peer that serves a *prepared chain* to
 a victim node over N2N chain-sync and block-fetch (VNODE-645, VNODE-646,
@@ -2625,7 +2626,7 @@ compares). Their blocks are the first ten of the M7.0.11c re-signing chain
 pools' throwaway keys), plus blocks forged again by
 `vibe.tools.conformance.resign`, so their KES and VRF signatures hold and
 only what is under test is wrong. The module docstring lists every case and
-the Haskell check it is aimed at. There are 36:
+the Haskell check it is aimed at. There are 39:
 
 | Kind | Cases | Haskell's answer |
 |---|---|---|
@@ -2634,6 +2635,7 @@ the Haskell check it is aimed at. There are 36:
 | Invalid blocks | `foreign_tx_ledger`: a body from another chain, with its hash and size in a re-signed header; `aligned_valid_flags_dup`: IsValid indices `[0, 0]` | `LedgersFailure`; the second is *observe*: Haskell's answer is recorded, not expected (VNODE-679) |
 | Forks deeper than 1 | `fork_switch_depth3` (a longer fork from block 2), `fork_shorter_depth3` (a shorter one), `fork_beyond_k` (a longer fork from block 0, deeper than k = 5) | switch; keep; `NoMoreIntersection` (ChainSync client, Client.hs:1476-1515: the first fork header no longer intersects within k; measured, see `results/m7.3.8c-injector/`) |
 | Duplicates | `dup_header_repeat` (block 5's header twice); `dup_rollback_reserve` (the chain, a rollback to block 3, then blocks 4 and 5 again) | `UnexpectedBlockNo` from the ChainSync client; keep the tip |
+| The ChainSync client's checks (M7.3.8h, M7.7.13's acceptance) | `kes_sig_bitflip` (the KES signature whole, one bit flipped); `leader_value_too_big` (block 5 one slot later, its VRF evaluated for a slot its pool does not lead); `known_invalid_header` (`rs_body_size`'s ledger-invalid block 5, then block 6 on top of it, held until block 5 is fetched) | `InvalidKesSignatureOCERT`, `VRFLeaderValueTooBig` (Praos.hs:646, 600); the ChainSync client drops the peer with `InvalidBlock` (`checkKnownInvalid`, Client.hs:1652-1692, or `invalidBlockRejector`, 2103-2150; traced `"exception":"InvalidBlock ..."`). Not yet run live: VNODE-804 |
 | Forks of equal length (M7.3.5) | `tie_vrf_switch_lower` and `tie_vrf_keep_lower` (one-block forks 4 slots apart, both orders); `tie_outside_window_keep_first` and `_rev` (22 slots apart, both orders); `tie_same_slot_higher_issue_no` and `tie_same_slot_lower_issue_no` (block 5 and block 5 with opcert issue number + 1, both orders) | the lower VRF wins inside the 5-slot window; outside it, the tip seen first stays; on the same slot and issuer, the higher issue number wins (`comparePraos`, Praos/Common.hs:125-168; `RestrictedVRFTiebreaker 5`, Shelley/Ledger/Config.hs:87-93) |
 
 ### Phases, holds and the gate
@@ -2669,6 +2671,35 @@ Per victim and case `result.json` holds two things:
 * **check**: the outcome against the frozen expectation (the tip and the
   case's constructor). For the Haskell victim this is the oracle's own
   check, and a `fail` there means the case or the tool is wrong.
+* **disconnect** (M7.3.8h): a case whose `expect.disconnect` names one of
+  its needles (only `known_invalid_header`) also needs the victim to close
+  the injector's connection after the case's *trigger* went out on that
+  connection: the header on top of the invalid block (`checkKnownInvalid`,
+  ChainSync/Client.hs:1687-1692), or the invalid block itself when nothing
+  is served on top of it. The injector counts those closes (`observed.drops`,
+  read before the victim is stopped, since stopping it closes the connection
+  too) apart from closes after an invalid header but before the trigger
+  (`observed.early_drops`): Haskell's `invalidBlockRejector` forgives an
+  invalid candidate tip (Client.hs:2145-2152), so a drop over block 5 itself
+  is not Haskell's drop. The outcome records `disconnected` and
+  `dropped_early`, and Haskell's check also needs the named needle in its log
+  (vibe names its exceptions its own way) and no early drop.
+* **every drop is compared** (M7.3.8h). A dropped connection is something a
+  peer sees, so on every case the comparison needs vibe's three drop flags
+  to be Haskell's, besides the verdict and tip: `disconnected` (after the
+  trigger), `dropped_early` (over the invalid tip before it) and
+  `dropped_other` (`observed.other_drops`: a case with no invalid block,
+  such as an accept case, a deep fork or a repeated header, or a drop
+  before any invalid header went out). vibe dropping where Haskell kept the
+  connection fails, as on `known_invalid_header`'s block 5, which Haskell's
+  pipelining forgives. vibe keeping what Haskell dropped is
+  `expected-pending` on M7.7.13 at the header, fetch and ledger stages,
+  where Haskell's ChainSync client is what drops (its header validation,
+  `checkKnownInvalid` and `invalidBlockRejector`, Client.hs:1652-1692,
+  2103-2150), and fails once M7.7.13 has landed. At the decode stage the
+  codec drops, not the client, so it fails at once. With diffusion
+  pipelining no ChainDB check drops a peer, so the tip alone cannot show
+  any of this.
 
 A run settles (`settle_s`, 3 s, then stops) only once the victim is on the
 expected tip, with the case's constructor logged for a reject case, the last
@@ -2683,13 +2714,211 @@ The judge then compares, per case:
 
 | Status | When |
 |---|---|
-| `pass` | the Haskell check passed, and vibe's outcome is Haskell's: the same adopted or rejected, on the same tip |
-| `expected-before-C2` | in a case of the `header` stage, vibe adopted what Haskell rejected. vibe's live path validates headers only after the C2 train (PC-C), so this is recorded, not failed; `--after-c2` (`INJECTOR_AFTER_C2=1`) makes it a `fail` |
+| `pass` | the Haskell check passed, and vibe's outcome is Haskell's: the same adopted or rejected, on the same tip, and for a rejection the same class: the case's constructors each victim's log named (`observed.needles`, the disconnect needle aside, which is Haskell's trace form) are equal. vibe's ChainDB errors carry Haskell's constructor names |
+| `tip-only` | as `pass`, but vibe's log names none of the case's constructors (it dropped the peer at block-fetch, say, with no ChainDB line), so only the verdict and the tip agree. Recorded, not failed, and reported as such. One case maps vibe's own words to Haskell's needle (`NEEDLE_EQUIVALENTS`, coordinator ruling 2026-12-30): in `aligned_valid_flags_dup` Haskell's only trace is GHC's ErrorCall text, "replicate takes a nonnegative integer argument" (cardano-ledger's `alignedValidFlags`, Alonzo/BlockBody/Internal.hs:284-291, called from the decoder at :233, at the vendored pin 8af7a3a9), and vibe's port logs `alignedValidFlags: Seq.replicate -1`. The mapping counts only there, and only where the tip and the drops agree too; the gap entry is docs/specs/gaps/networking.md, "IsValid indices are not ascending". The judge rescans a kept victim.log for records that predate `observed.equivalents` |
+| `expected-before-C2` | in a case of the `header` stage with no pending module, vibe adopted what Haskell rejected. vibe's live path validates headers only after the C2 train (PC-C), so this is recorded, not failed; `--after-c2` (`INJECTOR_AFTER_C2=1`) makes it a `fail` |
+| `expected-pending` | in a case that names a `pending` module (`cases.json`), vibe adopted what Haskell rejected, and the judge was not told that module has landed. Recorded, not failed, with or without `--after-c2`; `--landed MODULE` (`INJECTOR_LANDED`) judges the case by the rows above and below. `dup_header_repeat` names `M7.7.13` (M7.3.8g): Haskell's ChainSync client refuses the repeated header (`checkValid`, `UnexpectedBlockNo`), which no ChainDB check can do, so C2 does not bring it to vibe; M7.7.13's chain-sync header validation does. `known_invalid_header` names it too (M7.3.8h). On every case, vibe keeping a connection Haskell's ChainSync client drops (header, fetch or ledger stage) is also `expected-pending` until `M7.7.13` has landed |
 | `void` | a victim did not run, did not connect, or has no result; Haskell's run ended before the case's last phase was served; or vibe agreed with Haskell but its run ended before the last phase, or before the injector served it the crafted header Haskell was served (it kept the parent without being asked) |
-| `fail` | anything else: vibe rejected what Haskell adopted, adopted what Haskell rejected at the fetch, decode or ledger stage, took another fork than Haskell in an accept case, kept a different tip, stalled or exited, or the Haskell check failed |
+| `fail` | anything else: vibe dropped a connection Haskell kept, or kept one Haskell dropped at the decode stage or with M7.7.13 landed; vibe rejected with another class than Haskell's, rejected what Haskell adopted, adopted what Haskell rejected at the fetch, decode or ledger stage, took another fork than Haskell in an accept case, kept a different tip, stalled or exited, or the Haskell check failed |
 
 The reason text is informational: the comparison is the verdict and the
 tip, not the wording of the error, because the two nodes log differently.
+
+### Live cases (M7.3.8i)
+
+A frozen chain's slots lie days in the past, so none of its headers can be
+from the future. The live cases test the ChainSync client's in-future check
+(`InFutureCheck`, VNODE-805, for M7.7.13's acceptance) on a chain Haskell
+forges when the step starts (`INJECTOR_LIVE=1`, `batteries/injector-live.toml`):
+
+1. `scripts/block_chain.py --no-snapshots --slots N` runs in the toolbox
+   image. `cardano-testnet create-env` stamps a fresh `systemStart`, and
+   `db-synthesizer` forges every slot a pool leads, N slots ahead
+   (`INJECTOR_LIVE_SLOTS`, default 36000: an hour at 0.1 s). It keeps no keys.
+2. `python3 -m vibe.tools.devnet.injector live-cases` splits the ImmutableDB
+   chunks into blocks and writes `live/cases.json` with the two live cases.
+3. Both victims boot on that chain's genesis, under `$DEVNET_LOG_DIR/live`.
+
+When a live case starts, the injector picks its *target*: the first block
+whose slot onset is more than `warmup_s` (30 s) plus `lead_s` away, with at
+least `min_gap_s` after its parent's. It replays the chain live: every
+earlier header goes out no sooner than its slot's onset, and the target's
+`lead_s` seconds before it.
+
+| Case | Lead | Haskell's answer |
+|---|---|---|
+| `far_future_header` | 5 s, past `defaultClockSkew` (2 s, InFutureCheck.hs:206-207) | `InFutureHeaderExceedsClockSkew (FarFutureHeaderException ...)` (InFutureCheck.hs:115, 168; ChainSync/Client.hs:1781): the connection is dropped and the tip stays at the parent. A reconnecting victim is not served the target again, because by then it would be on time |
+| `near_future_header` | 1 s, inside the skew | adopted, but the client holds the header until its slot's onset (`handleHeaderArrival`), so the block is not fetched before then. The injector records the fetch time; `expect.wait` makes the judge compare it with Haskell's |
+
+Both are pending M7.7.13. The lead must stay inside the hard-fork time
+horizon. 11.2.4's `CardanoEras` ends with Dijkstra, so Conway's horizon is
+its safe zone: 3k/f slots, rounded up to an epoch boundary
+(Shelley/Ledger/Ledger.hs:173), about 30-80 s on this profile. Beyond the
+horizon `checkTime` cannot translate the slot (`PastHorizon`): it waits in
+`readLedgerState` without judging (ChainSync/Client.hs:1765-1771), until the
+victim's selection advances far enough, and then judges with the header's
+original arrival time. The horizon counts from the victim's ledger tip, not
+the clock. With the injector as the only peer the selection never advances,
+so a header 120 s ahead is waited on, never refused; and Haskell-forged
+blocks have no slot gap that long.
+
+Each victim's target is picked when its own run starts, so the two victims'
+targets are different blocks of the same chain. Their tips therefore compare
+by role (`outcome.tip_role`: `target`, `parent` or `other`), not by hash. The
+injector records when each header went out (`observed.live.lead_s`): a victim
+still catching up asks for the target only after its release, and gets it
+later than the case meant. A run whose target went out more than 0.3 s short
+of its lead, or not at all, is void (a far-future header arriving on time
+would be adopted). The far case wants 6 s after the parent's onset, so the
+parent goes out 1 s before the target. A longer gap is rarer on a f = 0.05
+chain (an 8 s gap, 80 slots, comes once in about 60 blocks, two minutes,
+with a long tail), and the first live run timed out waiting for one. A target
+that would go out later than the case timeout less 30 s is refused at the
+start, and the case is void, instead of running into the timeout.
+
+### Fresh chains and forks (M7.0.16b)
+
+The live cases forge a chain whose slots lie ahead. The scheduled injector
+(M7.0.16b, VNODE-802) needs the opposite: chains, and forks of them, whose
+last slot ends just *before* the run starts serving. A victim in Genesis mode
+then sees no header older than the ChainSync historicity cutoff (133,200 s,
+`gcHistoricityCutoff`, ouroboros-consensus-diffusion
+`Ouroboros/Consensus/Node/Genesis.hs:148-151`; it applies to a
+`MsgAwaitReply` on an old candidate tip and to a `MsgRollBackward` past an old
+header, `ChainSync/Client/HistoricityCheck.hs:46-89`) and none past the 2 s
+clock skew (`defaultClockSkew`, `InFutureCheck.hs:203-207`).
+
+**Why a chain cannot be moved in time.** Editing the `systemStart` of a frozen
+chain does not shift it: the Praos initial nonce is the Shelley genesis
+file's Blake2b-256 (`genesisHashToPraosNonce`, cardano-node
+`cardano-node/src/Cardano/Node/Protocol/Cardano.hs:188-189` and
+`Protocol/Shelley.hs:99-100`; db-synthesizer's `mkInitialNonce`,
+`Cardano/Tools/Config.hs:154-158`), so a new start time is a new nonce and
+every VRF leader check of the old blocks fails. So the script re-forges:
+
+1. `cardano-testnet create-env` with the `conway` profile, as for every
+   chain. It stamps now + 15 s (`startTimeOffsetSeconds`,
+   `cardano-testnet/src/Testnet/Components/Configuration.hs:82-95,
+   159-175`). The script first checks that the `ByronGenesisHash` and
+   `ShelleyGenesisHash` create-env recorded equal its own hashes of the files.
+2. Both start times move to `now - ago`, in whole seconds: the Byron
+   `startTime` (canonical-JSON integer seconds, cardano-ledger
+   `Cardano/Chain/Genesis/Data.hs:95`) and the Shelley `systemStart`. They
+   must stay equal, because the hard-fork combinator takes one `SystemStart`
+   for all eras (`getSameConfigValue`,
+   `HardFork/Combinator/Node.hs:35-56`; Byron's `getSystemStart` is
+   `gdStartTime`, `Byron/Node.hs:292-295`). `ShelleyGenesisHash` is
+   recomputed over the file bytes and `ByronGenesisHash` over the canonical
+   JSON rendering (`readGenesisData`, `Genesis/Data.hs:164-181`); the Alonzo
+   and Conway genesis carry no time and keep theirs. `devnet.json`
+   (`init_env.py`'s record of the env) has its `system_start` moved too, so
+   no file names create-env's time any more. Nothing else in any file
+   changes. With `--end-margin M`, `ago` is the longest chain's slot count
+   times the slot length plus M, so the last slot ends at most M seconds
+   before the stamp and less than one second earlier than that (the start is
+   rounded down); `--system-start-ago S` sets `ago` directly. A chain whose
+   last slot would start after the stamp, or whose slot 0 would already be
+   past the cutoff (without `--allow-historic`), is refused.
+3. `db-synthesizer` forges the honest chain with all three pools, in segments
+   that stop at each fork slot. A fork `NAME:AT_SLOT:POOLS:SLOTS` is a copy
+   of the honest ChainDB after slots `0 .. AT_SLOT-1`, appended to (`-a`,
+   which resumes at the tip's slot + 1, `Cardano/Tools/DBSynthesizer/Run.hs:207-215`)
+   for slots up to `AT_SLOT + SLOTS - 1` with the pools POOLS only. No
+   ImmutableDB is truncated: each fork's prefix is the honest chain's own
+   ChainDB at that point. `AT_SLOT` 0 forges from Origin. A sparse fork
+   names fewer pools than the honest chain. Because a pool set leads its own
+   slots, the fork can share blocks past `AT_SLOT` (where the first leader
+   after it is one of its pools), so the manifest records the actual fork
+   point, the last shared block.
+4. Each chain's tip is read back from Haskell (an append of zero slots
+   prints the next slot and forges nothing) and its ImmutableDB listing from
+   `db-analyser --show-slot-block-no`; both must equal what the script reads
+   from the files.
+
+```bash
+OUT=$(mktemp -d)
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$OUT:/out" \
+    vibe-devnet-init:11.2.4 python3 /scripts/block_chain.py --out /out \
+    --slots 6000 --end-margin 10 \
+    --fork sparse:3000:3:3000 \
+    --fork rival:4500:1,2:1800 \
+    --image-id "$(docker image inspect --format '{{.Id}}' vibe-devnet-init:11.2.4)"
+```
+
+That is three chains at 0.1 s slots: `honest` (slots 0-5999, all pools),
+`sparse` (pool 3 alone from slot 3000 to 5999) and `rival` (pools 1 and 2
+from slot 4500 to 6299, so it ends 30 s after the honest chain); the start is
+moved so slot 6299 ends 10 s before the stamp. `--keep-keys` keeps the pools'
+keys in `keys/` as in the other mode. No ledger snapshot is taken.
+
+Output in `--out`: `env/` (the one genesis and configuration), and per chain
+`<name>/env/` (a copy of it), `<name>/immutable/` and `<name>/volatile/`, as
+db-synthesizer left them, so `injector.live_case_file` reads each chain
+directory unchanged. The ChainDB copies a block to the ImmutableDB only once
+k blocks follow it, in the background, so the last blocks of every chain are
+in `volatile/`, which `live_case_file` does not read; a fork with no block of
+its own in the ImmutableDB is reported on stderr.
+
+`chains.json`, the manifest:
+
+* `chains`: per chain its `name`, `parent` (`null` for `honest`), `pools`
+  and `pool_ids`, `slots` (first and last asked), `tip` (slot, block number,
+  hash) and `blocks` over the selected chain (ImmutableDB plus VolatileDB),
+  `selected_sha256` (SHA-256 of the selected chain's blocks, each block's
+  bytes as stored, in chain order, whichever database holds it),
+  `immutable` (`blocks`, `tip` and `sha256` of the chunk files concatenated
+  in chunk order) and `volatile_blocks`; a fork also has `fork`:
+  `requested_slot`, `point` (the last block shared with the parent, `null`
+  for Origin), `shared_blocks`, `diverges` and `immutable_diverges`.
+* `system_start` (both genesis forms, and create-env's), `timing` (slot
+  length, `chain_end_slot`, the margin or `ago`, `stamped_at`,
+  `last_slot_onset`, `last_slot_end`, `historicity_budget_s`: the seconds
+  from the stamp until slot 0 passes the cutoff), `genesis` (every genesis
+  file's recorded and computed hash, now and as create-env wrote them, and
+  the magic, epoch length, f and k).
+* `stake`: the genesis pools as create-env wrote them (`staking` and
+  `initialFunds`, and the embedded `extraConfig` injection,
+  cardano-ledger `Shelley/Genesis.hs:213-260, 796-803`), each with its pool
+  number (its cold key's Blake2b-224 is the pool ID), parameters, delegators
+  and delegated lovelace.
+* `steps`: every `db-synthesizer` run in order (chain, create or append,
+  pools, first slot, slots, blocks forged).
+* `argv`, `image_id` (from `--image-id`), and `binaries`: each tool's path,
+  SHA-256 and version output (db-synthesizer and db-analyser have no version
+  option, `app/DBSynthesizer/Parsers.hs:19-24` and `app/db-analyser.hs:29-40`,
+  so only their hash).
+
+**Rebuilding.** A fresh chain is defined by a public commit, the pinned
+toolbox image and the manifest. Running the same commit's script in the image
+with the manifest's `image_id` and the same `argv` gives an equivalent set of
+chains (same profile, pools, slot ranges, fork structure and margin), not
+the same bytes: create-env draws new keys and the stamp is a new time. For the
+same bytes, keep the keys (`--keep-keys`) with `env/`, and replay the
+manifest's `steps` with `db-synthesizer` in that image: build each
+`--bulk-credentials-file` from `keys/pool<i>/{opcert.cert,vrf.skey,kes.skey}`,
+copy the honest ChainDB after each segment that ends at a fork's
+`requested_slot`, and compare each chain's `selected_sha256` with
+`chains.json`. That is the comparison that counts: the ChainDB moves blocks
+to the ImmutableDB in the background, `k` behind the tip
+(`copyToImmutableDB`, `Storage/ChainDB/Impl/Background.hs:161-200`), so how
+many of the last blocks are in `immutable/` rather than `volatile/` when
+db-synthesizer closes the database is a race, and the ImmutableDB's
+`immutable.sha256` can differ between two runs that forged the same chain.
+Both databases store a block as the same `encodeDisk` bytes
+(`Storage/ImmutableDB/Impl.hs:569`, `Storage/VolatileDB/Impl.hs:396`), so the
+selected chain's hash does not depend on the split; `immutable.sha256` stays
+in the manifest as a secondary fact (it is what `live_case_file` reads).
+
+**Which tools made the chains.** create-env comes from the `cardano-testnet`
+in the official 11.2.4 release tarballs (amd64 `sha256:fb69ec27…`, arm64
+`sha256:f0bb8b86…`, per `infra/haskell-oracle/Dockerfile`). The amd64 one
+reports itself as `cardano-node 11.4.0 … git rev 0000…` (`binaries` in a fresh
+chain's manifest); the arm64 one's version string has not been checked yet
+(VNODE-813). The frozen conway env (`tests/conformance/vectors/block/devnet-resign-chain`)
+was made by the arm64 tarball's create-env. The `cardano-node`, `cardano-cli`,
+`db-synthesizer` and `db-analyser` that forge and judge everything are 11.2.4
+at `206291115de9cc2c6661827e60748468062f421b`.
 
 ### Running it
 
@@ -2726,11 +2955,16 @@ It starts no devnet service. Per victim it runs one one-off container with
 
 Environment: `INJECTOR_VICTIMS` (default `haskell vibe`), `INJECTOR_CASES`
 or the step's arguments (default all), `INJECTOR_TIMEOUT` (seconds per case,
-default 150), `INJECTOR_AFTER_C2=1`.
+default 150), `INJECTOR_LIVE=1` and `INJECTOR_LIVE_SLOTS` (the live cases,
+above), `INJECTOR_AFTER_C2=1`, `INJECTOR_LANDED` (space-separated
+module IDs whose pending cases are judged, e.g. `INJECTOR_LANDED=M7.7.13`;
+passed as `--landed M7.7.13`; a value that is not a module ID, such as
+`m7.7.13` or `M7.7.13,`, stops the judge with exit 2). The judge reads each case's pending module
+from `tests/conformance/vectors/injector/cases.json` (`--cases`).
 
 Records, in the step's `$DEVNET_LOG_DIR`: `summary.json` (`verdict`,
-`reason`, `counts` per status, `victims`, `oracle`, `before_c2`, and per case
-`detail`: module, findings, what, expect, status, reason and each victim's
+`reason`, `counts` per status, `victims`, `oracle`, `before_c2`, `landed`, and
+per case `detail`: module, findings, what, expect, pending, status, reason and each victim's
 outcome and check), `marks.json` (per case start, end and status),
 `images.json` (both images by ID), `run.log`, and per victim and case
 `<victim>/cases/<case>/result.json`, `events.jsonl` (each handshake,
@@ -2743,18 +2977,225 @@ pass) and `results/m7.3.8c-injector/` (the 36 cases, both victims, on the
 second devnet host: 34 pass, 2 expected-before-C2, `fork_beyond_k`'s
 expectation corrected to Haskell's measured `NoMoreIntersection`; the
 corrected judge makes `dup_rollback_reserve` void, because its Haskell run
-ended before the last phase: 33 pass, 2 expected-before-C2, 1 void).
+ended before the last phase: 33 pass, 2 expected-before-C2, 1 void; with
+the case file's pending module, M7.3.8g, `dup_header_repeat` is
+expected-pending: 33 pass, 1 expected-before-C2, 1 expected-pending, 1 void,
+and under `--after-c2` 33 pass, 1 expected-pending, 1 void, 1 fail, the fail
+being `wrong_era_header`, whose pre-C2 record the C2 battery supersedes).
 `tests/integration/devnet/test_chain_order_devnet.py` (M7.3.5) reads that
 summary for the tie and fork cases.
 
 Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 (every slot is in KES period 0).
 
+## Scheduled injector peers (M7.0.16b)
+
+`vibe.tools.devnet.scenario` (driven by `injector run-scenario`) serves
+several time-scheduled peers at once, each on its own port with its own chain,
+to one Haskell 11.2.4 victim booted in `ConsensusMode: GenesisMode`
+(VNODE-802). It exercises what one peer cannot reach: the Limit on Eagerness
+and the Genesis Density Disconnector, the Limit on Patience, ChainSync
+Jumping, the historicity check and the GSM. The model is upstream's point
+schedules (ouroboros-consensus 88ae3dbc, consensus-diffusion test
+`Test/Consensus/PointSchedule.hs`): each peer moves its advertised *tip*, the
+newest *header* and the newest *block* it may send at given seconds of a run
+clock shared by all peers (from the first handshake), and the servers answer
+as upstream's `PeerSimulator/Handlers.hs` do: a header point below the tip
+point is silence, so the victim waits in `StNext CanAwait` (10 s limit); at
+the tip, one `MsgAwaitReply`; on another branch, a rollback to where the
+branches meet. The module docstring has the details and the Haskell lines.
+
+One deliberate difference from upstream: after `MsgFindIntersect` the first
+`MsgRequestNext` is answered `MsgRollBackward` to the intersection, as a
+real node's follower answers (`chainSyncServerForFollower`,
+`MiniProtocol/ChainSync/Server.hs:98-157`), where upstream's PeerSimulator
+rolls forward at once (`handlerFindIntersection`,
+`PeerSimulator/Handlers.hs:73-89`). The victim then does what it does with a
+real peer: it sets that peer's `csLatestSlot`, which the GDD reads, to the
+intersection's slot (`ChainSync/Client.hs:1620`), and calls the CSJ
+`jgOnRollBackward` (`Client.hs:1622`), which disengages an objector rolled
+back below its bad point or a dynamo rolled back below its last jump
+(`onRollBackward`, `ChainSync/Client/Jumping.hs:527-539`). A jumper's
+rollback after an accepted jump is to the jump point itself, so it is
+untouched. No scenario here has an objector yet; one that does must expect
+this.
+
+Scenario files are TOML in `infra/devnet/scenarios/m7.0.16b/`. Each header
+gives the `block_chain.py` arguments that forge its chains and the Haskell
+source of every timing:
+
+| Scenario | Chains (`block_chain.py --out OUT --slots 2000 ...`) | Haskell's expected answer |
+|---|---|---|
+| `staller` | `--fork branch:1000:1:1000 --end-margin 30` | the staller dropped with `ExceededTimeLimit` (10 s in `StNext CanAwait`); the honest tip selected |
+| `slow_server` | `--end-margin 30` | the 1-header-per-8-s peer dropped with `EmptyBucket` about 200 s into Syncing (default bucket: 100 000 tokens, 500/s) |
+| `slow_server_tuned` | `--end-margin 30` | `EmptyBucket` about 8 s into Syncing (`BucketCapacity` 40, `BucketRate` 5) |
+| `sparse_fork` | `--fork sparse:1000:1:1000 --end-margin 30` | the sparse peer dropped with `DensityTooLow` (or `CandidateTooSparse`); the honest tip selected |
+| `csj` | `--end-margin 30`, with `--slots 20000` (about 1000 headers, so the bound's 100 of slack is a tenth of the chain) | three honest peers: a dynamo, accepted jumps (`CSJJumpSize` 100), honest downloads within upstream's bound (`min_end_s` 240 is a guess until a run measures the victim's fetch speed) |
+| `historicity` | `--system-start-ago 140000 --allow-historic` | the stale peer (blocks 0-5, inside the 300-slot forecast range from Origin, so its `MsgAwaitReply` is judged at once) dropped with `HistoricityError` |
+
+Forge the chains, then run one scenario, both in the toolbox image with no
+network (heavy jobs belong on the devnet host; take the devnet lock as for
+any run):
+
+```bash
+OUT=$PWD/scn-chains RUNS=$PWD/scn-runs; mkdir -p "$OUT" "$RUNS"
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$OUT:/out" \
+  vibe-devnet-init:11.2.4 python3 /scripts/block_chain.py --out /out \
+  --slots 2000 --fork branch:1000:1:1000 --end-margin 30
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONPATH=/src \
+  -v "$PWD/packages/vibe-tools/src:/src:ro" -v "$PWD/infra/devnet/scenarios:/scenarios:ro" \
+  -v "$OUT:/chains:ro" -v "$RUNS:/runs" \
+  vibe-devnet-init:11.2.4 python3 -m vibe.tools.devnet.injector run-scenario \
+  --chains /chains --scenario /scenarios/m7.0.16b/staller.toml --out /runs
+```
+
+`check-scenario --scenario FILE --chains DIR` prints the resolved schedule
+and the preflight (exit 2 when a premise fails, e.g. a fork that is not
+sparse enough, a tip not yet past the historicity cutoff, a stale peer's
+header past the forecast range from Origin, or chains already too old for a
+scenario that is not about historicity) without starting anything. A
+scenario with CSJ on is refused unless its jump (`CSJJumpSize`, default
+4320 slots) fits in the chain's 3k/f forecast range
+(`Node/Genesis.hs:177-182`). The peers listen on `--port` (default 3101) and up, the victim on
+the next port; its topology is one local-root group naming every peer port,
+`trustable`, with `hotValency` = `warmValency` = `valency` = the peer
+count, no public roots and `useLedgerAfterSlot: -1`; its configuration adds
+`ConsensusMode: GenesisMode`, the scenario's `LowLevelGenesisOptions`,
+`PeerSharing: false` (so a node whose peers are all trustable local roots
+counts as trusted) and Debug traces for `Consensus.GDD`, `Consensus.CSJ`,
+`ChainSync.Client` and `ChainDB.AddBlockEvent.ChainSelectionLoEDebug`, in
+the config file's own dialect.
+
+Output in `RUNS/<scenario>/`: `run.json` (ports, the run clock's start,
+the expected tip, the final `query tip`, each peer's counters and the
+disconnects the victim made), `peers/<peer>.events.jsonl` (every handshake,
+intersection, header, silence, `MsgAwaitReply`, rollback and fetch),
+`victim/` (config, topology, database), `victim.log` and `result.json`
+(per peer: expected and observed disconnect, the exception names the victim
+traced for it and in which namespaces; the GSM transitions, GDD
+disconnections, LoE debug count, CSJ checks and the final tip; `genesis`,
+the GSM state at each adversary's drop and the LoE lines; `options`, per
+`LowLevelGenesisOptions` switch, what was set and what the log shows).
+Exit 0 pass, 1 fail, 2 void. Void means the run did not test its claim,
+and it wins over any peer's fail:
+
+* a failed preflight: a premise the chains do not meet, or chains so old
+  that some tip a peer may idle at would pass the 133 200 s historicity
+  cutoff before the run ends (every scenario but `historicity`), so an
+  honest peer could be dropped over `HistoricityError`;
+* the victim exited before the run stopped it, or wrote no trace line;
+* Genesis was not judging: the GSM was not in Syncing at an adversary's
+  drop (PreSyncing or Syncing for `HistoricityError`, which is judged in
+  both, `HistoricityCheck.hs:153-160`), or never reached Syncing in a
+  scenario without adversaries, or went CaughtUp before `judge_by_s`; or,
+  with `EnableLoEAndGDD` on, no `ChainSelectionLoEDebug` line renders an
+  LoE fragment (a PraosMode victim renders `"LoE is disabled"`,
+  `Tracing/ChainDB.hs:795-808`);
+* the log contradicts a switch: CSJ-only lines (`Consensus.CSJ`,
+  `ChainSync.Client.OfferJump`/`JumpResult`, `Consensus.DevotedBlockFetch`)
+  with `EnableCSJ = false`; `Consensus.GDD` lines or an LoE fragment with
+  `EnableLoEAndGDD = false`; an `EmptyBucket` with `EnableLoP = false`.
+  `GaveLoPToken` is traced whether the bucket is on or not
+  (`ChainSync/Client.hs:1986-1994`), so the LoP has no other evidence. This
+  record is how the first runs answer whether 11.2.4 honours the
+  envelope's `Configuration.Consensus.LowLevelGenesisOptions` key (Q7);
+* an adversary that was never asked for headers (a handshake, then no
+  `MsgFindIntersect` or `MsgRequestNext`), or one dropped with no expected
+  reason in the trace lines of its first drop (where 11.2.4 traces each
+  reason is to be measured). A reason only counts for the first drop: an
+  exception no later than 1 s after that close and before the peer's next
+  connection. Adversaries are not reconnected by default (`reconnect`), as
+  upstream's stay gone once killed. An expected `ExceededTimeLimit` may be
+  pinned to a protocol and state (`protocol = "ChainSync"`, `state =
+  "SingNext SingCanAwait"` for the staller, `TimeLimits.hs:63-64`): one in
+  another protocol is another reason, a fail.
+
+A tool error (a scenario or chain that does not load, a crash of the
+runner) is void too, with the error in `run.json` and `result.json`.
+`judge-scenario --run RUNS/<scenario> --scenario FILE` re-judges a saved
+run offline.
+
+## Node-to-client differential and sync measurement (M7.8.9)
+
+Two battery steps of the M7.8.9 live check (Plane VNODE-573), both in the
+`tx-submit` service (profile `submit`: the devnet-init image's python3 and
+cardano-cli 11.2.4, every node's socket read-only at
+`/sockets/<service>/node.socket`), driven by `scripts/submit_to_vibe.py`.
+
+```bash
+# The differential on a fresh devnet (builds this commit's vibe image: long slot):
+infra/devnet/devnet-run --purpose "M7.8.9 submit to vibe" --duration 1h --exclusive \
+    -- infra/devnet/scripts/battery.sh infra/devnet/batteries/m789-submit.toml
+# The step's command and settings, without docker:
+SUBMIT_DRY_RUN=1 infra/devnet/scripts/battery_steps/submit_to_vibe.sh
+```
+
+**`battery_steps/submit_to_vibe.sh`** (state-changing; a stable interface
+other batteries call). It waits until the vibe service's tip is the Haskell
+node's, builds the cases from one funded genesis key, and sends each
+transaction as raw `MsgSubmitTx` bytes (`NodeToClientV_23`, one connection a
+transaction, as `ledger-oracle/scripts/n2c_submit.py`) to the Haskell node and
+then to vibe. Per transaction it records both verdicts (`MsgAcceptTx`,
+`MsgRejectTx` with the `ApplyTxErr` hex, the connection closed, no answer),
+and both mempools over LocalTxMonitor before and after (`MsgAcquired` slot,
+`MsgReplyGetSizes`, `MsgReplyHasTx`). The Haskell node is the oracle, and
+only an answer counts (`MsgAcceptTx`, `MsgRejectTx`, the connection closed):
+a case where it gave no answer (`error`, `timeout`, `unexpected`,
+`handshake_refused`) or its LocalTxMonitor failed after the submission is
+**void** (`void_cases`), whatever vibe did, so the same transport failure on
+both sides is never agreement. On every other case vibe must give the same
+verdict, the same reject bytes and the same mempool after the submission
+(capacity, size, count and `MsgReplyHasTx`); a vibe transport or
+LocalTxMonitor failure is a mismatch (`verdict_mismatches`,
+`mempool_mismatches`). A pair of rejects that differ while a mempool changed
+slot is sent again (`SUBMIT_RETRIES`): a reject changes no mempool, and
+`expired-ttl`'s error names the slot. Two mempool snapshots that differ and
+name different slots (a block reached one node first) are asked again, up to
+`SUBMIT_RETRIES` times, before they are compared.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SUBMIT_VIBE` | `vibe-relay` | the vibe service (`vibe-relay`, `vibe-node`, `vibe-uv-standin`); an earlier step starts it |
+| `SUBMIT_HASKELL` | `haskell-node-1` | the Haskell node compared with |
+| `SUBMIT_KEY` | `3` | pay from `utxo-keys/utxo<N>` (`tx_load.sh` pays from 1 and 2) |
+| `SUBMIT_CASES` | `all` | or a comma-separated subset |
+| `SUBMIT_RETRIES` | `5` | sends of a reject pair that raced a tip change |
+| `SUBMIT_SYNC_TIMEOUT_S` | `600` | the wait for vibe to reach the Haskell tip |
+
+The cases: `fanout`, `valid`, `valid-chained` (spends a mempool output),
+`sig-63`, `sig-65`, `sig-flip`, `vkey-31`, `dup-witness`, `trailing-bytes`
+(one byte after the transaction inside tag 24), `expired-ttl`,
+`wrong-network`, `double-spend` (an input a mempool transaction spends),
+`resubmit`, `unregistered-drep` (a stake registration and a vote delegation
+to a DRep nobody registered: `DelegateeDRepNotRegisteredDELEG`,
+cardano-ledger Conway/Rules/Deleg.hs:223-229) and `valid-after`. Output:
+`submit.log` (`SUBMIT` lines), `submit.json` (the verdict table) and
+`summary.json`. The exit rule, the worse wins: 1 fail if, on any case the
+Haskell node answered, vibe's verdict, a reject's bytes or vibe's mempool
+answer differs (or the transactions could not be built); else 2 void if any
+case is void, a service is not running or vibe never reached the tip; else 0
+pass.
+
+**`battery_steps/sync_measure.sh`** (state-changing, `starts` the vibe
+service; `vibe.tools.devnet.sync_measure` on the host). After a step that grew
+the chain (`tx_load.sh`), it starts the vibe service on its empty volume,
+polls both nodes' tips over N2N every second and vibe's mempool sizes every
+fifth, runs the m7.0.13 sampler on both nodes (cgroup `memory.current`,
+`VmRSS`), and sends a payment chain to the Haskell node with each payment's
+bytes mirrored to vibe, so vibe's mempool holds what the next block takes.
+Catch-up is the first poll with vibe at the Haskell tip; `MEASURE_STEADY_S`
+more seconds follow. `measure.json` has blocks a second over the catch-up
+(from the container start and from vibe's first block), the epochs crossed,
+the steady window's lag, memory per window and vibe's largest mempool.
+`batteries/m789-sync.toml` (on a tree with M7.0.6c's `tx_load.sh`) runs it
+after 30 minutes of `tx_load.sh`. Results: `results/m7.8.9/`.
+
 ## Files
 
 | Path | What it is |
 |---|---|
-| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `gov-runner` (profile `governance`, the m7.5.8 governance runner), `probe` (profile `probe`) |
+| `docker-compose.yml` | `devnet-init`, `haskell-node-1`, `haskell-node-2`, `vibe-node` (profile `vibe`), `devnet-tests` (profile `tests`), `vibe-uv-standin` (profile `standin`, the `uv run` wrapper shape for the memory sampler's proof; a keyless relay on port 3001), `tipmon` (profile `monitor`, the tip monitor), `vibe-relay` (profile `vibe-relay`, the keyless vibe-node for the kill cycles), `gov-runner` (profile `governance`, the m7.5.8 governance runner), `tx-submit` (profile `submit`, the M7.8.9 node-to-client runner), `probe` (profile `probe`) |
 | `Dockerfile.init` | the toolbox image plus `python3`, for `init_env.py` and the probe |
 | `Dockerfile.vibe-node` | the vibe-node image (pinned base images; the entrypoint runs the venv's python directly) and the `devnet-tests` stage |
 | `devnet-run`, `lib/host-run.sh` | the lock wrapper (local half and host half) |
@@ -2765,9 +3206,10 @@ Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 | `results/battery-smoke/` | the smoke battery's records (no host details) |
 | `batteries/c2.toml` | the C2 rehearsal battery (M7.0.6c) |
 | `scripts/tx_load.py` | the payment load `battery_steps/tx_load.sh` runs in `gov-runner` |
+| `scripts/submit_to_vibe.py`, `battery_steps/submit_to_vibe.sh`, `battery_steps/sync_measure.sh`, `batteries/m789-submit.toml` | the M7.8.9 node-to-client differential and sync measurement (see "Node-to-client differential and sync measurement") |
 | `scripts/era_trigger_smoke.sh` | the era-trigger smoke: the two Haskell nodes start in Babbage and cross a `TestConwayHardForkAtEpoch` trigger (see "Era triggers") |
 | `scripts/chaindb_capture.sh`, `scripts/chaindb_capture.py` | the M7.0.11c capture: both Haskell nodes under a transaction load, three short partitions, each node's chain at each split and heal over node-to-client chain-sync, both stopped ChainDBs and db-analyser snapshots along node 1's ImmutableDB (see "ChainDB capture") |
-| `injector/docker-compose.injector.yml`, `scripts/battery_steps/injector.sh` | the prepared-chain injector (M7.3.8, M7.3.8c, M7.3.9b(b), M7.3.13c; `vibe.tools.devnet.injector`): its one-off containers (Haskell and vibe victims) and its battery step (see "Prepared-chain injector"); `batteries/injector.toml` |
+| `injector/docker-compose.injector.yml`, `scripts/battery_steps/injector.sh` | the prepared-chain injector (M7.3.8, M7.3.8c, M7.3.8h, M7.3.8i, M7.3.9b(b), M7.3.13c; `vibe.tools.devnet.injector`): its one-off containers (Haskell and vibe victims) and its battery step (see "Prepared-chain injector"); `batteries/injector.toml`, `batteries/injector-m738h.toml` (M7.3.8h's three cases), `batteries/injector-live.toml` (the live cases) |
 | `results/m7.3.8-injector/` | the injector's first run: summary, marks and per-case results (no host details) |
 | `results/m7.3.8c-injector/` | the injector's two-victim smoke (36 cases): merged summary, marks, per-run record, image IDs and per-case results of both victims (no host details) |
 | `scripts/sdu_pcap.sh` | the M7.7.2 part 1 SDU pcap: a passive tcpdump sidecar beside the N2N soak and its `pcap_sdus.py` judge (see "SDU pcap"); with `JUDGE=mp4`, the M7.7.6 NET-18 capture beside the tx load and its `pcap_mp4.py` judge |

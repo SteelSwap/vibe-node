@@ -190,13 +190,14 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import ctypes
+import queue
 import signal
 import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Coroutine
-from contextlib import AbstractContextManager
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any, NoReturn, Protocol
@@ -206,10 +207,12 @@ __haskell_api__ = "Control.ResourceRegistry"
 __all__ = [
     "THREAD_CANCEL_GRACE_S",
     "AsyncCancelled",
+    "AsyncThrowTarget",
     "Context",
     "ExceptionInLinkedThread",
     "ExitCaseException",
     "ExitCaseSuccess",
+    "MaskedCondition",
     "MaskedLock",
     "RegistryClosedException",
     "ResourceKey",
@@ -218,17 +221,23 @@ __all__ = [
     "ResourceRegistryThreadException",
     "ResourceRegistryUsedFromUntrackedThread",
     "Thread",
+    "ThreadId",
     "Watcher",
     "asyncio_run",
     "fork_linked_watcher",
     "fork_linked_watcher_allocate",
     "fork_linked_watcher_finalize",
     "general_bracket",
+    "install_signal_relay",
     "link",
     "masked",
+    "my_thread_id",
+    "thread_id",
+    "throw_to_main_from_signal",
     "with_async",
     "with_registry",
     "with_watcher",
+    "with_watcher_async",
 ]
 
 THREAD_CANCEL_GRACE_S = 1.0
@@ -484,6 +493,13 @@ class _AsyncExceptionCarrier(BaseException):
         if exc is None:
             return _StrayAsyncException()
         _arrived(me, exc)
+        if depth == 0:
+            landed = sys._getframe(1)
+            if landed.f_code is _WITH_REGISTRY_EXIT_CODE and landed.f_lasti == 0:
+                # Landed on the entry (RESUME) of with_registry's __exit__,
+                # the one point before its mask: run the exit here instead
+                # (M7.7.12f row 19, see _exit_where_landed).
+                return _exit_where_landed(landed, exc)
         return exc
 
 
@@ -761,7 +777,8 @@ def _ensure_redelivering_hook() -> None:
     """Install :func:`_redelivering_hook` unless it is the hook in place."""
     if getattr(sys.unraisablehook, "__vibe_redelivers__", False):
         return
-    with _redeliver_install_lock:
+    # Masked: a throw cannot land just after the bare acquire (M7.7.12f row 20).
+    with _MASK, _redeliver_install_lock:
         current = sys.unraisablehook
         if not getattr(current, "__vibe_redelivers__", False):
             sys.unraisablehook = _redelivering_hook(current)
@@ -1080,6 +1097,192 @@ class MaskedLock:
         if not self._reentrant:
             raise TypeError("owned, held and release_to need MaskedLock(reentrant=True)")
         return self._lock  # type: ignore[return-value]
+
+
+class MaskedCondition(MaskedLock):
+    """A condition variable on a :class:`MaskedLock`: ``withMVar`` plus a wait a throw cannot break.
+
+    ``with cond:`` and ``with cond.masked():`` hold the lock exactly as a
+    :class:`MaskedLock` does. :meth:`wait`, :meth:`wait_for`, :meth:`notify`
+    and :meth:`notify_all` are ``threading.Condition`` 's, called with the lock
+    held. A bare ``threading.Condition`` is not safe against ``throwTo``: its
+    ``__enter__``/``__exit__`` are Python functions (a throw lands after the
+    C acquire, before the ``with`` body, and the lock stays held), and so is
+    ``wait``, which releases the lock and takes it back in a ``finally`` a
+    throw can cut short (M7.7.12f survey: ``timer._lock`` left held every
+    time, row 4). Here the wait runs masked from the release to the re-take,
+    so it always returns, or raises, with the lock held again, and the
+    ``with`` statement's release (the lock's C ``__exit__``) frees it.
+
+    The wait is interruptible, as a blocking wait under GHC's ``mask`` is: it
+    waits in slices of :data:`_ACQUIRE_POLL_S` and raises a throw deferred
+    meanwhile (with the lock held again). ``interruptible=False`` waits with
+    the throw deferred instead, for a thread no throw targets (the timer
+    thread) or a wait Haskell runs under ``uninterruptibleMask``. A throw
+    that arrives while an unmasked caller waits is raised as the wait returns.
+
+    D3 (a), Elder 2026-12-30: this helper serves only the ``RAWLock``
+    internals and the timer thread; where Haskell has a ``TVar`` and our site
+    mirrors one, the site waits with STM ``retry`` on that ``TVar`` instead.
+
+    Haskell: an ``MVar ()`` lock with a wait on a ``TVar`` (``atomically $
+    readTVar v >>= check``), the shape ``RAWLock`` (RAWLock.hs:185-198) and
+    the timer manager's ``registerDelay`` have; GHC base ``mask``.
+    """
+
+    __slots__ = ("_cond",)
+
+    def __init__(self, *, reentrant: bool = False) -> None:
+        super().__init__(reentrant=reentrant)
+        self._cond = threading.Condition(self._lock)
+
+    def wait(self, timeout: float | None = None, *, interruptible: bool = True) -> bool:
+        """``threading.Condition.wait`` with the lock held: ``False`` only once ``timeout`` has passed.
+
+        Masked from before the release to after the re-take. Interruptible
+        (the default): raises a throw deferred during the wait, lock held,
+        and may return ``True`` without a notify (a spurious wake-up, at
+        most every :data:`_ACQUIRE_POLL_S`), so wait in a loop that rechecks
+        the predicate, or use :meth:`wait_for`. ``interruptible=False`` is
+        one plain ``Condition.wait``.
+        """
+        _mask_push()
+        try:
+            notified = self._wait_masked(timeout, interruptible)
+        except BaseException:
+            deferred = _mask_pop()
+            if deferred is not None:
+                try:
+                    raise deferred
+                finally:
+                    deferred = None  # no frame cycle: see _take_deferred
+            raise
+        _pop_mask_raising()
+        return notified
+
+    def _wait_masked(self, timeout: float | None, interruptible: bool) -> bool:
+        cond = self._cond
+        if not interruptible:
+            return cond.wait(timeout)
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            deferred = _take_deferred()
+            if deferred is not None:
+                try:
+                    raise deferred
+                finally:
+                    deferred = None  # no frame cycle: see _take_deferred
+            if deadline is None:
+                slice_s = _ACQUIRE_POLL_S
+            else:
+                slice_s = deadline - time.monotonic()
+                if slice_s <= 0:
+                    return False
+                slice_s = min(slice_s, _ACQUIRE_POLL_S)
+            if cond.wait(slice_s):
+                return True
+            # The slice ended. A notify that raced its end went to this wait
+            # anyway (CPython's Condition hands it to a waiter that has timed
+            # out but is still listed), so it would be lost if we waited
+            # again: report a wake-up, spurious as a condvar's may be, and
+            # let the caller recheck its predicate. Only a throw that arrived
+            # meanwhile, or the caller's own deadline, ends it otherwise.
+            deferred = _take_deferred()
+            if deferred is not None:
+                try:
+                    raise deferred
+                finally:
+                    deferred = None  # no frame cycle: see _take_deferred
+            return deadline is None or time.monotonic() < deadline
+
+    def wait_for(
+        self,
+        predicate: Callable[[], Any],
+        timeout: float | None = None,
+        *,
+        interruptible: bool = True,
+    ) -> Any:
+        """``threading.Condition.wait_for`` over :meth:`wait`: the predicate's last value."""
+        end: float | None = None
+        wait_s = timeout
+        result = predicate()
+        while not result:
+            if wait_s is not None:
+                if end is None:
+                    end = time.monotonic() + wait_s
+                else:
+                    wait_s = end - time.monotonic()
+                    if wait_s <= 0:
+                        break
+            self.wait(wait_s, interruptible=interruptible)
+            result = predicate()
+        return result
+
+    def notify(self, n: int = 1) -> None:
+        """Wake up to ``n`` waiters (lock held), masked so a throw cannot cut the hand-off short."""
+        with _MASK:
+            self._cond.notify(n)
+
+    def notify_all(self) -> None:
+        """Wake every waiter (lock held), masked."""
+        with _MASK:
+            self._cond.notify_all()
+
+
+class _MaskedEvent:
+    """``threading.Event`` that a throw cannot wedge: an ``_OSThread``'s ``_done`` (M7.7.12f row 8).
+
+    A bare ``Event`` waits under its own ``Condition``: a throw that lands
+    in ``wait`` just after its lock's acquire left that lock held by the
+    waiter (16 of 200 in the survey), and the ending thread's masked
+    ``_done.set()`` then waited for it forever. Here :meth:`set` and the
+    uninterruptible wait take the lock masked with no wait a throw could
+    interrupt (its holders run a few bytecodes), and the interruptible wait
+    is :class:`MaskedCondition` 's.
+
+    Haskell: ``async`` 's result ``TMVar``: ``putTMVar`` when the thread
+    ends, ``readTMVar`` in ``waitCatch`` (an STM ``retry``, interruptible;
+    under ``uninterruptibleCancel`` it is not).
+    """
+
+    __slots__ = ("_cond", "_flag")
+
+    def __init__(self) -> None:
+        self._cond = MaskedCondition()
+        self._flag = False
+
+    def is_set(self) -> bool:
+        return self._flag
+
+    def set(self) -> None:
+        cond = self._cond
+        with _MASK:
+            cond._lock.acquire()
+            try:
+                self._flag = True
+                cond._cond.notify_all()
+            finally:
+                cond._lock.release()
+
+    def wait(self, timeout: float | None = None, *, interruptible: bool = True) -> bool:
+        """Wait until set or ``timeout``; return whether set.
+
+        ``interruptible=False``: the whole wait is masked and a throw that
+        arrives meanwhile is raised once it ends (``uninterruptibleMask``);
+        ``True``: raised in the wait, as GHC's ``readTMVar`` is interruptible.
+        """
+        if self._flag:
+            return True
+        cond = self._cond
+        if interruptible:
+            with cond:
+                return bool(cond.wait_for(self.is_set, timeout))
+        with _MASK:
+            cond._lock.acquire()
+            try:
+                return cond._cond.wait_for(self.is_set, timeout)
+            finally:
+                cond._lock.release()
 
 
 # ---------------------------------------------------------------------------
@@ -1497,10 +1700,80 @@ def _install_main_wake() -> None:
     global _wake_installed
     if _WAKE_SIGNAL is None or threading.current_thread() is not threading.main_thread():
         return
-    with _wake_lock:
+    # Masked: a throw cannot land just after the bare acquire (M7.7.12f row 20).
+    with _MASK, _wake_lock:
         if not _wake_installed and signal.getsignal(_WAKE_SIGNAL) is signal.SIG_DFL:
             signal.signal(_WAKE_SIGNAL, _wake)
             _wake_installed = True
+
+
+# ---------------------------------------------------------------------------
+# Signals: the handler hands its exception to a relay thread (M7.7.12f core-B)
+# ---------------------------------------------------------------------------
+
+# (target ident, exception) pairs from signal handlers. A C SimpleQueue: its
+# put is reentrant, safe in a signal handler (CPython documents it for
+# handlers, ``__del__`` methods and weakref callbacks).
+_signal_queue: queue.SimpleQueue[tuple[int, BaseException]] = queue.SimpleQueue()
+_signal_relay: threading.Thread | None = None
+_signal_relay_lock = threading.Lock()
+
+
+def _relay_signals() -> None:
+    """The ``vibe-signals`` thread: ``throwTo`` each exception a signal handler queued."""
+    while True:
+        ident, exc = _signal_queue.get()
+        try:
+            _throw_to(ident, exc)
+        except BaseException:  # a bug here must not stop later signals
+            traceback.print_exc()
+        exc = None  # type: ignore[assignment]  # keep no throw alive between signals
+
+
+def install_signal_relay() -> None:
+    """Start the ``vibe-signals`` relay thread (once per process) and the main thread's wake-up.
+
+    Call it from the main thread before installing a handler that uses
+    :func:`throw_to_main_from_signal`: a handler cannot start a thread.
+
+    Haskell: GHC runs a signal handler as a thread of its own, which does
+    ``throwTo`` to the main thread (cardano-node's ``installSigTermHandler``
+    and ``throwSigTerm``, vendor/cardano-node/cardano-node/src/Cardano/Node/
+    Handlers/TopLevel.hs:101-121; GHC's ``install_interrupt_handler`` for
+    ``SIGINT``). The relay is that thread.
+    """
+    global _signal_relay
+    with _MASK, _signal_relay_lock:
+        if _signal_relay is None or not _signal_relay.is_alive():
+            relay = threading.Thread(target=_relay_signals, name="vibe-signals", daemon=True)
+            relay.start()
+            _signal_relay = relay
+    _install_main_wake()
+
+
+def throw_to_main_from_signal(exc: BaseException) -> None:
+    """For a signal handler: ``throwTo`` the main thread ``exc``, from the relay thread.
+
+    CPython runs a Python signal handler in the main thread, at any
+    eval-breaker point, and an exception it raises bypasses every mask of
+    this module: the survey (M7.7.12f row 2) left the STM commit lock held
+    after 44 and 50 of 300 ``SIGTERM`` s, a :class:`MaskedLock` held after 37
+    and 42, and the main thread masked for good after 32 to 45. So the
+    handler no longer raises: it queues ``exc`` and returns, and the
+    ``vibe-signals`` relay throws it to the main thread through
+    :func:`_throw_to`, which waits while the main thread is masked and wakes
+    it (``SIGUSR2``) when it blocks, as GHC's ``throwTo`` to a masked thread
+    waits for it to unmask or block interruptibly.
+
+    Without the relay (:func:`install_signal_relay` not called) ``exc`` is
+    raised here, as a raising handler did before.
+    """
+    relay = _signal_relay
+    if relay is None or not relay.is_alive():
+        raise exc
+    main = threading.main_thread().ident
+    assert main is not None
+    _signal_queue.put((main, exc))
 
 
 # ---------------------------------------------------------------------------
@@ -1595,7 +1868,9 @@ class _OSThread[A]:
         self._lock = MaskedLock()
         self._state = _NEW
         self._cancel_requested = False
-        self._done = threading.Event()
+        # Masked set and waits (M7.7.12f row 8): a bare Event's lock could be
+        # left held by a waiter a throw hit, and the masked set waited forever.
+        self._done = _MaskedEvent()
         self._result: A | None = None
         self._exception: BaseException | None = None
         self._links: list[Callable[[BaseException], None]] = []
@@ -1636,6 +1911,7 @@ class _OSThread[A]:
         result: A | None = None
         exception: BaseException | None = None
         entered = False
+        _current_os_thread.thread = self  # what my_thread_id() names (M7.7.12f core-A)
         while True:
             try:
                 if not entered:
@@ -1703,6 +1979,7 @@ class _OSThread[A]:
                 # landed outlive it (see _take_deferred).
                 exception = swallowed = deliver = links = None  # type: ignore[assignment]
                 ended = callback = None  # type: ignore[assignment]
+                _current_os_thread.thread = None
                 del self
                 _clear_async_exc(me)
                 _mask_depth.pop(me, None)
@@ -1750,7 +2027,9 @@ class _OSThread[A]:
                     # Under the lock: once _run has set _DONE it ends masked
                     # and drops a throw (m7.8.16c), so none is left behind.
                     _throw_to(ident, AsyncCancelled())
-        self._done.wait(max(0.0, deadline - time.monotonic()))
+        # uninterruptibleCancel: the wait is masked (a throw to the caller is
+        # raised once it ends) and cannot be cut short (M7.7.12f row 8).
+        self._done.wait(max(0.0, deadline - time.monotonic()), interruptible=False)
 
     def wait_thread(self) -> A:
         self._done.wait()
@@ -1763,6 +2042,125 @@ class _OSThread[A]:
                 exc = None
                 del self
         return self._result  # type: ignore[return-value]
+
+
+# ---------------------------------------------------------------------------
+# ThreadId: myThreadId and throwTo on a pinned thread (M7.7.12f core-A)
+# ---------------------------------------------------------------------------
+
+# The _OSThread the calling thread runs, set by _OSThread._run for its whole run.
+_current_os_thread = threading.local()
+
+
+class ThreadId:
+    """``ThreadId``: one thread forked by this module, for :meth:`throw_to` to reach later.
+
+    GHC never reuses a ``ThreadId``, and ``throwTo`` to a thread that has
+    finished returns without delivering (GHC base ``Control.Concurrent``).
+    CPython reuses an OS thread ident as soon as the thread is gone, so a
+    bare ident kept for a later throw can name a new, innocent thread: the
+    M7.7.12f survey measured 200 of 200 deliveries of a punishment to the new
+    owner of a dead fetch thread's ident (row 1), and the fetch and
+    keep-alive registries kept idents the same way (row 24).
+
+    So the handle pins the thread itself (the module's ``_OSThread``) and
+    throws only while the thread runs its body, under the thread's lock, as
+    :meth:`Thread.cancel_thread` does. ``_run`` leaves the body state under
+    that lock before the OS thread can end, so the ident is the thread's own
+    for the whole throw. Once the body is over the throw is dropped, as
+    ``throwTo`` to a finished thread is (the thread then ends masked, m7.8.16c).
+
+    Only threads this module forks have one (registry threads, ``with_async``
+    and watcher threads): :func:`my_thread_id` refuses any other caller
+    (D2, Elder 2026-12-30). Equal handles name the same thread.
+
+    Haskell: ``ThreadId`` with ``myThreadId`` and ``throwTo`` (GHC base,
+    through io-classes ``MonadFork``/``MonadThrow``); resource-registry's
+    ``threadId :: Thread m a -> ThreadId m`` (:func:`thread_id`).
+    """
+
+    __slots__ = ("_thread",)
+
+    def __init__(self, thread: _OSThread[Any]) -> None:
+        self._thread = thread
+
+    @property
+    def ident(self) -> int | None:
+        """The OS ident while the thread runs (for logs and tests; never throw to it directly)."""
+        return self._thread._thread.ident
+
+    @property
+    def thread_label(self) -> str:
+        """The label the thread was forked with."""
+        return self._thread._label
+
+    def throw_to(self, exc: BaseException) -> None:
+        """``throwTo tid exc``: raise ``exc`` in the thread if it still runs its body; else nothing.
+
+        To the calling thread itself it raises at once, as GHC's ``throwTo``
+        to ``myThreadId`` does. Otherwise the thread's lock is taken without
+        a wait a throw could interrupt (its holders run a few bytecodes,
+        masked), so a caller under ``uninterruptibleMask`` (the registries'
+        ``unregister``) cannot be cut off before the throw; a throw to the
+        caller meanwhile is raised as the mask ends. Each throw needs its own
+        exception instance.
+        """
+        thread = self._thread
+        if thread._thread is threading.current_thread():
+            try:
+                raise exc
+            finally:
+                exc = None  # type: ignore[assignment]  # no frame cycle: see _take_deferred
+        with _MASK:
+            lock = thread._lock._lock
+            lock.acquire()
+            try:
+                ident = thread._thread.ident
+                if thread._state == _IN_BODY and ident is not None:
+                    # Under the lock: _run cannot reach _DONE, so the OS
+                    # thread (and its ident) is this thread's throughout.
+                    _throw_to(ident, exc)
+            finally:
+                lock.release()
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, ThreadId) and other._thread is self._thread
+
+    def __hash__(self) -> int:
+        return id(self._thread)
+
+    def __repr__(self) -> str:
+        return f"ThreadId({self._thread._label!r})"
+
+
+def my_thread_id() -> ThreadId:
+    """``myThreadId``: the calling thread, which must be one this module forked.
+
+    Raises ``AssertionError`` in any other thread (the main thread, a plain
+    ``threading.Thread``): its ident could be reused once it ends, so no
+    handle to it is safe to keep (D2, Elder 2026-12-30). The node's callers,
+    the block-fetch, chain-sync and keep-alive apps, all run in registry
+    threads (``InitiatorConnection._fork``).
+    """
+    thread = getattr(_current_os_thread, "thread", None)
+    if thread is None:
+        raise AssertionError(
+            "my_thread_id: the calling thread was not forked by vibe.core.resource_registry"
+            " (a registry thread, with_async or a watcher); its ident is not safe to keep"
+        )
+    return ThreadId(thread)
+
+
+def thread_id(thread: Thread[Any]) -> ThreadId:
+    """``threadId``: the :class:`ThreadId` of a thread forked by this module.
+
+    Haskell: resource-registry 0.4's ``threadId`` (io-classes ``asyncThreadId``).
+    """
+    if not isinstance(thread, _OSThread):
+        raise TypeError(
+            f"thread_id needs a thread from vibe.core.resource_registry, got {thread!r}"
+        )
+    return ThreadId(thread)
 
 
 # ---------------------------------------------------------------------------
@@ -2081,13 +2479,19 @@ class _Registry:
 
             return _OSThread(label, body, on_start=on_start, on_exit=on_exit)
 
-        key, thread = self._allocate_with(context, alloc, lambda t: t.cancel_thread())
-        with self._lock.masked():
-            self._release_threads[key.resource_id] = thread
-        if linked:
-            thread.add_link(lambda exc: self._deliver(label, exc))
-        # Started only once registered, so it cannot end before it is tracked.
-        thread.start()
+        # forkThread forks under mask_ (RR:1312-1359): from the allocation to
+        # the start nothing can land, so a throw can neither leave an
+        # allocated thread unstarted nor land inside Thread.start (its
+        # _active_limbo_lock and _started Event, M7.7.12f row 18). A throw
+        # that arrives meanwhile is raised once the thread runs.
+        with _MASK:
+            key, thread = self._allocate_with(context, alloc, lambda t: t.cancel_thread())
+            with self._lock.masked():
+                self._release_threads[key.resource_id] = thread
+            if linked:
+                thread.add_link(lambda exc: self._deliver(label, exc))
+            # Started only once registered, so it cannot end before it is tracked.
+            thread.start()
         return thread
 
     def fork_thread[A](self, label: str, body: Callable[[], A]) -> Thread[A]:
@@ -2158,12 +2562,28 @@ class _Registry:
 
 
 class _WithRegistry(AbstractContextManager[ResourceRegistry]):
+    """``withRegistry``: ``bracket newRegistry closeRegistry`` (RR:733-737).
+
+    The release runs masked, as ``bracket`` 's does. ``__exit__`` masks the
+    owner with plain loads and stores as its first statement, before any
+    eval-breaker point, as :func:`general_bracket` 's handler does; the one
+    point before that store is the function's own entry (its ``RESUME``),
+    where a throw that was already pending lands. The carrier then runs the
+    exit itself (:func:`_exit_where_landed`), so the registry is closed
+    however the throw arrives (M7.7.12f row 19). Before, a throw at that
+    entry, or any throw other than the registry's own failure in the
+    pre-close loop, left the registry open with its threads running.
+    """
+
     def __enter__(self) -> ResourceRegistry:
         import vibe.core.stm  # noqa: F401 -- loaded now, not first by _throw_to under a lock
 
-        self._registry = _Registry()
+        registry = _Registry()
+        self._registry = registry
+        self._owner = registry.owner
+        self._c_owner = ctypes.c_ulong(registry.owner)
         _install_main_wake()
-        return self._registry
+        return registry
 
     def __exit__(
         self,
@@ -2171,45 +2591,128 @@ class _WithRegistry(AbstractContextManager[ResourceRegistry]):
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> bool:
+        # Masked first, with no eval-breaker point before the store (plain
+        # loads, membership tests, a dict store): GHC's bracket release runs
+        # masked. A carrier already pending is cleared by the C call below
+        # before the next such point and deferred.
+        me = self._owner
+        if me in _mask_depth:
+            _mask_depth[me] = _mask_depth[me] + 1
+        else:
+            _mask_depth[me] = 1
+        if me in _in_flight:
+            _set_async_exc(self._c_owner, None)
+            _take_back_in_flight(me)
+        try:
+            return self._exit_masked(exc, None)
+        finally:
+            # No frame cycle (see _take_deferred): an exception raised by the
+            # exit has this frame in its traceback, and ``self`` reaches the
+            # registry's ``_first_failure``.
+            exc = tb = None
+            del self
+
+    def _exit_masked(self, exc: BaseException | None, arrived: BaseException | None) -> bool:
+        """The exit with this thread masked one level by the caller; that level ends here.
+
+        Marks the registry closing (no linked failure is thrown from then
+        on), drops a thrown failure that has not arrived (raised below
+        instead), closes the registry, then ends the mask. What leaves, in
+        order: the registry's first linked failure, unless it already is
+        what propagates (Haskell delivers the pending ``throwTo`` once
+        ``closeRegistry`` 's mask ends, so it replaces whatever was
+        propagating); else a throw from elsewhere that arrived meanwhile
+        (``arrived``, one that interrupted a wait, or one deferred until the
+        mask's end), delivered after the close as GHC delivers a ``throwTo``
+        at the unmask; else what the close raised; else ``exc`` propagates.
+        """
         registry = self._registry
-        # Stop deliveries; drop a thrown failure that has not arrived yet (it
-        # is raised below instead). A delivery may land while we do this.
-        while True:
-            try:
-                with registry._lock.masked():
-                    registry._closing = True
-                    thrown = registry._failure_thrown
-                if thrown:
-                    _clear_async_exc(registry.owner)
-                break
-            except ExceptionInLinkedThread as arrived:
-                if arrived is not registry._first_failure:
-                    raise
+        me = self._owner
+        interrupts: list[BaseException] = [] if arrived is None else [arrived]
+
+        def mark_closing() -> bool:
+            with registry._lock.masked():
+                registry._closing = True
+                return registry._failure_thrown
+
+        thrown = _uninterruptibly(interrupts, mark_closing)
+        if thrown:
+            # The failure was thrown and has not arrived: drop it, it is raised
+            # below (as _clear_async_exc did, but only that throw: one from
+            # elsewhere stays pending for the end of the mask).
+            first = registry._first_failure
+            if _rethrow_pending.get(me) is first:
+                _rethrow_pending.pop(me, None)
+            if _swallowed.get(me) is first:
+                _swallowed.pop(me, None)
+            _await_throwers(me)
+            if _deferred.get(me) is first:
+                _held.pop(me, None)  # first: a throw after it is deferred, as to a masked thread
+                _deferred.pop(me, None)
+            first = None
         close_exc: BaseException | None = None
         try:
             registry.close_registry()
         except BaseException as e:
             close_exc = e
         failure = registry._first_failure
+        deferred = _mask_pop()
+        outside = [e for e in interrupts if e is not failure]
+        if deferred is not None and deferred is not failure:
+            outside.append(deferred)
+        outcome: BaseException | None = None
         if failure is not None and not (_in_chain(exc, failure) or _in_chain(close_exc, failure)):
-            # Haskell delivers the pending throwTo once closeRegistry's mask
-            # ends, so the linked failure replaces whatever was propagating.
-            failure.__context__ = close_exc or exc
-            try:
-                raise failure
-            finally:
-                # No frame cycle (see _take_deferred): ``failure`` and the
-                # registry (its ``_first_failure``, reached through ``self``
-                # too) hold the exception.
-                failure = close_exc = exc = tb = registry = None  # type: ignore[assignment]
-                del self
-        if close_exc is not None:
-            try:
-                raise close_exc
-            finally:
-                close_exc = exc = tb = registry = None  # type: ignore[assignment]
-                del self
-        return False
+            outcome = failure
+        elif outside:
+            outcome = outside[-1]
+        elif close_exc is not None:
+            outcome = close_exc
+        if outcome is None:
+            return False
+        if outcome is not exc and outcome is not close_exc:
+            outcome.__context__ = close_exc or exc
+        try:
+            raise outcome
+        finally:
+            # No frame cycle (see _take_deferred): ``outcome`` and the
+            # registry (its ``_first_failure``, reached through ``self``
+            # too) hold the exception.
+            outcome = failure = close_exc = exc = arrived = deferred = None  # type: ignore[assignment]
+            interrupts = outside = []
+            registry = None  # type: ignore[assignment]
+            del self
+
+
+_WITH_REGISTRY_EXIT_CODE = _WithRegistry.__exit__.__code__
+
+
+def _exit_where_landed(frame: Any, thrown: BaseException) -> BaseException:
+    """A throw landed on ``_WithRegistry.__exit__`` 's entry: close the registry, then raise.
+
+    CPython checks for a pending asynchronous exception at every function
+    entry (``RESUME``), so a throw set just before the ``with`` statement
+    calls ``__exit__`` lands there, before ``__exit__`` 's first statement
+    can mask the thread, and ``__exit__`` never runs: the registry stayed
+    open (M7.7.12f row 19). The carrier (running in the owner, at that
+    entry) calls this instead of returning the throw: it masks the thread
+    as ``__exit__`` would, runs the exit with the throw as one that arrived
+    meanwhile, and returns what the exit raises, which the carrier hands to
+    CPython to raise at the entry. So the registry is closed, and the throw
+    (or the registry's first failure) leaves afterwards, as from GHC's
+    masked ``bracket`` release.
+    """
+    local = frame.f_locals
+    cm: _WithRegistry = local["self"]
+    exc: BaseException | None = local["exc"]
+    local = None  # type: ignore[assignment]
+    _mask_push()
+    try:
+        cm._exit_masked(exc, thrown)
+    except BaseException as outcome:
+        return outcome
+    finally:
+        cm = exc = frame = None  # type: ignore[assignment]
+    return thrown  # pragma: no cover - an arrived throw always leaves the exit
 
 
 def _in_chain(exc: BaseException | None, target: BaseException) -> bool:
@@ -2251,11 +2754,15 @@ def link(thread: Thread[Any]) -> None:
 
 def _with_async[A, B](label: str, action: Callable[[], A], inner: Callable[[Thread[A]], B]) -> B:
     thread = _OSThread(label, action)
-    thread.start()
+    started = False
     try:
+        with _MASK:  # withAsync forks masked (MA:227-230; M7.7.12f row 18)
+            thread.start()
+            started = True
         return inner(thread)
     finally:
-        thread.cancel_thread()
+        if started:
+            thread.cancel_thread()
 
 
 def with_async[A, B](action: Callable[[], A], inner: Callable[[Thread[A]], B]) -> B:
@@ -2451,3 +2958,98 @@ def with_watcher[A, FP, R](label: str, watcher: Watcher[A, FP], inner: Callable[
         return inner()
 
     return _with_async(label, lambda: _run_watcher(watcher), run_inner)
+
+
+# ---------------------------------------------------------------------------
+# throwTo and withWatcher for a coroutine (vibe-only)
+# ---------------------------------------------------------------------------
+
+
+class AsyncThrowTarget:
+    """``throwTo`` the asyncio task that made it, from any thread (vibe-only).
+
+    Haskell has only threads: ``throwTo tid e`` raises ``e`` in ``tid`` at
+    once, wherever it is blocked. A coroutine cannot take an exception at an
+    arbitrary bytecode (see :func:`asyncio_run`), so here the exception is
+    recorded and the task is cancelled; the code that made the target turns
+    the task's ``CancelledError`` into the recorded exception with
+    :meth:`reraise`. Every wait of such a task must therefore be an
+    ``await`` (cancellable), not a blocking call on the loop's thread.
+
+    :meth:`throw_to` may be called from any thread: on the target's loop it
+    cancels at once, from another thread through ``call_soon_threadsafe``. A
+    throw after :meth:`close`, or once the loop has closed, is dropped, as a
+    ``throwTo`` to a thread that has finished does nothing. Only the first
+    throw is kept: the task is already unwinding when a second arrives.
+
+    Make it inside the task (it reads the running loop and the current task).
+    """
+
+    __slots__ = ("_loop", "_open", "_task", "_thrown")
+
+    def __init__(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        if task is None:  # pragma: no cover - always made inside a task
+            raise RuntimeError("AsyncThrowTarget must be made inside a task")
+        self._task = task
+        self._thrown: BaseException | None = None
+        self._open = True
+
+    def throw_to(self, exc: BaseException) -> None:
+        """Raise ``exc`` in the target task: record it and cancel the task. Any thread."""
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self._loop:
+            self._deliver(exc)
+            return
+        try:
+            self._loop.call_soon_threadsafe(self._deliver, exc)
+        except RuntimeError:  # the loop has closed: the target is gone
+            pass
+
+    def _deliver(self, exc: BaseException) -> None:
+        """On the target's loop: record the first throw and cancel the task."""
+        if self._open and self._thrown is None:
+            self._thrown = exc
+            self._task.cancel()
+
+    @property
+    def thrown(self) -> BaseException | None:
+        """The exception thrown to the task, if one was."""
+        return self._thrown
+
+    def reraise(self) -> None:
+        """Raise the thrown exception, if any (call it where the task's ``CancelledError`` lands)."""
+        exc = self._thrown
+        if exc is not None:
+            raise exc from None
+
+    def close(self) -> None:
+        """Stop taking throws: the task has left the code that handles them. On the loop."""
+        self._open = False
+
+
+@asynccontextmanager
+async def with_watcher_async[A, FP](
+    label: str, watcher: Watcher[A, FP], target: AsyncThrowTarget
+) -> AsyncIterator[Thread[NoReturn]]:
+    """:func:`with_watcher` around a block of a coroutine (vibe-only).
+
+    The watcher runs in a thread of its own for the duration of the block, as
+    ``withWatcher`` runs it in a ``withAsync`` thread (STM.hs:204-221). The
+    ``link`` re-raises the watcher's exception as :class:`ExceptionInLinkedThread`
+    in the task that owns ``target`` (:meth:`AsyncThrowTarget.throw_to`): the
+    task is cancelled and its owner raises the exception with
+    :meth:`AsyncThrowTarget.reraise`. On exit the thread is cancelled and
+    waited for, as ``withAsync``'s ``uninterruptibleCancel``.
+    """
+    thread: _OSThread[NoReturn] = _OSThread(label, lambda: _run_watcher(watcher))
+    thread.start()
+    thread.add_link(lambda exc: target.throw_to(ExceptionInLinkedThread(label, exc)))
+    try:
+        yield thread
+    finally:
+        thread.cancel_thread()

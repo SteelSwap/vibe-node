@@ -36,11 +36,13 @@ import pytest
 
 from vibe.cardano.network import blockfetch_protocol as bfp
 from vibe.cardano.network import chainsync_protocol as csp
-from vibe.cardano.network import txsubmission_protocol as tsp
 from vibe.cardano.network.blockfetch_protocol import BlockFetchState
+from vibe.cardano.network.blockfetch_server import run_block_fetch_server
+from vibe.cardano.network.chainsync_client import continue_forever
 from vibe.cardano.network.chainsync_protocol import ChainSyncStateToken
+from vibe.cardano.network.chainsync_server import run_chain_sync_headers_server
 from vibe.cardano.network.txsubmission import codec as tsc
-from vibe.cardano.network.txsubmission import inbound_v1
+from vibe.cardano.network.txsubmission import inbound_v1, outbound, simple_mempool
 from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
 from vibe.cardano.network.txsubmission.codec import TxSubmissionStateToken
 from vibe.cardano.network.txsubmission.null_mempool import (
@@ -317,18 +319,44 @@ async def test_messages_around_haskell_goldens_pass() -> None:
 BAD_KEY = b"\x82\x05"  # [5, ...: key 5 is no message of these states
 
 
-class NoFollower:
-    async def get_tip(self):  # pragma: no cover - never reached
+class _ClosedFollower:
+    """A follower the server opens and closes but never asks (the decode fails first)."""
+
+    closed = 0
+
+    async def follower_close(self) -> None:
+        self.closed += 1
+
+
+class NoChain:
+    """The ChainDB of the node's servers, never read: the first message fails to decode.
+
+    ``new_follower`` is what ``run_chain_sync_headers_server`` opens
+    (``chainSyncHeaderServerFollower``); ``stream`` is what
+    ``run_block_fetch_server`` would call on a ``MsgRequestRange``.
+    """
+
+    def __init__(self) -> None:
+        self.flr = _ClosedFollower()
+
+    async def new_follower(self, registry, chain_type, component):
+        return self.flr
+
+    async def stream(self, registry, component, lo, hi):  # pragma: no cover - never reached
         raise AssertionError
 
 
-class NoBlocks(bfp.BlockProvider):
-    async def get_blocks(self, a, b):  # pragma: no cover - never reached
-        raise AssertionError
-
-
-async def _noop(*_a) -> None:
-    pass
+def _tx_outbound(feed: Feed):
+    """The node's tx-submission client (``aTxSubmission2Client``) over a mempool with no transactions."""
+    client = outbound.tx_submission_outbound(
+        lambda _ev: None,
+        10,
+        simple_mempool.get_reader(lambda tx: tx, lambda _tx: 0, simple_mempool.empty()),
+        None,
+        continue_forever,
+        registry=None,
+    )
+    return outbound.run_tx_submission_outbound(feed, client, codec=cardano_codec_tx_submission2())
 
 
 def _tx_inbound(feed: Feed):
@@ -346,18 +374,26 @@ ENCODED_INIT = cardano_codec_tx_submission2().encode(tsc.MsgInit())
 
 
 async def test_chain_sync_server_bad_key_in_idle_fails_at_once() -> None:
-    """StIdle waits 3373 s; a wrong key does not wait for it."""
+    """StIdle waits 3373 s; a wrong key does not wait for it.
+
+    The node's chain-sync responder, ``aChainSyncServer`` (ouroboros-consensus
+    ``Network/NodeToNode.hs:858-883``), with ``cChainSyncCodecSerialised``.
+    """
+    db = NoChain()
     with pytest.raises(DecoderFailure) as info:
-        await asyncio.wait_for(
-            csp.run_chain_sync_server(Feed(BAD_KEY), chain_provider=NoFollower()), 2
-        )
+        await asyncio.wait_for(run_chain_sync_headers_server(db, Feed(BAD_KEY)), 2)  # type: ignore[arg-type]
     assert info.value.state is ChainSyncStateToken.StIdle
+    assert db.flr.closed == 1
 
 
 async def test_block_fetch_server_bad_key_in_idle_fails_at_once() -> None:
-    """BFIdle is waitForever (BlockFetch/Codec.hs:65)."""
+    """BFIdle is waitForever in ``timeLimitsBlockFetch`` (BlockFetch/Codec.hs:59-68).
+
+    The node's block-fetch responder, ``aBlockFetchServer`` (ouroboros-consensus
+    ``Network/NodeToNode.hs:918-933``), with ``cBlockFetchCodecSerialised``.
+    """
     with pytest.raises(DecoderFailure) as info:
-        await asyncio.wait_for(bfp.run_block_fetch_server(Feed(BAD_KEY), NoBlocks()), 2)
+        await asyncio.wait_for(run_block_fetch_server(NoChain(), Feed(BAD_KEY)), 2)  # type: ignore[arg-type]
     assert info.value.state is BlockFetchState.BFIdle
 
 
@@ -379,7 +415,7 @@ async def test_tx_submission_server_bad_key_in_blocking_txids_fails_at_once() ->
 async def test_tx_submission_client_bad_key_in_idle_fails_at_once() -> None:
     """StIdle is waitForever (TxSubmission2/Codec.hs:87)."""
     with pytest.raises(DecoderFailure) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_client(Feed(BAD_KEY), _noop, _noop), 2)
+        await asyncio.wait_for(_tx_outbound(Feed(BAD_KEY)), 2)
     assert info.value.state is TxSubmissionStateToken.StIdle
 
 

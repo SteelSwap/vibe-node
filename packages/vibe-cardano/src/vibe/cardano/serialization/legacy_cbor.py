@@ -129,6 +129,8 @@ from typing import IO, Any
 import cbor2
 from cbor2 import CBORTag, frozendict
 
+from vibe.core.resource_registry import MaskedLock
+
 __all__ = [
     "CBORDecodeEOF",
     "CBORDecodeValueError",
@@ -443,8 +445,8 @@ def _dumps(obj: Any) -> bytes:
 #
 # What still needs the deep stacks (m7.1.14a): the re-encodes of decoded peer and
 # disk data left on live paths, chiefly serialization/transaction.py's _tx_hash
-# over every tx body that decode_block_body_from_array decodes (node/peer_manager.py,
-# sync/replay.py) and the header re-encodes in serialization/block.py,
+# over every tx body that decode_block_body_from_array decodes (no src caller since
+# M7.7.12c deleted node/peer_manager.py) and the header re-encodes in serialization/block.py,
 # sync/replay.py, sync/mithril.py and storage/chaindb.py. They decode whatever the
 # peer or the store holds with no schema check first, so an item's depth is bounded
 # only by its size, not by the CDDL: a malformed body that chains indefinite
@@ -469,7 +471,8 @@ def _dumps(obj: Any) -> bytes:
 # its isinstance checks (fork PR #3).
 NODE_THREAD_STACK_SIZE = 64 * 1024 * 1024
 DEEP_ENCODE_STACK_SIZE = 256 * 1024 * 1024
-_deep_stack_lock = threading.Lock()
+# Masked (M7.7.12f survey row 21): see _dumps_on_deep_stack.
+_deep_stack_lock = MaskedLock()
 
 
 def configure_thread_stack_size() -> None:
@@ -488,7 +491,14 @@ def _dumps_on_deep_stack(obj: Any) -> bytes:
             error.append(exc)
 
     # threading.stack_size is process-wide; hold it only while starting the thread.
-    with _deep_stack_lock:
+    # The lock, the set and the restore run masked (withMVarMasked, M7.7.12f survey
+    # row 21): an N2C or N2N worker's cancel that landed right after the bare lock's
+    # acquire left the lock held for good, so every later deep encode blocked; one
+    # that landed between the set and the ``try`` left every thread started from then
+    # on with a 256 MB stack. Under the mask the acquire is still interruptible (a
+    # cancel that ends a wait is raised without the lock), and a throw that arrives
+    # once it is taken is raised after the restore. The join stays unmasked.
+    with _deep_stack_lock.masked():
         previous = threading.stack_size(DEEP_ENCODE_STACK_SIZE)
         try:
             worker = threading.Thread(target=run, name="legacy-cbor-deep-encode")

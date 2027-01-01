@@ -39,7 +39,7 @@ flowchart LR
     S -->|"ledger tip + safe zone"| H(["horizon:<br/>past here, no answer yet"])
 ```
 
-vibe-node's era history is a port of the Haskell node's `Ouroboros.Consensus.HardFork.History`: the same era summaries, the same boundary rules down to the picosecond, and the same bytes on the wire when a wallet asks for the history (`GetInterpreter`). It is checked against answers computed by the Haskell code itself, for thousands of slots, epochs and times around every era boundary and the horizon. Until module 3.17 wires it in, the running node still uses the older single-era arithmetic.
+vibe-node's era history is a port of the Haskell node's `Ouroboros.Consensus.HardFork.History`: the same era summaries, the same boundary rules down to the picosecond, and the same bytes on the wire when a wallet asks for the history (`GetInterpreter`). It is checked against answers computed by the Haskell code itself, for thousands of slots, epochs and times around every era boundary and the horizon. Since module 3.17b (built 2026-12-29, merging with the C2 cutover train) the running node uses it for its clock and the forge loop's epochs; the older single-era arithmetic is gone.
 
 ### The node's clock
 
@@ -57,7 +57,23 @@ flowchart LR
     Q -->|no| W["wait until the onset,<br/>then process"]
 ```
 
-Both are ports of the Haskell node (`hardForkBlockchainTime` and `realHeaderInFutureCheck`), with exact time: no floating-point rounding, so a 0.1 s devnet slot boundary falls exactly where the Haskell node puts it. They are checked against the same Haskell-computed era-history answers and against real devnet ledger states (module 3.17a). Module 3.17b replaces the running node's old clock with them; the ChainSync client gains the in-future check in the networking work.
+Both are ports of the Haskell node (`hardForkBlockchainTime` and `realHeaderInFutureCheck`), with exact time: no floating-point rounding, so a 0.1 s devnet slot boundary falls exactly where the Haskell node puts it. They are checked against the same Haskell-computed era-history answers and against real devnet ledger states (module 3.17a). Module 3.17b made the clock the running node's: at start-up, right after it opens its database, the node builds the blockchain time from the era history of its current ledger, exactly as the Haskell node's `runWith` does, and waits there if the network's start time is still in the future. The forger runs on it (see [block production](block-production.md)). The ChainSync client runs the in-future check since the networking module 7.7.13 (see "Following a Peer's Chain" below).
+
+```mermaid
+sequenceDiagram
+    participant N as node start-up
+    participant DB as ChainDB
+    participant T as blockchain time
+    participant F as forge thread
+    N->>DB: open (replay to the tip)
+    N->>T: build from the tip's era history,<br/>wait for the system start
+    T-->>N: current slot (or unknown)
+    N->>F: start, on the known slots
+    loop every slot
+        T->>T: read clock, publish slot
+        T-->>F: slot changed
+    end
+```
 
 ## Eras and the Hard Fork Combinator
 
@@ -243,8 +259,58 @@ The client does not wait for each answer before it asks again. It keeps up
 to 300 requests in flight. After reaching 300 it waits until only 200 are
 left before it asks again, so it sends in bursts instead of one request per
 reply. These are the Haskell node's numbers. vibe-node's client is a port of
-its `ChainSync.Client` module (rework module 7.7.8). The node switches to
-it in module 7.7.12, and header validation is added in 7.7.13.
+its `ChainSync.Client` module (rework module 7.7.8), and since module 7.7.12c
+the node runs one for every peer it connects to, beside a block-fetch client
+for the same peer. One decision thread looks at every peer's candidate and
+asks one peer at a time for the blocks it wants, as the Haskell node does.
+
+Since module 7.7.13 the client checks every header before it extends the
+candidate, in the Haskell node's order:
+
+1. **Known invalid?** If the header's parent is a block the node has already
+   found invalid, the peer is disconnected. The header itself is let through,
+   because with block diffusion pipelining a peer may announce a block before
+   it has checked it.
+2. **On time?** The header's slot has a start time. If that is more than 2 s
+   after the moment the header arrived, the peer's clock (or the peer) is
+   wrong, and the peer is disconnected. If the slot starts within 2 s, the node
+   waits until it starts and then goes on. This is the simple part of
+   Ouroboros Chronos.
+3. **Can we judge it yet?** Validating a header needs the **ledger view** of
+   its slot: the pools' stake distribution, the maximum header and block body
+   sizes and the protocol version. (The epoch nonce is not in it; it is in the
+   header state the client keeps for the peer's chain.) The node reads it from its
+   ledger at the point where the two chains meet. That ledger can answer only
+   up to 3k/f slots ahead (the forecast range above). For a header further
+   out, the client waits until the node's own chain moves forward. While
+   it waits it checks whether the peer's chain could ever win. If the node's
+   chain is already better, the peer is disconnected: its chain is too sparse.
+4. **Valid?** The header must follow its predecessor: the next block number,
+   a later slot, and the right previous hash. Its Praos fields must also
+   check out: the KES signature, the operational certificate, and the VRF
+   proof and leader threshold.
+
+Next to the client, a watcher waits for the node to find a block invalid.
+When it does, every peer whose candidate holds that block is disconnected,
+except where the block is the candidate's newest header: with pipelining a
+peer may announce a block before it has checked it, so the tip is forgiven.
+Each failure disconnects with the Haskell node's exception, so the peer
+handling (the rethrow policy) is the same.
+
+```mermaid
+flowchart LR
+    H[header from the peer] --> K{parent known invalid?}
+    K -- yes --> X1[[disconnect: InvalidBlock]]
+    K -- no --> T{slot starts within 2 s?}
+    T -- no --> X2[[disconnect: InFutureHeaderExceedsClockSkew]]
+    T -- yes, after waiting for it --> F{ledger view in range?}
+    F -- no --> P{could their chain win?}
+    P -- no --> X3[[disconnect: CandidateTooSparse]]
+    P -- yes --> WAIT[wait for our chain to move] --> F
+    F -- yes --> V{envelope and Praos checks}
+    V -- fail --> X4[[disconnect: HeaderError]]
+    V -- pass --> C[extend the candidate]
+```
 
 ## Forks and Chain Selection
 
@@ -268,7 +334,7 @@ The new chain selection that uses these diffs is ported (rework module 6.6a, `vi
 5. **Check the whole block.** Each candidate's blocks are applied to the ledger. An invalid block is remembered, the candidate is cut back to its valid part, and the next best is tried. The peer is disconnected if the invalid block is the one it sent, or one before it.
 6. **Switch in one step.** The new chain, the ledger tip and what every chain-sync follower sees change together, and only the followers that were reading the abandoned blocks are told to roll back.
 
-While a block is checked, its header can already be offered to downstream peers ("diffusion pipelining"); if the block turns out invalid, that header is withdrawn and no later header that is no better is pipelined again. The port is checked against the Haskell node's own ChainDB reference model on 882 recorded cases. It is not wired in yet: the ChainDB that runs it comes in rework module 6.7 and the running node switches over in the cutover (module 6.9). Until then the running node still walks fork candidates with its older code, although the equal-length tiebreak below is already Haskell's.
+While a block is checked, its header can already be offered to downstream peers ("diffusion pipelining"); if the block turns out invalid, that header is withdrawn and no later header that is no better is pipelined again. The port is checked against the Haskell node's own ChainDB reference model on 882 recorded cases. The running node uses it since the ChainDB cutover (module 6.9d), and since module 7.7.12c every block it fetches from a peer goes through it.
 
 ### When Two Forks Are Equally Long
 

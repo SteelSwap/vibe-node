@@ -1,0 +1,263 @@
+{
+ "before_c2": false,
+ "counts": {
+  "expected-before-C2": 0,
+  "expected-pending": 0,
+  "fail": 0,
+  "pass": 2,
+  "tip-only": 0,
+  "void": 0
+ },
+ "detail": {
+  "far_future_header": {
+   "expect": {
+    "disconnect": "FarFutureHeaderException",
+    "needles": [
+     "FarFutureHeaderException"
+    ],
+    "pending": "M7.7.13",
+    "phases": 1,
+    "served_tip": "d4d3eef6c6dd4971522fc3fc43678d90f920a03ced08d12c095991e36b80c336",
+    "stage": "header",
+    "tip": "61dcdc98190d292c760752fc8c0b11c534eed01ce82f79058be376eb3f3e477a",
+    "tip_block_no": 30,
+    "verdict": "reject",
+    "wait": null
+   },
+   "findings": [
+    "VNODE-805",
+    "VNODE-574"
+   ],
+   "haskell": {
+    "end": "2026-12-30T08:40:31.537Z",
+    "observed": {
+     "connections": 1,
+     "drops": 1,
+     "early_drops": 0,
+     "headers_sent": 32,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "live": {
+      "fetched_before_onset_s": null,
+      "hash": "d4d3eef6c6dd4971522fc3fc43678d90f920a03ced08d12c095991e36b80c336",
+      "lead_s": 4.9993674755096436,
+      "onset": 1798620033.0,
+      "parent": "61dcdc98190d292c760752fc8c0b11c534eed01ce82f79058be376eb3f3e477a",
+      "slot": 540,
+      "target": 31
+     },
+     "needles": {
+      "FarFutureHeaderException": 3
+     },
+     "other_drops": 0,
+     "phase": 0,
+     "tip": {
+      "block": 30,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "61dcdc98190d292c760752fc8c0b11c534eed01ce82f79058be376eb3f3e477a",
+      "slot": 406,
+      "slotInEpoch": 406,
+      "slotsToEpochEnd": 94,
+      "syncProgress": "100.00"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "disconnected": true,
+     "dropped_early": false,
+     "dropped_other": false,
+     "early_fetch": null,
+     "exited": false,
+     "reason": "FarFutureHeaderException",
+     "tip": "61dcdc98190d292c760752fc8c0b11c534eed01ce82f79058be376eb3f3e477a",
+     "tip_name": "pool[30] #30",
+     "tip_role": "parent",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with FarFutureHeaderException and dropped the connection; tip stays at 61dcdc98190d292c",
+    "start": "2026-12-30T08:39:45.186Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8i",
+   "pass": true,
+   "pending": "M7.7.13",
+   "reason": "haskell rejected at pool[30] #30, vibe rejected at pool[73] #73; haskell dropped the connection after the trigger header, vibe dropped the connection after the trigger header",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-30T08:41:56.180Z",
+    "observed": {
+     "connections": 1,
+     "drops": 1,
+     "early_drops": 0,
+     "headers_sent": 75,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "live": {
+      "fetched_before_onset_s": null,
+      "hash": "7218c622fea4940f82106d2e5568b41dba80e6b0ba2cb0c8b44228025025c914",
+      "lead_s": 4.998385667800903,
+      "onset": 1798620116.0,
+      "parent": "effd1fec862da0cacaa1210c0f67ed3395d66a6a486ad3a727a5faada225c25e",
+      "slot": 1370,
+      "target": 74
+     },
+     "needles": {
+      "FarFutureHeaderException": 2
+     },
+     "other_drops": 0,
+     "phase": 0,
+     "tip": {
+      "block": 73,
+      "hash": "effd1fec862da0cacaa1210c0f67ed3395d66a6a486ad3a727a5faada225c25e",
+      "slot": 1297
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "disconnected": true,
+     "dropped_early": false,
+     "dropped_other": false,
+     "early_fetch": null,
+     "exited": false,
+     "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:60450-127.0.0.1:3001\",\"exception\":\"InFutureHeaderExceedsClockSkew(FarFutureHeaderException('FarFutureHeaderException ageUponArrival=-4997387/1000000 arrivedPoint=RealPoint(slot=1370, hash=7218c622fea4940f...) arrivalTime=RelativeTime(seconds=Fraction(132002613, 1000000)) tolerableClockSkew=2'))\"}",
+     "tip": "effd1fec862da0cacaa1210c0f67ed3395d66a6a486ad3a727a5faada225c25e",
+     "tip_name": "pool[73] #73",
+     "tip_role": "parent",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with FarFutureHeaderException and dropped the connection; tip stays at effd1fec862da0ca",
+    "start": "2026-12-30T08:41:07.349Z",
+    "verdict": "pass"
+   },
+   "what": "a forged block's header 5 s before its slot's onset (past the 2 s clock skew, inside the time horizon): the victim drops the connection"
+  },
+  "near_future_header": {
+   "expect": {
+    "disconnect": null,
+    "needles": [],
+    "pending": "M7.7.13",
+    "phases": 1,
+    "served_tip": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+    "stage": "",
+    "tip": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+    "tip_block_no": 47,
+    "verdict": "accept",
+    "wait": true
+   },
+   "findings": [
+    "VNODE-805",
+    "VNODE-574"
+   ],
+   "haskell": {
+    "end": "2026-12-30T08:41:06.519Z",
+    "observed": {
+     "connections": 1,
+     "drops": 0,
+     "early_drops": 0,
+     "headers_sent": 48,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "live": {
+      "fetched_before_onset_s": -0.0042362213134765625,
+      "hash": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+      "lead_s": 0.9985208511352539,
+      "onset": 1798620063.2,
+      "parent": "b38c31ef2633d787aed5b8f890e68c3c6598b815b72b83e132a124c135e88f26",
+      "slot": 842,
+      "target": 47
+     },
+     "needles": {},
+     "other_drops": 0,
+     "phase": 0,
+     "tip": {
+      "block": 47,
+      "epoch": 1,
+      "era": "Conway",
+      "hash": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+      "slot": 842,
+      "slotInEpoch": 342,
+      "slotsToEpochEnd": 158,
+      "syncProgress": "100.00"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "disconnected": false,
+     "dropped_early": false,
+     "dropped_other": false,
+     "early_fetch": false,
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "d6e2063dd98e680d169216c828662f1ad4c80f379fb597f9f9b01dfb6b4a1612",
+     "tip_name": "pool[47] #47",
+     "tip_role": "target",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip d6e2063dd98e680d with no rejection logged",
+    "start": "2026-12-30T08:40:31.537Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.8i",
+   "pass": true,
+   "pending": "M7.7.13",
+   "reason": "haskell adopted at pool[47] #47, vibe adopted at pool[95] #95; haskell fetched the target on time, vibe on time",
+   "status": "pass",
+   "vibe": {
+    "end": "2026-12-30T08:42:33.459Z",
+    "observed": {
+     "connections": 1,
+     "drops": 0,
+     "early_drops": 0,
+     "headers_sent": 96,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": false,
+     "live": {
+      "fetched_before_onset_s": -0.010573148727416992,
+      "hash": "efd0110d26e5abb6d2f20a6f7ad86d6c0419af5e5b065e2533b032f0ffb6940a",
+      "lead_s": 0.9974353313446045,
+      "onset": 1798620149.0,
+      "parent": "7f48301182575d77ca671fbd24217167f0eb403dd15f142146f10ddc4848551d",
+      "slot": 1700,
+      "target": 95
+     },
+     "needles": {},
+     "other_drops": 0,
+     "phase": 0,
+     "tip": {
+      "block": 95,
+      "hash": "efd0110d26e5abb6d2f20a6f7ad86d6c0419af5e5b065e2533b032f0ffb6940a",
+      "slot": 1700
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "disconnected": false,
+     "dropped_early": false,
+     "dropped_other": false,
+     "early_fetch": false,
+     "exited": false,
+     "reason": "the served chain's tip, no rejection logged",
+     "tip": "efd0110d26e5abb6d2f20a6f7ad86d6c0419af5e5b065e2533b032f0ffb6940a",
+     "tip_name": "pool[95] #95",
+     "tip_role": "target",
+     "verdict": "adopted"
+    },
+    "reason": "ended on the expected tip efd0110d26e5abb6 with no rejection logged",
+    "start": "2026-12-30T08:41:56.180Z",
+    "verdict": "pass"
+   },
+   "what": "a forged block's header 1 s before its slot's onset (inside the 2 s clock skew): the victim adopts it, but does not fetch it before the onset"
+  }
+ },
+ "landed": [
+  "M7.7.13"
+ ],
+ "oracle": "haskell",
+ "reason": "2 pass, 0 tip-only, 0 expected-before-C2, 0 expected-pending, 0 void, 0 fail",
+ "verdict": "pass",
+ "victims": [
+  "haskell",
+  "vibe"
+ ]
+}

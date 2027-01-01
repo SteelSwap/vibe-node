@@ -101,8 +101,6 @@ class NodeConfig:
     Attributes:
         network_magic: Network discriminator (764824073 for mainnet,
             1 for preprod, 2 for preview).
-        slot_length: Slot duration in seconds (1.0 for Shelley+).
-        epoch_length: Slots per epoch (432000 for Shelley+).
         security_param: The k parameter -- number of blocks for
             finality (2160 on mainnet).
         active_slot_coeff: The f parameter (0.05 on mainnet).
@@ -167,11 +165,21 @@ class NodeConfig:
             (``getPeerSelectionTargets``, cardano-diffusion
             Cardano/Network/PeerSelection/Churn.hs:104-107). The governor
             inserts inbound peers into its known peers only below it.
+        mempool_capacity_override: ``srnMaybeMempoolCapacityOverride``
+            (ouroboros-consensus-diffusion Consensus/Node.hs:385), the
+            configuration file's ``MempoolCapacityBytesOverride``
+            (``ncMaybeMempoolCapacityOverride``, cardano-node
+            Configuration/POM.hs:128), which ``handleSimpleNode`` passes on:
+            ``None`` keeps ``NoMempoolCapacityBytesOverride`` (two blocks'
+            capacity), else a ``MempoolCapacityBytesOverride``
+            (``modifyMempoolCapacityOverride``, Consensus/Node.hs:1182-1185).
+        mempool_timeout_config: ``rnMempoolTimeoutConfig``, the configuration
+            file's ``MempoolTimeoutSoft``/``Hard``/``Capacity`` (Run.hs:411-414,
+            always ``Just``); ``None`` means POM's defaults (1, 1.5 and 5 s,
+            ``MEMPOOL_TIMEOUT_DEFAULTS``).
     """
 
     network_magic: int
-    slot_length: float = 1.0
-    epoch_length: int = 432000
     security_param: int = 2160
     active_slot_coeff: float = 0.05
     system_start: datetime = datetime(2017, 9, 23, 21, 44, 51, tzinfo=UTC)
@@ -194,6 +202,8 @@ class NodeConfig:
     query_batch_size: Any = None
     ledger_db_backend: str = "in-memory"
     target_number_of_known_peers: int = 150
+    mempool_capacity_override: Any = None
+    mempool_timeout_config: Any = None
 
     @property
     def is_block_producer(self) -> bool:

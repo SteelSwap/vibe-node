@@ -1,0 +1,62 @@
+# M7.7.13's acceptance on the injector (VNODE-574): every case the ChainSync
+# client's validation must match, judged as landed. INJECTOR_LANDED=M7.7.13
+# turns each M7.7.13-pending answer (dup_header_repeat, known_invalid_header,
+# the live cases, and every drop Haskell's ChainSync client makes) into a
+# judged one, and INJECTOR_AFTER_C2=1 judges the header-stage cases too.
+# Nothing is excused, and every dropped connection is compared (M7.3.8h).
+#
+# The case list is every case in cases.json. That includes rs_block_size:
+# Haskell's BlockSizeTooLarge comes from its ChainSync client's
+# validateHeader (the Praos envelope checks) before any fetch, while vibe
+# fetches the block and rejects it in the ledger (WrongBlockBodySizeBBODY).
+# ChainSel's own order, ledger then header, is Haskell's too (M7.3.8j), so the
+# class is the client's to match. The cases where Haskell keeps the peer stay
+# in (the ledger-invalid tips, the accept and tie cases), so M7.7.13 cannot
+# start dropping there unseen.
+#
+# Acceptance reads both steps' summary.json: 0 fail and 0 tip-only. The
+# runner fails a step only on a fail; a tip-only case (vibe's log names none
+# of Haskell's constructors) is recorded, and M7.7.13 must clear those too.
+# The M7.7.13 pre-check (2026-12-30, vibe 73bc1465) passed every case of the
+# M7.3.8h and M7.3.8i batteries and the five fetch and decode cases.
+#
+# Run against vibe at the M7.7.13 head, after the C2 train has landed:
+#   infra/devnet/devnet-run --purpose "M7.7.13 acceptance" --duration 2h --exclusive \
+#       -- env COMPOSE_PROFILES=vibe infra/devnet/scripts/battery.sh infra/devnet/batteries/injector-m7713.toml
+
+[battery]
+name = "injector-m7713"
+compose_files = ["infra/devnet/docker-compose.yml", "infra/devnet/injector/docker-compose.injector.yml"]
+build = ["vibe-node"]
+
+[[step]]
+name = "injector-m7713"
+run = "infra/devnet/scripts/battery_steps/injector.sh"
+kind = "passive"
+timeout_s = 3600
+
+[step.env]
+INJECTOR_LANDED = "M7.7.13"
+INJECTOR_AFTER_C2 = "1"
+INJECTOR_CASES = """control rs_pv_minor rs_ocert_n1 rs_block_no rs_slot_parent rs_prev_hash rs_block_size \
+rs_header_size body_swap rs_body_hash rs_body_size kes_sig_truncated rs_vrf_output_foreign \
+rs_ocert_n2 ocert_counter_minus1 rs_vrf_key_unregistered rs_ocert_unsigned rs_ocert_period \
+rs_issuer_unregistered rs_slot_stale_vrf rs_vrf_vk_other kes_sig_bitflip leader_value_too_big \
+known_invalid_header fork_switch_depth3 fork_shorter_depth3 fork_beyond_k dup_header_repeat \
+dup_rollback_reserve foreign_tx_ledger aligned_valid_flags_dup tie_vrf_switch_lower \
+tie_vrf_keep_lower tie_outside_window_keep_first tie_outside_window_keep_first_rev \
+tie_same_slot_higher_issue_no tie_same_slot_lower_issue_no wrong_era_header wrong_era_block"""
+
+[[step]]
+# The live cases (M7.3.8i): far_future_header and near_future_header, on a
+# chain Haskell forges at the step's start.
+name = "injector-m7713-live"
+run = "infra/devnet/scripts/battery_steps/injector.sh"
+kind = "passive"
+timeout_s = 3600
+
+[step.env]
+INJECTOR_LIVE = "1"
+INJECTOR_TIMEOUT = "300"
+INJECTOR_LANDED = "M7.7.13"
+INJECTOR_AFTER_C2 = "1"

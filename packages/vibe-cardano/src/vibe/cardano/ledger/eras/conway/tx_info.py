@@ -15,9 +15,9 @@ PlutusV1/V2 translations (module 5.9a, ``m7.5.9a-txinfo-common-v1v2``), which ru
 :mod:`vibe.cardano.ledger.eras.conway.tx_info_v3` (both imported inside the functions,
 so this contract imports no implementation). Verified on all 100 Conway
 ``translations.cbor`` goldens (V1, V2 and V3) against the pinned 11.2.4 oracle.
-Still a stub: the CBOR encoder (``encode_conway_context_error``), text only, held
-with its owner in docs/development/milestones.md (the certificate, voter and purpose
-payload encoders it needs do not exist yet).
+Still a stub: the CBOR encoder (``encode_conway_context_error``), held with its owner
+in docs/development/milestones.md; it raises, which ends an N2C client's connection
+where Haskell sends ``MsgRejectTx`` (docs/specs/gaps/plutus.md).
 
 Translation results are the plutus-ledger-api values of the language version
 (``PlutusLedgerApi.V<n>.TxInfo`` etc.: the facade's ``ledger_api_v1`` and
@@ -178,10 +178,14 @@ CONWAY_CONTEXT_ERROR_TAGS: dict[type, int] = {
 def encode_conway_context_error(err: ConwayContextError) -> bytes:
     """``EncCBOR (ConwayContextError era)`` (TxInfo.hs:244-268): ``[tag, payload]``.
 
-    Held (text only: the N2C ``ApplyTxErr`` bytes, never a verdict): the payload
-    encoders for ``TxCert``, ``PlutusPurpose AsItem``/``AsIx`` and ``VotingProcedures``
-    do not exist yet. Owner M7.8.10 (N2C error text), with M7.1.9's certificate and
-    voter encoders; docs/development/milestones.md, wave K, M7.5.9b.
+    Held, owner M7.8.10 (N2C error text), with M7.1.9's certificate and voter
+    encoders; docs/development/milestones.md, wave K, M7.5.9b. Never a verdict, but
+    the node's N2C ``MsgRejectTx`` encoding reaches this function, so until it is
+    ported a ``BadTranslation`` rejection ends the client's connection where Haskell
+    replies (docs/specs/gaps/plutus.md; M7.5.9d's
+    ``test_vibe_gives_haskells_whole_error``). The payload encoders exist
+    (``governance/_wire.py``; ``rules/utxow.py``'s ``PlutusPurpose AsItem``); the
+    Babbage and Alonzo sum encoders under tag 8 do not.
     """
     raise NotImplementedError(
         "encode_conway_context_error: held for M7.8.10 (needs M7.1.9's TxCert/Voter encoders)"

@@ -81,6 +81,7 @@ __all__ = [
     "SECONDARY_ENTRY",
     "BlockCase",
     "ChainBlock",
+    "ChainSelLoESink",
     "ChainSelSink",
     "ChainStep",
     "HaskellVerdict",
@@ -477,7 +478,9 @@ class VibeVerdict:
     predicate failure of a ``BlockTransitionError``, in order
     (:func:`vibe_failure_spines`); ``state`` the new state of an accepted block
     and ``diff`` the UTxO table diff the block wrote (``LedgerSinkState`` sinks);
-    ``exception`` the rejection's ``ExtValidationError`` itself, where the sink keeps it.
+    ``exception`` the rejection's ``ExtValidationError`` itself, where the sink keeps it;
+    ``stage`` the step that rejected in the oracle's names (``tickThenApply``), where
+    the sink knows it.
     """
 
     accepted: bool
@@ -487,6 +490,7 @@ class VibeVerdict:
     failures: tuple[tuple[str, ...], ...] = ()
     diff: Any = None
     exception: BaseException | None = None
+    stage: str | None = None
 
 
 _VIBE_NAMES: Mapping[str, str] = {
@@ -766,7 +770,8 @@ _HS_ATOM = re.compile(
     r"|(?<![0-9A-Za-z_.'])([0-9a-f]{56}|[0-9a-f]{64})(?![0-9A-Za-z_.'])"
     r"|(?<![0-9A-Za-z_.'\"])(-?\d+)(?![0-9A-Za-z_.'\"])"
     r"|\b(Conway(?:Spending|Minting|Certifying|Withdrawing|Voting|Proposing)"
-    r"|Testnet|Mainnet|ScriptHashObj|KeyHashObj)\b"
+    r"|Testnet|Mainnet|ScriptHashObj|KeyHashObj"
+    r"|Phase2Invalid|Phase2Valid|CommitteeVoter|DRepVoter|StakePoolVoter)\b"
 )
 _HS_PURPOSES = (
     "ConwaySpending",
@@ -785,6 +790,13 @@ _HS_NAMED_ORD = {
     "Mainnet": "\x001",
     "ScriptHashObj": "\x000",
     "KeyHashObj": "\x001",
+    # ``IsPhase2Valid`` (Alonzo/Tx.hs:159-161: Phase2Invalid | Phase2Valid) and ``Voter``
+    # (Conway/Governance/Procedures.hs:351-354: CommitteeVoter | DRepVoter | StakePoolVoter).
+    "Phase2Invalid": "\x000",
+    "Phase2Valid": "\x001",
+    "CommitteeVoter": "\x000",
+    "DRepVoter": "\x001",
+    "StakePoolVoter": "\x002",
 }
 _HS_ESCAPES = {
     "NUL": 0, "SOH": 1, "STX": 2, "ETX": 3, "EOT": 4, "ENQ": 5, "ACK": 6, "BEL": 7,
@@ -810,9 +822,11 @@ _HS_SIMPLE = {
 def _haskell_string(body: str) -> bytes:
     """The bytes of a ``Show``n Haskell string literal's body (``showLitChar``), Latin-1.
 
-    ``ByteString``'s ``Show`` is ``Char8``'s, so a byte string prints as a literal.
+    ``ByteString``'s ``Show`` is ``Char8``'s, so a byte string prints as a literal. A
+    literal with a character past U+00FF is a ``Text`` (``PlutusFailure``'s message
+    prints ``+\\8734`` for an unbounded interval): its UTF-8 bytes, as vibe's ``str``.
     """
-    out = bytearray()
+    out: list[int] = []
     i = 0
     while i < len(body):
         c = body[i]
@@ -844,6 +858,8 @@ def _haskell_string(body: str) -> bytes:
                     break
             else:
                 raise ValueError(f"unknown escape in Haskell string: {body[i : i + 6]!r}")
+    if any(c > 0xFF for c in out):
+        return "".join(map(chr, out)).encode("utf-8")
     return bytes(out)
 
 
@@ -852,9 +868,10 @@ def haskell_atoms(text: str) -> list[Any]:
 
     Hashes and byte strings (quoted hex, a quoted literal decoded to its bytes, a
     ``[0x..]`` byte array, a bare 28- or 32-byte hex hash) as lower-case hex;
-    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes, ``Network``s and
-    a ``Credential``'s constructor (``ScriptHashObj``/``KeyHashObj``) by name. Other
-    constructor names, units and record field names carry no atom.
+    integers (a ``Rational``'s ``n % d`` is two); redeemer purposes, ``Network``s,
+    a ``Credential``'s constructor (``ScriptHashObj``/``KeyHashObj``), an
+    ``IsPhase2Valid`` (``Phase2Invalid``/``Phase2Valid``) and a ``Voter``'s constructor
+    by name. Other constructor names, units and record field names carry no atom.
     """
     out: list[Any] = []
     for m in _HS_ATOM.finditer(text):
@@ -918,6 +935,16 @@ def vibe_atoms(o: Any) -> list[Any]:
             for (tag, item), sh in o.redeemers
             for a in [_HS_PURPOSES[tag], *vibe_atoms(item), *vibe_atoms(sh)]
         ]
+    if name == "ValidationTagMismatch":
+        # ``ValidationTagMismatch IsPhase2Valid TagMismatchDescription`` (Alonzo and Conway
+        # Rules/Utxos.hs): the flag is a vibe ``bool``, Haskell's ``Show`` names it.
+        return ["Phase2Valid" if o.is_valid else "Phase2Invalid", *vibe_atoms(o.description)]
+    if name in ("CommitteeVoter", "DRepVoter", "StakePoolVoter"):
+        return [name, *(a for f in dataclasses.fields(o) for a in vibe_atoms(getattr(o, f.name)))]
+    if name == "PlutusFailure":
+        # ``PlutusFailure Text ByteString`` (Alonzo/Rules/Utxos.hs:260), both fields lazy:
+        # reading a message vibe holds (M7.8.10) raises its NotImplementedError.
+        return vibe_atoms(o.message) + vibe_atoms(o.reconstruction)
     if dataclasses.is_dataclass(o) and not isinstance(o, type):
         return [a for f in dataclasses.fields(o) for a in vibe_atoms(getattr(o, f.name))]
     if getattr(type(o), "__slots__", None) == () and not getattr(o, "__dict__", None):
@@ -1020,9 +1047,17 @@ def compare_verdicts(
             return f"error class differs: Haskell {h.err_path[:depth]}, vibe {v.err_path[:depth]}"
         return None
     want = through_leaf(h.err_path)
+    texts = haskell_failures(h.err_text or "")
+    if want and _is_wrapper(want[-1]) and texts and "BlockTransitionErrorInternal" in want:
+        # The oracle's ``showSpine`` stops before a bare nullary argument (``UtxoFailure
+        # InputSetEmptyUTxO``); the leaf is in the first failure's text.
+        at = want.index("BlockTransitionErrorInternal") + 1
+        first = haskell_spine(texts[0], bare=True)
+        if first[: len(want) - at] != want[at:]:
+            return f"Haskell's error path {want} is not its first failure's {first}"
+        want = through_leaf((*want[:at], *first))
     if tuple(v.err_path) != want:
         return f"error path differs: Haskell {want}, vibe {v.err_path}"
-    texts = haskell_failures(h.err_text or "")
     hs = tuple(through_leaf(haskell_spine(t, bare=True)) for t in texts)
     if hs or v.failures:
         if len(hs) != len(v.failures):
@@ -1444,11 +1479,7 @@ class ChainSelSink:
     """
 
     def __init__(self, chain_dir: Path | None = None, *, config: Path | None = None) -> None:
-        import contextlib
-
         from vibe.cardano.consensus.hardfork.combinator.init_storage import node_check_integrity
-        from vibe.cardano.node import chain_db_open as cdo
-        from vibe.cardano.storage.chain_db.args import default_args
         from vibe.cardano.storage.fs.api import MountPoint
         from vibe.cardano.storage.fs.io import io_has_fs
         from vibe.cardano.storage.immutable_db.impl import ImmutableDbArgs
@@ -1456,7 +1487,6 @@ class ChainSelSink:
         from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkImmutableCodec
         from vibe.cardano.testing.fakes.fs import SimHasFS
         from vibe.cardano.testing.fakes.read_only_fs import ReadOnlyHasFS
-        from vibe.core.resource_registry import with_registry
 
         if (chain_dir is None) == (config is None):
             raise TypeError("give a chain directory or a node configuration, not both")
@@ -1491,30 +1521,41 @@ class ChainSelSink:
                 hidden=[p.name for p in snapshots.iterdir() if p.name != "0_db-analyser"],
             )
         mounts = {"volatile": SimHasFS(), "ledger": ledger_fs, "gsm": SimHasFS()}
+        self._pinfo, self._storage = pinfo, storage
+        self._imm_fs, self._mounts = imm_fs, mounts
+        self._open()
 
-        def open_db() -> None:
-            self._stack = contextlib.ExitStack()
-            try:
-                reg = self._stack.enter_context(with_registry())
-                self.chain_db, _args, self._internal = cdo.open_chain_db_internal(
-                    reg,
-                    pinfo.pinfo_config,
-                    pinfo.pinfo_init_ledger,
-                    lambda _rel: imm_fs,
-                    lambda rel: mounts[rel.path],
-                    storage,
-                    def_args=cdo.update_chain_db_defaults(
-                        default_args(), tracer=self.trace.append
-                    ),
-                    launch_bg_tasks=False,
-                )
-            except BaseException:
-                self._stack.close()
-                raise
-            self.cdb: Any = self.chain_db._get_env()
+    def _customise(self, args: Any) -> Any:
+        """``customiseArgs`` of ``openChainDB`` (identity here; :class:`ChainSelLoESink` sets ``cdbsLoE``)."""
+        return args
 
-        self._open_db = open_db
-        open_db()
+    def _open(self) -> None:
+        """``openChainDB`` over the sink's file systems (the same ones on a reopen)."""
+        import contextlib
+
+        from vibe.cardano.node import chain_db_open as cdo
+        from vibe.cardano.storage.chain_db.args import default_args
+        from vibe.core.resource_registry import with_registry
+
+        pinfo, mounts, imm_fs = self._pinfo, self._mounts, self._imm_fs
+        self._stack = contextlib.ExitStack()
+        try:
+            reg = self._stack.enter_context(with_registry())
+            self.chain_db, _args, self._internal = cdo.open_chain_db_internal(
+                reg,
+                pinfo.pinfo_config,
+                pinfo.pinfo_init_ledger,
+                lambda _rel: imm_fs,
+                lambda rel: mounts[rel.path],
+                self._storage,
+                def_args=cdo.update_chain_db_defaults(default_args(), tracer=self.trace.append),
+                customise=self._customise,
+                launch_bg_tasks=False,
+            )
+        except BaseException:
+            self._stack.close()
+            raise
+        self.cdb: Any = self.chain_db._get_env()
 
     def add_block(self, block_cbor: bytes) -> None:
         """Decode a disk block with the codec and give it to ChainSel; wait until processed."""
@@ -1633,7 +1674,146 @@ class ChainSelSink:
         """
         self._internal.int_copy_to_immutable_db()
         self._stack.close()
-        self._open_db()
+        self._open()
+
+
+class ChainSelLoESink(ChainSelSink):
+    """:class:`ChainSelSink` whose ChainDB reads the Limit on Eagerness from the sink (M7.6.10).
+
+    A test adapter, never on the live path. ``cdbsLoE`` is set through
+    ``openChainDB``'s ``customiseArgs`` to an action that returns the sink's
+    current LoE, as Genesis mode's ``setLoEinChainDbArgs`` sets it to ``join
+    (readTVarIO varGetLoEFragment)`` (Node/Genesis.hs:239-247) and the q-s-m to
+    ``readTVarIO varLoEFragment`` (StateMachine.hs:441). Satisfies
+    :class:`~vibe.tools.conformance.chainsel_diff.VibeChainSelLoESink`:
+
+    * :meth:`set_loe` builds the fragment from the disk blocks' headers
+      (``getHeader``), anchored at a block's or at genesis; chain selection
+      reads only the points, and the trace drops the times;
+    * :meth:`reprocess` is ``triggerChainSelection`` with one
+      ``addBlockRunner`` round (``ChainSelReprocessLoEBlocks``);
+    * :meth:`restart` is ``intCopyToImmutableDB``, ``closeDB`` and an
+      ``openDB`` on the same file systems with the same LoE action.
+
+    Haskell: ``openChainDB`` (Node.hs:850-883), ``setLoEinChainDbArgs``
+    (Node/Genesis.hs:239-247), ``triggerChainSelection`` (ChainDB/API.hs:631-633),
+    ``copyToImmutableDB`` (ChainDB/Impl/Background.hs:161-230).
+    """
+
+    def __init__(self, *, config: Path) -> None:
+        from vibe.cardano.storage.chain_db.api import LOE_DISABLED
+
+        self._loe: Any = LOE_DISABLED
+        self._debug_seen = 0
+        super().__init__(config=config)
+
+    def _customise(self, args: Any) -> Any:
+        import dataclasses
+
+        return dataclasses.replace(
+            args, specific=dataclasses.replace(args.specific, loe=lambda: self._loe)
+        )
+
+    def set_loe(self, anchor: bytes | None, blocks: Any) -> None:
+        """``LoEEnabled`` of the fragment of these disk blocks' headers, anchored at ``anchor``'s."""
+        from vibe.cardano.network.anchored_fragment import (
+            ANCHOR_GENESIS,
+            AnchoredFragment,
+            anchor_from_block,
+        )
+        from vibe.cardano.storage.chain_db.api import LoEEnabled
+        from vibe.cardano.storage.volatile_db.hard_fork_codec import HardForkVolatileCodec
+
+        codec = HardForkVolatileCodec()
+        get_header = self.cdb.cdb_top_level_config.get_header
+
+        def hdr(raw: bytes) -> Any:
+            return get_header(codec.decode_disk(raw))
+
+        a = ANCHOR_GENESIS if anchor is None else anchor_from_block(hdr(anchor))
+        self._loe = LoEEnabled(AnchoredFragment.from_oldest_first(a, [hdr(b) for b in blocks]))
+
+    def set_loe_disabled(self) -> None:
+        """``LoEDisabled``."""
+        from vibe.cardano.storage.chain_db.api import LOE_DISABLED
+
+        self._loe = LOE_DISABLED
+
+    def reprocess(self) -> None:
+        """``triggerChainSelection``: queue ``ChainSelReprocessLoEBlocks``, run one round, wait."""
+        import asyncio
+
+        from vibe.cardano.storage.chain_db.chain_sel import (
+            chain_sel_sync,
+            trigger_chain_selection_async,
+        )
+        from vibe.cardano.storage.chain_db.chain_sel_types import (
+            get_chain_sel_message,
+            processed_chain_sel_message,
+        )
+
+        cdb = self.cdb
+
+        async def one_round() -> None:
+            promise = await trigger_chain_selection_async(cdb)
+            msg = get_chain_sel_message(
+                self.trace.append, cdb.cdb_chain_sel_starvation, cdb.cdb_chain_sel_queue
+            )
+            await chain_sel_sync(cdb, msg)
+            processed_chain_sel_message(cdb.cdb_chain_sel_queue, msg)
+            await promise.wait_chain_selection_promise()
+
+        asyncio.run(one_round())
+
+    def restart(self) -> None:
+        """``intCopyToImmutableDB``, ``closeDB``, an enabled LoE reset, then ``openDB`` again.
+
+        The peer simulator's ``lifecycleStop`` (NodeLifecycle.hs:248-270): copy,
+        release, then reset an enabled LoE var to ``LoEEnabled (AF.Empty
+        AF.AnchorGenesis)`` (:266-268), the value a Genesis node's TVar starts at
+        (Node/Genesis.hs:226-233); a disabled LoE stays disabled. The reset comes
+        before :meth:`ChainSelSink.reopen`, whose copy and close do not read the
+        LoE; the reopened ChainDB reads the reset one through the same action,
+        since ``_customise`` sets it again.
+        """
+        from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
+        from vibe.cardano.storage.chain_db.api import LoEEnabled
+
+        if isinstance(self._loe, LoEEnabled):
+            self._loe = LoEEnabled(AnchoredFragment.from_oldest_first(ANCHOR_GENESIS, []))
+        self.reopen()
+
+    def take_loe_debug(self) -> list[Any]:
+        """The ``ChainSelectionLoEDebug`` events since the last call, as
+        :class:`~vibe.tools.conformance.chainsel_diff.LoEDebug`.
+        """
+        from vibe.cardano.storage.chain_db.chain_sel_types import ChainSelectionLoEDebug
+        from vibe.tools.conformance.chainsel_diff import LOE_SPEC_DISABLED, LoEDebug, LoESpec
+
+        def hx(p: Any) -> str | None:
+            h = getattr(p, "hash", None)
+            return None if h is None else bytes(h).hex()
+
+        out: list[Any] = []
+        evs = self.events()
+        for e in evs[self._debug_seen :]:
+            if not isinstance(e, ChainSelectionLoEDebug):
+                continue
+            loe = e.loe
+            frag = getattr(loe, "value", None)
+            spec = (
+                LOE_SPEC_DISABLED
+                if frag is None
+                else LoESpec(
+                    True,
+                    hx(frag.anchor_point()),
+                    tuple(bytes(h.get_header_fields().hash).hex() for h in frag.to_oldest_first()),
+                )
+            )
+            cur = e.cur_chain
+            out.append(LoEDebug((hx(cur.anchor_point()), hx(cur.head_point())), spec))
+        self._debug_seen = len(evs)
+        return out
 
 
 class LibraryExtLedgerSink:
@@ -1733,6 +1913,11 @@ class LibraryExtLedgerSink:
             new, d = f(ComputeLedgerEvents.OmitLedgerEvents, blk, state.ext, values)
         except ExtValidationError as e:
             return VibeVerdict(
-                False, vibe_err_path(e), str(e), failures=vibe_failure_spines(e), exception=e
+                False,
+                vibe_err_path(e),
+                str(e),
+                failures=vibe_failure_spines(e),
+                exception=e,
+                stage="tickThenApply" if mode == "validate" else "tickThenReapply",
             )
         return VibeVerdict(True, state=LedgerSinkState(new, apply_diff(state.utxo, d)), diff=d)

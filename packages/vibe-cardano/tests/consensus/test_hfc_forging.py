@@ -1,4 +1,4 @@
-"""The hard fork combinator's forging dispatch and the Cardano assembly (m7.8.8a, FORGE-8).
+"""The hard fork combinator's forging dispatch and the Cardano assembly (m7.8.8a, m7.8.8b; FORGE-8).
 
 Every expectation is transcribed from the Haskell sources at the pins:
 
@@ -14,8 +14,9 @@ Every expectation is transcribed from the Haskell sources at the pins:
   .../Shelley/Node/TPraos.hs:71-138 (``forgeLabel = label <> "_" <> eraName``);
 * ``HK.hs`` = vendor/ouroboros-consensus/ouroboros-consensus-protocol/src/
   ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Ledger/HotKey.hs
-  (``evolveKey``, :385-418) and ``praosCheckCanForge``
-  (.../Ouroboros/Consensus/Protocol/Praos.hs:697-717).
+  (``evolveKey``, :385-418), ``praosCheckCanForge``
+  (.../Ouroboros/Consensus/Protocol/Praos.hs:697-717) and
+  ``tpraosCheckCanForge`` (.../Ouroboros/Consensus/Protocol/TPraos.hs:484-509).
 
 The credentials are the vendored upstream test credentials db-synthesizer
 forges with (``bulk-creds-k2.json``). These tests fail before m7.8.8a: there
@@ -58,6 +59,13 @@ from vibe.cardano.consensus.protocol.praos import (
     mk_praos_params,
 )
 from vibe.cardano.consensus.protocol.praos_common import MaxMajorProtVer
+from vibe.cardano.consensus.protocol.tpraos import (
+    TPraosCannotForgeWrongVRF,
+    TPraosConfig,
+    TPraosIsLeader,
+    forging_vrf_hash,
+    mk_tpraos_params,
+)
 from vibe.cardano.consensus.shelley.ledger import TickedShelleyLedgerState, shelley_era_params
 from vibe.cardano.crypto.vrf import VRF_OUTPUT_SIZE, VRF_PROOF_SIZE, CertifiedVRF
 from vibe.cardano.forge.api import (
@@ -71,7 +79,7 @@ from vibe.cardano.forge.api import (
 )
 from vibe.cardano.forge.block import disk_block_bytes
 from vibe.cardano.ledger.core import _aeson as aeson
-from vibe.cardano.ledger.core.base_types import ProtVer
+from vibe.cardano.ledger.core.base_types import NEUTRAL_NONCE, ProtVer
 from vibe.cardano.ledger.eras import block as lb
 from vibe.cardano.ledger.eras.shelley.genesis import shelley_genesis_from_json
 from vibe.cardano.node.configuration import ProtocolFilepaths
@@ -112,7 +120,11 @@ def _cfg(genesis: Any, n_eras: int = 8) -> TopLevelConfig:
             max_major_pv=MaxMajorProtVer(PV.major),
         )
 
-    consensus = tuple(praos(i) if i in (5, 6) else None for i in range(n_eras))
+    # Shelley..Alonzo share one TPraosParams (Node.hs:618-623, 654-714).
+    tpraos = mk_tpraos_params(MaxMajorProtVer(PV.major), NEUTRAL_NONCE, genesis)
+    consensus = tuple(
+        praos(i) if i in (5, 6) else tpraos if 1 <= i <= 4 else None for i in range(n_eras)
+    )
     blocks = tuple(
         None
         if i == 0
@@ -144,10 +156,13 @@ def _ledger(era: int) -> TickedHardForkLedgerState:
     return TickedHardForkLedgerState(TRANSITION_IMPOSSIBLE, _telescope(era, st))
 
 
-def _leader(era: int) -> hff.OneEraIsLeader:
+def _leader(era: int, gen_vrf_hash: bytes | None = None) -> hff.OneEraIsLeader:
     # A synthetic certificate: forgeShelleyBlock copies it into the header
     # unchecked (the leader check is checkIsLeader's, not the forge's).
     vrf = CertifiedVRF(output=b"\x22" * VRF_OUTPUT_SIZE, proof=b"\x11" * VRF_PROOF_SIZE)
+    if 1 <= era <= 4:
+        eta = CertifiedVRF(output=b"\x33" * VRF_OUTPUT_SIZE, proof=b"\x44" * VRF_PROOF_SIZE)
+        return hff.OneEraIsLeader(era, TPraosIsLeader(eta, vrf, gen_vrf_hash))
     return hff.OneEraIsLeader(era, PraosIsLeader(vrf))
 
 
@@ -237,7 +252,17 @@ def test_the_ledger_era_forges_its_own_block(
     assert led.block_header.body.slot_no == 10
 
 
-@pytest.mark.parametrize("era", [CardanoEra.BABBAGE, CardanoEra.CONWAY])
+@pytest.mark.parametrize(
+    "era",
+    [
+        CardanoEra.SHELLEY,
+        CardanoEra.ALLEGRA,
+        CardanoEra.MARY,
+        CardanoEra.ALONZO,
+        CardanoEra.BABBAGE,
+        CardanoEra.CONWAY,
+    ],
+)
 def test_a_forged_block_round_trips_through_the_chain_db_codec(
     forging: hff.HardForkBlockForging, era: CardanoEra
 ) -> None:
@@ -282,20 +307,73 @@ def test_a_forged_block_round_trips_through_the_chain_db_codec(
         vol.close_db()
 
 
-def test_tpraos_eras_have_records_that_wait_for_m7_8_8b(forging: hff.HardForkBlockForging) -> None:
-    """Shelley..Alonzo have ``shelleySharedBlockForging`` records (N.hs:1037-1048): the
-    forge state updates (``HotKey.evolve``, NT.hs:115-117), never
-    ``CurrentEraLacksBlockForging``; ``tpraosCheckCanForge`` and the TPraos
-    header are m7.8.8b's.
+@pytest.mark.parametrize(
+    ("era", "tag"),
+    [
+        (CardanoEra.SHELLEY, 2),
+        (CardanoEra.ALLEGRA, 3),
+        (CardanoEra.MARY, 4),
+        (CardanoEra.ALONZO, 5),
+    ],
+)
+def test_tpraos_eras_forge_their_own_blocks(
+    forging: hff.HardForkBlockForging, era: CardanoEra, tag: int
+) -> None:
+    """Shelley..Alonzo have ``shelleySharedBlockForging`` records (N.hs:1037-1048):
+    the forge state updates (``HotKey.evolve``, NT.hs:115-117);
+    ``tpraosCheckCanForge`` passes on a key in range outside the overlay
+    schedule (TPraos.hs:484-509); ``forgeShelleyBlock`` builds a TPraos header
+    (``mkHeader``, Shelley/Protocol/TPraos.hs:99-125) whose two certificates
+    are the ``TPraosIsLeader``'s, written with the era's disk tag (N.hs:159-180).
+    The completed config is a ``TPraosConfig`` (ShelleyHFC.hs:265-270).
     """
     cfg = _cfg(_genesis())
-    info = forging.update_forge_state(cfg, 10, _cds(CardanoEra.ALONZO))
+    info = forging.update_forge_state(cfg, 10, _cds(era))
     assert isinstance(info, ForgeStateUpdated)
-    assert info.info == hff.CurrentEraForgeStateUpdated(4, KESInfo(0, 60, 0))
-    with pytest.raises(NotImplementedError, match="m7.8.8b"):
-        forging.check_can_forge(cfg, 10, _cds(4), _leader(4), info.info)
-    with pytest.raises(NotImplementedError, match="m7.8.8b"):
-        forging.forge_block(_args(cfg, CardanoEra.ALONZO))
+    assert info.info == hff.CurrentEraForgeStateUpdated(int(era), KESInfo(0, 60, 0))
+    assert forging.check_can_forge(cfg, 10, _cds(era), _leader(era), info.info) is None
+    blk = forging.forge_block(_args(cfg, era))
+    assert blk.era_index == era
+    disk = disk_block_bytes(era, blk.block)
+    assert disk[:2] == bytes((0x82, tag))
+    env = decode_full(Version(0), "CardanoBlock", cb.decode_disk_block, disk)
+    name = ERA_NAMES[era - 1]
+    led = decode_full(lb.era_version(name), "Block", lambda d: lb.decode_block(d, name), env.raw)
+    hb = led.block_header.body
+    leader = _leader(era).is_leader
+    assert (hb.eta, hb.leader) == (leader.tpraos_is_leader_eta, leader.tpraos_is_leader_proof)
+    assert hb.prot_ver == PV and hb.slot_no == 10
+
+
+def test_tpraos_check_can_forge_refuses_a_wrong_genesis_delegate_vrf_key(
+    forging: hff.HardForkBlockForging,
+) -> None:
+    """In the overlay schedule ``tpraosCheckCanForge`` compares the delegate's
+    registered VRF key hash with ``forgingVRFHash`` (``hashVerKeyVRF .
+    deriveVerKeyVRF`` of the credentials' VRF key, NT.hs:131-137): another hash
+    is ``TPraosCannotForgeWrongVRF genVRFHash forgingVRFHash`` (TPraos.hs:503-504),
+    injected as ``OneEraCannotForge`` (F.hs:212-300); our own hash forges.
+    """
+    cfg = _cfg(_genesis())
+    era = CardanoEra.SHELLEY
+    info = forging.update_forge_state(cfg, 10, _cds(era))
+    assert isinstance(info, ForgeStateUpdated)
+    ours = forging_vrf_hash(forging.block_forgings[era].can_be_leader)
+    wrong = forging.check_can_forge(cfg, 10, _cds(era), _leader(era, b"\x55" * 32), info.info)
+    assert wrong == hff.OneEraCannotForge(int(era), TPraosCannotForgeWrongVRF(b"\x55" * 32, ours))
+    assert forging.check_can_forge(cfg, 10, _cds(era), _leader(era, ours), info.info) is None
+
+
+def test_tpraos_partial_config_completes_to_a_tpraos_config() -> None:
+    """``completeConsensusConfig _ tpraosEpochInfo tpraosParams = TPraosConfig{..}``
+    (ShelleyHFC.hs:265-270): what each TPraos era's ``checkCanForge`` and
+    ``forgeBlock`` read (``tpraosSlotsPerKESPeriod``).
+    """
+    from vibe.cardano.consensus.hardfork.combinator.basics import complete_consensus_config
+
+    params = mk_tpraos_params(MaxMajorProtVer(11), NEUTRAL_NONCE, _genesis())
+    ei = dummy_epoch_info()
+    assert complete_consensus_config(params, ei) == TPraosConfig(params, ei)
 
 
 # ---------------------------------------------------------------------------

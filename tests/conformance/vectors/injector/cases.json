@@ -611,6 +611,111 @@
   {
    "blocks": [
     {
+     "block_no": 5,
+     "hash": "d711ea558de469e22029f9f39e0cb9dfcf0a9e3b4b1ee1a1ab04ddd5af388a6d",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a0518495820ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b25820448ab9031a32af6edd87d69e8424b57ac1e80ea89f78016fe9753c85e8b3927a5820910b7eaa1cfd308dc7fb52bab0a5e0a55ea841ee643dbb68f3757425aa09b82e8258403503f7399cb452614d56482e287db45cf76ac512616527f63748632e5029ecf797d26ebd6fffae62484e8dcb8d7bc776005c38a2b77f4883b9797611c53b1e175850dd8b9d3e3f587bd86bf7fb6a2e677f968d0e559f84d48eb28a6470d49b46c9ee77e5438273d28418b9037726d2b01b3114d89ce7604477306ac2ebfdaefba64f57f2eae77313fedd3ddc961ed2024a0f04582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf18458203771783850f53b85e51e461dba524fd0a5d67ef04821535ebea02162d8a4b4310000584078b1d2156d80b9b1a0c6c2150db1de6072535144d0dd98ba8cec1006c113df4dc2d25fefc15c3cd53e41c31c3e064fa3acd184365ea168bff269413c2470400e820b005901c0040ce5d781816569f36301c93b6c8277eb77fd3845b4feb99b3a7903289f590f70baec5131c647fb4b7d53b8d15b47cd1b3767805ecbef3454aaa4f4e8943305b1aeeb71e76892d97f66e52b7ccb61e36a77dfadc0e6c3a91bcea2c7a3f41d9193190a2cba0e2d5e7848df2207a8557c03ad713af8455bdf3384b2207bfba59f3a033bd59c6607725e965ea15b30dc99996ff3b77f62e4d9ab1bd64ca0ab4b0505ddfc5e6ad266da0bb4db6ab72a2d5fa013b99715c44b7a328e5cf6ec170ab458079561befd9d00a32cbe3913484a3223f29faaf43f49f1706533d682094b0ee69d5ccff223315ff4ad3ea9187a0d1a2fcb4bc753d646673f0f26550126c904cb8b416e7fa9b2e17ec7ee11a24af5eb0094c46d2e28a081cac9fc7d0ff509632250294e52a6e5bf061aa113fb545e9b92edbed7abbc2646ec2cb46c268937f9ad8ca9c10d82e60bbae3a5e37649d4c637f411857b9b185f17fa3c8a809ca2cec5d59c24718357d4a435e905cc27bc48ec0068138527b3e6f2494b79d469de26c3d7fb9229f30dd5a96354c41fd007a28b32dc2e6d4c716a10e138e44243e09610f07604906673665283f7841170f55b9ca307b3d1b8fcbb40e7f1059539433d8080a080",
+     "slot": 73,
+     "valid": false
+    }
+   ],
+   "expect": {
+    "needles": [
+     "InvalidKesSignatureOCERT"
+    ],
+    "stage": "header",
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-804",
+    "VNODE-574"
+   ],
+   "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:646 doValidateKESSignature",
+   "module": "M7.3.8h",
+   "name": "kes_sig_bitflip",
+   "prefix": 5,
+   "what": "the KES signature at full length, the first bit of its Ed25519 signature flipped"
+  },
+  {
+   "blocks": [
+    {
+     "block_no": 5,
+     "hash": "0db0a56ca82063beb9a67572af02aa568783276f3f46d2c8a1a879cc1b938bb2",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a05184a5820ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b25820448ab9031a32af6edd87d69e8424b57ac1e80ea89f78016fe9753c85e8b3927a5820910b7eaa1cfd308dc7fb52bab0a5e0a55ea841ee643dbb68f3757425aa09b82e825840422c8aca0e599690df2271b53f8a657f91135d03a9b6d9049c86ca386378826726a835fb6f3a6d48b7ab411a0ef3625e0f379c4d8e5d847d94231852759ccf36585088e9dbdb61cb9ccde2c1927afe43479ea012c578ea36bb341f64736a9f48306de8ed6a34a0328845880d7c0919e4de9165c12430baa1e06cc6e183b46c27e32186b18aeacc724094911bde9d006a930404582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf18458203771783850f53b85e51e461dba524fd0a5d67ef04821535ebea02162d8a4b4310000584078b1d2156d80b9b1a0c6c2150db1de6072535144d0dd98ba8cec1006c113df4dc2d25fefc15c3cd53e41c31c3e064fa3acd184365ea168bff269413c2470400e820b005901c05a100f6342a6a978c9bf50f0bf8989f53e56377067615bc4d541c43f4cfcc28e74878f81329fd23c7e7d0c456c16c573a9f5bced120a669120b5b628bcba7702b1aeeb71e76892d97f66e52b7ccb61e36a77dfadc0e6c3a91bcea2c7a3f41d9193190a2cba0e2d5e7848df2207a8557c03ad713af8455bdf3384b2207bfba59f3a033bd59c6607725e965ea15b30dc99996ff3b77f62e4d9ab1bd64ca0ab4b0505ddfc5e6ad266da0bb4db6ab72a2d5fa013b99715c44b7a328e5cf6ec170ab458079561befd9d00a32cbe3913484a3223f29faaf43f49f1706533d682094b0ee69d5ccff223315ff4ad3ea9187a0d1a2fcb4bc753d646673f0f26550126c904cb8b416e7fa9b2e17ec7ee11a24af5eb0094c46d2e28a081cac9fc7d0ff509632250294e52a6e5bf061aa113fb545e9b92edbed7abbc2646ec2cb46c268937f9ad8ca9c10d82e60bbae3a5e37649d4c637f411857b9b185f17fa3c8a809ca2cec5d59c24718357d4a435e905cc27bc48ec0068138527b3e6f2494b79d469de26c3d7fb9229f30dd5a96354c41fd007a28b32dc2e6d4c716a10e138e44243e09610f07604906673665283f7841170f55b9ca307b3d1b8fcbb40e7f1059539433d8080a080",
+     "slot": 74,
+     "valid": false
+    }
+   ],
+   "expect": {
+    "needles": [
+     "VRFLeaderValueTooBig"
+    ],
+    "stage": "header",
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-804",
+    "VNODE-574"
+   ],
+   "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:600 doValidateVRFSignature (checkLeaderNatValue)",
+   "module": "M7.3.8h",
+   "name": "leader_value_too_big",
+   "prefix": 5,
+   "what": "slot + 1 (- 1 at an epoch's last slot), the VRF evaluated again for the new slot: a slot the pool does not lead"
+  },
+  {
+   "blocks": [
+    {
+     "block_no": 5,
+     "hash": "32bc9e7a8cf5669fba48b6a9faa68322d297a950be9a2229b3850ddd7defbc48",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a0518495820ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b25820448ab9031a32af6edd87d69e8424b57ac1e80ea89f78016fe9753c85e8b3927a5820910b7eaa1cfd308dc7fb52bab0a5e0a55ea841ee643dbb68f3757425aa09b82e8258403503f7399cb452614d56482e287db45cf76ac512616527f63748632e5029ecf797d26ebd6fffae62484e8dcb8d7bc776005c38a2b77f4883b9797611c53b1e175850dd8b9d3e3f587bd86bf7fb6a2e677f968d0e559f84d48eb28a6470d49b46c9ee77e5438273d28418b9037726d2b01b3114d89ce7604477306ac2ebfdaefba64f57f2eae77313fedd3ddc961ed2024a0f05582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf18458203771783850f53b85e51e461dba524fd0a5d67ef04821535ebea02162d8a4b4310000584078b1d2156d80b9b1a0c6c2150db1de6072535144d0dd98ba8cec1006c113df4dc2d25fefc15c3cd53e41c31c3e064fa3acd184365ea168bff269413c2470400e820b005901c068a3e0d9b47cda964c76fca40bd699315183cdf755e4662ed3aa592ab243c443ce3a5396e0602d81833b8fa10f2c79c84ac5ec7f78783a67c52403499a879103b1aeeb71e76892d97f66e52b7ccb61e36a77dfadc0e6c3a91bcea2c7a3f41d9193190a2cba0e2d5e7848df2207a8557c03ad713af8455bdf3384b2207bfba59f3a033bd59c6607725e965ea15b30dc99996ff3b77f62e4d9ab1bd64ca0ab4b0505ddfc5e6ad266da0bb4db6ab72a2d5fa013b99715c44b7a328e5cf6ec170ab458079561befd9d00a32cbe3913484a3223f29faaf43f49f1706533d682094b0ee69d5ccff223315ff4ad3ea9187a0d1a2fcb4bc753d646673f0f26550126c904cb8b416e7fa9b2e17ec7ee11a24af5eb0094c46d2e28a081cac9fc7d0ff509632250294e52a6e5bf061aa113fb545e9b92edbed7abbc2646ec2cb46c268937f9ad8ca9c10d82e60bbae3a5e37649d4c637f411857b9b185f17fa3c8a809ca2cec5d59c24718357d4a435e905cc27bc48ec0068138527b3e6f2494b79d469de26c3d7fb9229f30dd5a96354c41fd007a28b32dc2e6d4c716a10e138e44243e09610f07604906673665283f7841170f55b9ca307b3d1b8fcbb40e7f1059539433d8080a080",
+     "slot": 73,
+     "valid": false
+    },
+    {
+     "block_no": 6,
+     "hash": "18aa3814bbe61d2451b25939059f3f53c60eaec341eff9d75476385dfef71836",
+     "header_offset": 3,
+     "header_size": 848,
+     "raw": "820785828a06185f582032bc9e7a8cf5669fba48b6a9faa68322d297a950be9a2229b3850ddd7defbc485820845f46a0b1b74437f60b5d7d1c11d0a2da63e688d473373d1f704dd920360bd65820a087b4dbf39b91b97be389b7abd139da1d533ca1fbaa45d93b0e5a1b8255b909825840038fb24c25b16db107872bd89e4413c1d487fe1d8cf0013312abedb7e0d8535a08a18d0506aa3d21fa851906a3d827bd81e3e0603188d7d9f657122d9f4421ff585050f55321b75575e4367556952ffd601775aa3d831702cc41fde406124a6150549319c932347ba022193a451b4d79bc78dff00eabd98d73f565169e5c4cf46bd98210479ad17354e2bbbb85dca4a5a20304582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf1845820195d31f9fe67b14786390de408776793b0d62b71fd796e6eec36f89dbbf13dc4000058401438faac99c7a414d6a96e2c8e640291cfa656f7f1c57aa9d5976e16f6557dbead90d54f1439c41d7ee1718785096d3bd843d9e30ce2cbcdfd5845ddfdebd407820b005901c0c094bb0e8d84f14829cfdb2ff7d695e8adfff6f972e13f6ab19031d2a92bcde829b1f720472edd340abc2507f3917fb9e7d6a71776fe61d8e4f3306c1965d803f5104c202f0fea24f98e028288f10492ff2b7a6d5f9017af6fae610004e4602713e7a7edb3371fc688f04f1565bc80e570b13a2149ee8a77f1103b340282515fbd119292b4fb8184b272131fb10c5f16212798e7189b949a0edd779c260d5a5e0787db3a192a1e60e685241b298afdc842a9a186c89084b2adee3bbae5a5b96728ea2eb172fb4f497f54caabc4bc6f0152552becebaaf8162ee8d6c542f9484ce60f294dbe16fbe4034bec829fde1aa5de33c2073e7cc3d265fe56c7501d758233eedc6e7ea3803c5ec9f4c197a0c45e33aec0d3c2a3965392a2e6a3e46fb27c1433f8a68ad8a967e53859f89b0732707376ce9202423c1ce89ed11d64659c5e0a3d67092cf0b84362cb36cea8b2819a4608698c679693255e9d5e8e22763ebfbc8baf55b74d021824f02fa266da124f82999b01d78e5fddab801e23077db59dec1319b1d706ad81aa89182bff506469bf6cb54619da4e6fad6031c509b7b121696b68e4f4ef54cb476129ca318fdce2c6d5a6d15ebdbec49bb6e92261a9f2688080a080",
+     "slot": 95,
+     "valid": false
+    }
+   ],
+   "expect": {
+    "disconnect": "\"exception\":\"InvalidBlock",
+    "needles": [
+     "\"exception\":\"InvalidBlock",
+     "WrongBlockBodySizeBBODY"
+    ],
+    "stage": "header",
+    "verdict": "reject"
+   },
+   "findings": [
+    "VNODE-804",
+    "VNODE-574"
+   ],
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1652-1692 checkKnownInvalid, 2103-2150 invalidBlockRejector (InvalidBlock)",
+   "holds": [
+    [
+     0,
+     6
+    ]
+   ],
+   "module": "M7.3.8h",
+   "name": "known_invalid_header",
+   "pending": "M7.7.13",
+   "prefix": 5,
+   "what": "block 5 with its body size + 1 (the ledger refuses it), then block 6 re-signed on top of it, held until block 5 is fetched: the victim drops the connection"
+  },
+  {
+   "blocks": [
+    {
      "block_no": 3,
      "hash": "bfd6185e298a9abc312f588edf73a5cf32ae734195810f055f68975357812a82",
      "header_offset": 3,
@@ -858,7 +963,7 @@
    "findings": [
     "VNODE-645"
    ],
-   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:368-387 validateEnvelope",
+   "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1900-1933 checkValid; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderStateHistory.hs:227-247 validateHeader; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:377-380 validateEnvelope",
    "holds": [
     [
      0,
@@ -867,6 +972,7 @@
    ],
    "module": "M7.3.8c",
    "name": "dup_header_repeat",
+   "pending": "M7.7.13",
    "phases": [
     [
      0,
@@ -1411,5 +1517,5 @@
   }
  ],
  "target_block": 5,
- "what": "the crafted-header injector's cases (M7.3.8, M7.3.9b(b)): the first blocks of the M7.0.11c re-signing chain, then each case's crafted blocks, re-signed with the chain's throwaway pool keys"
+ "what": "the prepared-chain injector's cases (M7.3.8c; M7.3.8, M7.3.8h, M7.3.9b(b), M7.3.13c, M7.3.5): the first blocks of the M7.0.11c re-signing chain, then each case's crafted blocks, re-signed with the chain's throwaway pool keys; a case's pending names the module whose landing makes its rejection must-pass for vibe"
 }

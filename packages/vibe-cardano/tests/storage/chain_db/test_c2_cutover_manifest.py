@@ -9,7 +9,11 @@ The cutover (M7.6.9d) replaced the node's boot path with Haskell's
 were ``xfail(strict=True)`` until the cutover and pass since. The legacy names
 they look for are inlined below (:data:`LEGACY`, from the former
 ``c2_cutover_manifest.toml``, deleted with its growth guard at M7.6.9d), so a
-use that comes back fails its gate.
+use that comes back fails its gate. Later C2-train cutovers add their legacy
+names and a gate the same way: M7.3.17b adds :func:`test_gate_hard_fork_time`,
+and M7.8.9 adds ``test_gate_node_mempool_over_the_chain_db`` (the node mempool
+reads its ledger from the ChainDB, and the interim mempool ledger's names
+joined :data:`LEGACY`).
 
 The scanner walks every AST node, not only module level, because the legacy
 boot imported lazily inside functions. It resolves relative imports, judges
@@ -76,7 +80,35 @@ LEGACY_MODULES: dict[str, str] = {
     "vibe.core.storage.interfaces": "vibe.cardano.storage.chain_db.api",
     # None in the node: the in-memory ChainDB is the storage tests' model.
     "vibe.core.storage.memory": "vibe.cardano.testing.fakes.chain_db.FakeChainDB",
+    # The pycardano mempool validator (M7.8.9): applyTx of the HFC LedgerSupportsMempool
+    # (HardFork/Combinator/Mempool.hs:120-575) over the ChainDB's ledger.
+    "vibe.cardano.mempool.validator": "vibe.cardano.mempool.node_ledger.CardanoMempoolInstances",
+    # M7.3.17b: single-era float slot/epoch/wall-clock arithmetic. The node's time is
+    # hardForkBlockchainTime over the ledger's Summary (BlockchainTime/WallClock/
+    # HardFork.hs:68-151; HardFork/History/Qry.hs:534-660).
+    "vibe.cardano.consensus.slot_arithmetic": (
+        "vibe.cardano.consensus.blockchain_time.hard_fork_blockchain_time"
+    ),
 }
+
+#: The node mempool's interim ledger interface and fail-closed instances (m7.8.7c), from
+#: the former manifest's m7.8.7e entry, deleted by M7.8.9's cutover with the interim arm
+#: of ``open_node_mempool`` (findings MEMP-1, RUN-1, LTX-2). Part of
+#: :data:`LEGACY_ATTRIBUTES`, so a use that comes back fails
+#: ``test_gate_node_mempool_over_the_chain_db``.
+#: ``MempoolFailClosed`` and ``MempoolFailClosedNoReply`` are not here: they are the
+#: per-transaction refusal of a tx the ledger cannot judge yet.
+M7_8_9_INTERIM_NAMES = frozenset(
+    {
+        "InterimNodeLedger",
+        "NodeMempoolLedgerState",
+        "TickedNodeMempoolLedgerState",
+        "NodeMempoolConfig",
+        "interim_capacity_unit",
+        "FailClosedCardanoMempool",
+        "FAIL_CLOSED",
+    }
+)
 
 #: Distinctive attribute names only the pre-port stack used (``ledger_db``,
 #: ``immutable_db`` and the like are deliberately not tracked).
@@ -98,7 +130,14 @@ LEGACY_ATTRIBUTES = frozenset(
         "_cred_stakes",  # none: the stake is in the ExtLedgerState (Ledger/Extended.hs:120-125)
         "PERSIST_FILENAME",  # none: ChainDepState is only in the snapshot (Extended.hs:411-433)
         "LEGACY_FILENAME",  # none: there is no nonce oracle file
+        # M7.3.17b: the legacy clock (run.py's SlotClock over slot_arithmetic's
+        # SlotConfig). The node reads knownSlotWatcher btime (API.hs:57-77).
+        "SlotClock",
+        "SlotConfig",
+        "wall_clock_to_slot",  # History.wallclockToSlot (Qry.hs:606-620)
+        "slot_to_wall_clock",  # History.slotToWallclock (Qry.hs:622-630)
     }
+    | M7_8_9_INTERIM_NAMES
 )
 
 #: On-disk file names of the pre-port stack (any non-docstring string constant
@@ -551,6 +590,58 @@ def test_gate_boot_through_open_db() -> None:
     assert not remaining, "\n".join(remaining)
 
 
+def test_scanner_sees_the_legacy_clock(tmp_path: Path) -> None:
+    """A returning ``slot_arithmetic`` import or ``SlotClock`` class is a use (M7.3.17b)."""
+    _tree(tmp_path)
+    _write(tmp_path, f"{VC}/consensus/__init__.py", "")
+    _write(
+        tmp_path,
+        f"{VC}/node/run.py",
+        "def f():\n    from vibe.cardano.consensus.slot_arithmetic import wall_clock_to_slot\n"
+        "class SlotClock: ...\n",
+    )
+    uses, errors = scan(tmp_path)
+    assert errors == []
+    assert {u for u in uses if u.user == "vibe.cardano.node.run"} == {
+        Use("vibe.cardano.node.run", "module", "vibe.cardano.consensus.slot_arithmetic"),
+        Use("vibe.cardano.node.run", "attribute", "wall_clock_to_slot"),
+        Use("vibe.cardano.node.run", "attribute", "SlotClock"),
+    }
+
+
+def test_gate_hard_fork_time() -> None:
+    """The node's time is the hard fork ``BlockchainTime``: no single-era clock (M7.3.17b).
+
+    ``runWith`` creates ``btime`` with ``hardForkBlockchainTime`` over
+    ``ledgerState <$> ChainDB.getCurrentLedger`` (``Node.hs:547-563``), and the
+    forge thread runs on ``knownSlotWatcher btime`` (``NodeKernel.hs:539-564``):
+    every slot, epoch and wall-clock conversion goes through the ledger's
+    ``Summary`` (``HardFork/History/Qry.hs:534-660``), with ``PastHorizon`` past
+    its horizon instead of a guess. The legacy ``slot_arithmetic`` module and the
+    node's ``SlotClock`` divided by one era's slot length and epoch length, and
+    ``NodeConfig`` carried those two numbers for them.
+    """
+    remaining = _remaining(
+        modules={"vibe.cardano.consensus.slot_arithmetic"},
+        attributes={"SlotClock", "SlotConfig", "wall_clock_to_slot", "slot_to_wall_clock"},
+    )
+    config = _module_path("vibe.cardano.node.config")
+    assert config is not None
+    for node in ast.walk(ast.parse(config.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ClassDef) and node.name == "NodeConfig":
+            fields = {
+                stmt.target.id
+                for stmt in node.body
+                if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
+            }
+            remaining += [
+                f"NodeConfig.{f} is still a field"
+                for f in ("slot_length", "epoch_length")
+                if f in fields
+            ]
+    assert not remaining, "\n".join(remaining)
+
+
 #: The forge loop's leader inputs taken from the legacy copies: the kernel's stake and
 #: nonce globals and the ChainDB's Praos-state TVars (read directly or through ``getattr``).
 FORGE_LEGACY_LEADER_INPUTS = frozenset(
@@ -644,65 +735,95 @@ def test_gate_forge_leads_from_the_ledger_db() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pending for M7.8.9: the node mempool's interim ledger
+# M7.8.9: the node mempool over the ChainDB
 # ---------------------------------------------------------------------------
 
-#: The node mempool's interim ledger interface and fail-closed instances
-#: (m7.8.7c), from the former manifest's m7.8.7e entry. The node's run still
-#: opens its mempool through their arm of ``open_node_mempool`` (the node
-#: configuration's protocol parameters instead of a ``LedgerInterface``).
-#: M7.8.9's cutover, next in the C2 train, swaps the run to
-#: ``open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES,
-#: <ChainDB>), <HFC LedgerConfig>)`` and deletes them with that arm (findings
-#: MEMP-3, RUN-M2, LTX-14, owned by M7.8.9). Haskell: ``initNodeKernel`` opens
-#: the mempool with ``openMempool registry (chainDBLedgerInterface chainDB)
-#: (configLedger cfg)`` (ouroboros-consensus-diffusion
-#: Ouroboros/Consensus/NodeKernel.hs:229-240, the call at lines 499-506 of that file).
-#: ``MempoolFailClosed`` and
-#: ``MempoolFailClosedNoReply`` are not here: since m7.8.9d they are the
-#: per-transaction refusal of a tx the ledger cannot judge yet.
-PENDING_M7_8_9_MODULE = "vibe.cardano.mempool.node_ledger"
-PENDING_M7_8_9_NAMES = frozenset(
-    {
-        "InterimNodeLedger",
-        "NodeMempoolLedgerState",
-        "TickedNodeMempoolLedgerState",
-        "NodeMempoolConfig",
-        "interim_capacity_unit",
-        "FailClosedCardanoMempool",
-        "FAIL_CLOSED",
-    }
-)
 
-
-def _pending_users(root: Path) -> list[str]:
-    """Uses of the pending names outside the module that defines them."""
-    legacy = Legacy(frozenset(), PENDING_M7_8_9_NAMES, frozenset())
-    uses, errors = scan(root, legacy)
-    return errors + [
-        f"{u.user}: {u.value}" for u in sorted(uses) if u.user != PENDING_M7_8_9_MODULE
+def _mempool_open_calls(path: Path) -> list[ast.Call]:
+    """The ``open_node_mempool(...)`` calls in ``path``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and (
+            (isinstance(n.func, ast.Name) and n.func.id == "open_node_mempool")
+            or (isinstance(n.func, ast.Attribute) and n.func.attr == "open_node_mempool")
+        )
     ]
 
 
-def test_pending_scan_sees_a_new_user(tmp_path: Path) -> None:
+def _over_the_chain_db(call: ast.Call) -> bool:
+    """The call's ledger (its second argument) is ``chain_db_ledger_interface(...)``."""
+    if len(call.args) < 2:
+        return False
+    led = call.args[1]
+    return (
+        isinstance(led, ast.Call)
+        and isinstance(led.func, ast.Name)
+        and led.func.id == "chain_db_ledger_interface"
+    )
+
+
+def test_mempool_scan_sees_a_returning_interim_name(tmp_path: Path) -> None:
+    """The gate's scanner self-test: a definition or an import of an interim name is a use."""
     _tree(tmp_path)
+    names = Legacy(frozenset(), M7_8_9_INTERIM_NAMES, frozenset())
+    _write(tmp_path, f"{VC}/mempool/node_ledger.py", "class CardanoMempoolInstances: ...\n")
+    assert scan(tmp_path, names)[0] == set()
     _write(tmp_path, f"{VC}/mempool/node_ledger.py", "class InterimNodeLedger: ...\n")
-    assert _pending_users(tmp_path) == []
     _write(
         tmp_path,
         f"{VC}/node/kernel.py",
-        "from vibe.cardano.mempool.node_ledger import InterimNodeLedger\n",
+        "from vibe.cardano.mempool.node_ledger import FAIL_CLOSED\n",
     )
-    assert _pending_users(tmp_path) == ["vibe.cardano.node.kernel: InterimNodeLedger"]
+    assert sorted(u.user + ": " + u.value for u in scan(tmp_path, names)[0]) == [
+        "vibe.cardano.mempool.node_ledger: InterimNodeLedger",
+        "vibe.cardano.node.kernel: FAIL_CLOSED",
+    ]
 
 
-def test_pending_m7_8_9_interim_mempool_gains_no_user() -> None:
-    """The interim mempool ledger stays inside ``node_ledger`` until M7.8.9 deletes it.
+def test_mempool_call_check_sees_the_ledger_argument(tmp_path: Path) -> None:
+    """The run.py check accepts only a ``chain_db_ledger_interface(...)`` second argument."""
+    src = tmp_path / "run.py"
+    src.write_text(
+        "def f(reg, chain_db, cfg, pp):\n"
+        "    a = open_node_mempool(reg, chain_db_ledger_interface(I, chain_db), cfg)\n"
+        "    b = open_node_mempool(reg, pp)\n"
+    )
+    calls = _mempool_open_calls(src)
+    assert [_over_the_chain_db(c) for c in calls] == [True, False]
 
-    Enforced, not closed: the names may still be defined and used by
-    ``open_node_mempool``'s interim arm, but nothing else may come to use
-    them, so M7.8.9's cutover deletes them with that arm alone.
+
+def test_gate_node_mempool_over_the_chain_db() -> None:
+    """The node's mempool reads its ledger from the ChainDB (M7.8.9, MEMP-1, RUN-1, LTX-2).
+
+    Passes since M7.8.9: the node's run opens the mempool with
+    ``open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES,
+    chain_db), <HFC LedgerConfig>, ...)`` and the interim fail-closed ledger is gone.
+
+    Haskell's ``initNodeKernel`` opens the mempool with ``openMempool registry
+    (chainDBLedgerInterface chainDB) (configLedger cfg) mempoolCapacityOverride
+    mempoolTimeoutConfig (TraceMempool tracer)`` (ouroboros-consensus-diffusion
+    ``Ouroboros/Consensus/NodeKernel.hs:499-506``); ``chainDBLedgerInterface`` reads
+    ``getCurrentLedger`` and opens a read-only forker at that state's point
+    (``Mempool/Impl/Common.hs:248-263``), and the mempool's sync watcher revalidates on
+    every tip change (``Mempool/Init.hs:54-82``). The interim ledger stayed at ``Origin``
+    and refused every tx, so a Haskell client saw no ``MsgAcceptTx`` and no
+    ``MsgRejectTx``. If it came back, vibe would again disagree with Haskell on every
+    valid transaction. The scan covers the whole product tree, as the other gates' does.
     """
-    path = _module_path(PENDING_M7_8_9_MODULE)
-    assert path is not None
-    assert not _pending_users(ROOT), "\n".join(_pending_users(ROOT))
+    remaining = _remaining(
+        attributes=set(M7_8_9_INTERIM_NAMES), modules={"vibe.cardano.mempool.validator"}
+    )
+    run = _module_path("vibe.cardano.node.run")
+    assert run is not None
+    calls = _mempool_open_calls(run)
+    if not calls:
+        remaining.append("vibe.cardano.node.run opens no mempool (open_node_mempool)")
+    remaining += [
+        f"run.py:{c.lineno}: open_node_mempool is not given chain_db_ledger_interface(...)"
+        for c in calls
+        if not _over_the_chain_db(c)
+    ]
+    assert not remaining, "\n".join(remaining)

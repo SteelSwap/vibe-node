@@ -27,13 +27,13 @@ against vibe) is deferred to the devnet: see
 from __future__ import annotations
 
 import asyncio
-import logging
 import random
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+import cbor2
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -41,22 +41,22 @@ from hypothesis import strategies as st
 from vibe.cardano.core_types import TxId
 from vibe.cardano.network import blockfetch_protocol as bfp
 from vibe.cardano.network import chainsync_protocol as csp
-from vibe.cardano.network import txsubmission_protocol as tsp
-from vibe.cardano.network.block import HeaderFields
+from vibe.cardano.network.block import HeaderFields, encode_tip
 from vibe.cardano.network.blockfetch.codec import (
     encode_batch_done,
     encode_block,
     encode_start_batch,
 )
 from vibe.cardano.network.blockfetch_protocol import BlockFetchState
+from vibe.cardano.network.blockfetch_server import run_block_fetch_server
 from vibe.cardano.network.chainsync import (
     ORIGIN,
     Point,
     Tip,
     encode_await_reply,
     encode_intersect_found,
-    encode_roll_forward,
 )
+from vibe.cardano.network.chainsync_client import continue_forever
 from vibe.cardano.network.chainsync_protocol import (
     ChainSyncProtocol,
     ChainSyncState,
@@ -64,8 +64,9 @@ from vibe.cardano.network.chainsync_protocol import (
     CsMsgAwaitReply,
     CsMsgRequestNext,
 )
+from vibe.cardano.network.chainsync_server import run_chain_sync_headers_server
 from vibe.cardano.network.txsubmission import codec as tsc
-from vibe.cardano.network.txsubmission import inbound_v1
+from vibe.cardano.network.txsubmission import inbound_v1, outbound, simple_mempool
 from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
 from vibe.cardano.network.txsubmission.codec import TxSubmissionStateToken
 from vibe.cardano.network.txsubmission.null_mempool import (
@@ -73,6 +74,7 @@ from vibe.cardano.network.txsubmission.null_mempool import (
     EmptyMempoolReader,
 )
 from vibe.cardano.serialization.gentx import GenTxId
+from vibe.cardano.testing.fakes.chainsync_header_checks import UnvalidatedHeaderChecks
 from vibe.core.protocols.limits import (
     LARGE_BYTE_LIMIT,
     LONG_WAIT,
@@ -370,32 +372,6 @@ def oversize(make, limit: int) -> bytes:
 TIP = Tip(point=Point(slot=10, hash=b"\x11" * 32), block_number=5)
 
 
-class NoFollower:
-    async def get_tip(self) -> Tip:  # pragma: no cover - never reached
-        return TIP
-
-
-async def test_chain_sync_server_byte_limit_in_idle() -> None:
-    feed = Feed(oversize(cs_idle, SMALL_BYTE_LIMIT))
-    with pytest.raises(ExceededSizeLimit) as info:
-        await asyncio.wait_for(csp.run_chain_sync_server(feed, chain_provider=NoFollower()), 5)
-    assert info.value.state is ChainSyncStateToken.StIdle
-
-
-async def test_chain_sync_server_idle_timeout() -> None:
-    """The server waits ``ChainSyncIdleTimeout`` in StIdle (IsNotTrustable)."""
-    feed = Feed()
-    with pytest.raises(ExceededTimeLimit) as info:
-        await asyncio.wait_for(
-            csp.run_chain_sync_server(feed, chain_provider=NoFollower(), idle_timeout=0.1), 5
-        )
-    assert info.value.state is ChainSyncStateToken.StIdle
-
-
-async def _noop(*_a) -> None:
-    pass
-
-
 TS_CODEC = cardano_codec_tx_submission2()
 
 
@@ -408,6 +384,19 @@ def encode_reply_tx_ids(txids: list[tuple[bytes, int]]) -> bytes:
     return TS_CODEC.encode(tsc.MsgReplyTxIds(tuple((GenTxId(6, TxId(h)), n) for h, n in txids)))
 
 
+def _tx_outbound(feed: Feed):
+    """The node's tx-submission client (``aTxSubmission2Client``) over a mempool with no transactions."""
+    client = outbound.tx_submission_outbound(
+        lambda _ev: None,
+        10,
+        simple_mempool.get_reader(lambda tx: tx, lambda _tx: 0, simple_mempool.empty()),
+        None,
+        continue_forever,
+        registry=None,
+    )
+    return outbound.run_tx_submission_outbound(feed, client, codec=TS_CODEC)
+
+
 def _tx_inbound(feed: Feed):
     """The node's tx-submission server, with no init delay."""
     return inbound_v1.run_tx_submission_inbound(
@@ -415,11 +404,98 @@ def _tx_inbound(feed: Feed):
     )
 
 
+class _NoChain:
+    """The ChainDB of the node's servers, never read: the run fails or waits first.
+
+    ``new_follower`` is what ``run_chain_sync_headers_server`` opens
+    (``chainSyncHeaderServerFollower``); the follower is only closed.
+    """
+
+    class _Flr:
+        async def follower_close(self) -> None:
+            pass
+
+    async def new_follower(self, registry, chain_type, component):
+        return self._Flr()
+
+    async def stream(self, registry, component, lo, hi):  # pragma: no cover - not reached
+        raise AssertionError
+
+
+async def test_chain_sync_server_byte_limit_in_idle() -> None:
+    feed = Feed(oversize(cs_idle, SMALL_BYTE_LIMIT))
+    with pytest.raises(ExceededSizeLimit) as info:
+        await asyncio.wait_for(run_chain_sync_headers_server(_NoChain(), feed), 5)  # type: ignore[arg-type]
+    assert info.value.state is ChainSyncStateToken.StIdle
+
+
+async def test_chain_sync_server_idle_timeout() -> None:
+    """The server waits ``ChainSyncIdleTimeout`` in StIdle (``timeLimitsChainSync
+    idleTimeout IsNotTrustable``, ``aChainSyncServer``, NodeToNode.hs:858-883).
+    """
+    with pytest.raises(ExceededTimeLimit) as info:
+        await asyncio.wait_for(
+            run_chain_sync_headers_server(_NoChain(), Feed(), idle_timeout=0.1),  # type: ignore[arg-type]
+            5,
+        )
+    assert info.value.state is ChainSyncStateToken.StIdle
+
+
+@dataclass(frozen=True, slots=True)
+class _CsHdr:
+    """A chain-sync header ``[slot, block_no, hash]`` with its ``HasHeader`` fields."""
+
+    slot: int
+    block_no: int
+    hash: bytes
+
+    def get_header_fields(self) -> HeaderFields:
+        return HeaderFields(slot=self.slot, block_no=self.block_no, hash=self.hash)
+
+
+def _read_cs_hdr(d) -> _CsHdr:
+    d.decode_list_len_of(3)
+    return _CsHdr(d.decode_word64(), d.decode_word64(), d.decode_bytes())
+
+
+def _cs_client(feed: Feed, candidates: list | None = None, control=None):
+    """The consensus ``chainSyncClient`` of a node at genesis, under
+    ``timeLimitsChainSync`` for a peer that is not trustable (the default of
+    :func:`~vibe.cardano.network.chainsync_client.chain_sync_client`, which
+    reads :data:`~vibe.cardano.network.chainsync_protocol.SHORT_WAIT`).
+    """
+    from vibe.cardano.consensus.header_validation import (
+        HeaderState,
+        HeaderStateHistory,
+        HeaderStateWithTime,
+    )
+    from vibe.cardano.network import chainsync_client as csc
+    from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
+
+    view = csc.ChainDbView(
+        get_current_chain=lambda: AnchoredFragment.from_oldest_first(ANCHOR_GENESIS, []),
+        get_header_state_history=lambda: HeaderStateHistory(
+            HeaderStateWithTime(HeaderState(ORIGIN, None), 0), ()
+        ),
+    )
+    cfg = csc.ConfigEnv(
+        security_param=4,
+        chain_db_view=view,
+        header_checks=UnvalidatedHeaderChecks(),
+        read_header=_read_cs_hdr,
+    )
+    dyn = csc.DynamicEnv(
+        set_candidate=(candidates.append if candidates is not None else lambda _c: None),
+        set_latest_slot=lambda _s: None,
+        control_message=control or csc.continue_forever,
+    )
+    return csc.chain_sync_client(cfg, dyn, feed)
+
+
 async def test_chain_sync_client_intersect_short_wait(monkeypatch) -> None:
     monkeypatch.setattr(csp, "SHORT_WAIT", 0.1)
-    feed = Feed()
     with pytest.raises(ExceededTimeLimit) as info:
-        await asyncio.wait_for(csp.run_chain_sync(feed, [ORIGIN], _noop, _noop), 5)
+        await asyncio.wait_for(_cs_client(Feed()), 5)
     assert info.value.state is ChainSyncStateToken.StIntersect
 
 
@@ -428,7 +504,7 @@ async def test_chain_sync_client_can_await_short_wait(monkeypatch) -> None:
     monkeypatch.setattr(csp, "SHORT_WAIT", 0.1)
     feed = Feed(encode_intersect_found(ORIGIN, TIP))
     with pytest.raises(ExceededTimeLimit) as info:
-        await asyncio.wait_for(csp.run_chain_sync(feed, [ORIGIN], _noop, _noop), 5)
+        await asyncio.wait_for(_cs_client(feed), 5)
     assert info.value.state is ChainSyncStateToken.StNextCanAwait
 
 
@@ -436,47 +512,50 @@ async def test_chain_sync_client_must_reply_outlasts_short_wait(monkeypatch) -> 
     """After MsgAwaitReply the token is StMustReply (601-911 s for an untrusted
     peer), so silence past shortWait does not time out.
     """
+    from vibe.cardano.network.chainsync_client import ControlMessage
+
     monkeypatch.setattr(csp, "SHORT_WAIT", 0.1)
-    feed = Feed(encode_intersect_found(ORIGIN, TIP), encode_await_reply())
-    stop = asyncio.Event()
-    got: list[bytes] = []
+    hdr = _CsHdr(slot=1, block_no=0, hash=b"\x42" * 32)
+    at_tip = Tip(point=Point(slot=hdr.slot, hash=hdr.hash), block_number=hdr.block_no)
+    feed = Feed(encode_intersect_found(ORIGIN, Tip(ORIGIN, 0)), encode_await_reply())
+    candidates: list = []
 
-    async def on_fwd(header: bytes, tip: Tip) -> None:
-        got.append(header)
-        stop.set()
+    def control() -> ControlMessage:
+        # Terminate once the header is on the candidate: MsgDone, a clean end.
+        if candidates and len(candidates[-1]) == 1:
+            return ControlMessage.TERMINATE
+        return ControlMessage.CONTINUE
 
-    task = asyncio.create_task(csp.run_chain_sync(feed, [ORIGIN], on_fwd, _noop, stop_event=stop))
+    task = asyncio.create_task(_cs_client(feed, candidates, control))
     await asyncio.sleep(0.4)
     assert not task.done()
-    feed.push(encode_roll_forward(b"\x42", TIP))
+    feed.push(b"\x83\x02" + cbor2.dumps([hdr.slot, hdr.block_no, hdr.hash]) + encode_tip(at_tip))
     await asyncio.wait_for(task, 5)
-    assert got == [b"\x42"]
+    assert [h.hwt_header for h in candidates[-1].to_newest_first()] == [hdr]
+    assert feed.sent[-1] == b"\x81\x07"  # MsgDone
 
 
 async def test_chain_sync_client_byte_limit() -> None:
     feed = Feed(encode_intersect_found(ORIGIN, TIP), oversize(cs_next, SMALL_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
-        await asyncio.wait_for(csp.run_chain_sync(feed, [ORIGIN], _noop, _noop), 5)
+        await asyncio.wait_for(_cs_client(feed), 5)
     assert info.value.state is ChainSyncStateToken.StNextCanAwait
-
-
-class Blocks(bfp.BlockProvider):
-    async def get_blocks(self, a, b):  # pragma: no cover - not reached
-        return None
 
 
 async def test_block_fetch_server_byte_limit_in_idle() -> None:
     feed = Feed(oversize(bf_idle, SMALL_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
-        await asyncio.wait_for(bfp.run_block_fetch_server(feed, Blocks()), 5)
+        await asyncio.wait_for(run_block_fetch_server(_NoChain(), feed), 5)  # type: ignore[arg-type]
     assert info.value.state is BlockFetchState.BFIdle
 
 
 async def test_block_fetch_server_waits_forever_in_idle(monkeypatch) -> None:
-    """BFIdle is waitForever: silence never disconnects."""
+    """BFIdle is waitForever: silence never disconnects (``aBlockFetchServer``,
+    NodeToNode.hs:918-933, under ``timeLimitsBlockFetch``).
+    """
     monkeypatch.setitem(bfp.BLOCK_FETCH_TIME_LIMITS, BlockFetchState.BFBusy, 0.05)
     monkeypatch.setitem(bfp.BLOCK_FETCH_TIME_LIMITS, BlockFetchState.BFStreaming, 0.05)
-    task = asyncio.create_task(bfp.run_block_fetch_server(Feed(), Blocks()))
+    task = asyncio.create_task(run_block_fetch_server(_NoChain(), Feed()))  # type: ignore[arg-type]
     await asyncio.sleep(0.3)
     assert not task.done()
     task.cancel()
@@ -593,51 +672,6 @@ async def test_block_fetch_client_streaming_byte_limit() -> None:
     assert info.value.state is BlockFetchState.BFStreaming
 
 
-async def _pipelined(feed: Feed, failure: type[Exception], caplog) -> Exception:
-    """Run the pipelined client until it fails; the failure is re-raised (and
-    logged) so the caller tears the connection down, and the stop event is set.
-    """
-    ranges: asyncio.Queue = asyncio.Queue()
-    ranges.put_nowait(RANGE)
-    stop = asyncio.Event()
-    with caplog.at_level(logging.WARNING, logger="vibe.cardano.network.blockfetch_protocol"):
-        with pytest.raises(failure) as info:
-            await asyncio.wait_for(
-                bfp.run_block_fetch_pipelined(
-                    feed, range_queue=ranges, on_block_received=_noop, stop_event=stop
-                ),
-                5,
-            )
-    assert failure.__name__ in caplog.text
-    assert stop.is_set()
-    # No MsgClientDone after a failure: only the MsgRequestRange went out.
-    assert len(feed.sent) == 1
-    return info.value
-
-
-async def test_pipelined_block_fetch_malformed_cbor_ends_the_run(caplog) -> None:
-    """NET-12: malformed CBOR used to be buffered forever ("incomplete, read
-    more"). Haskell's decoder fails it: DecoderFailure, and the run ends.
-    """
-    await _pipelined(Feed(b"\x1c"), DecoderFailure, caplog)
-
-
-async def test_pipelined_block_fetch_busy_cannot_grow(caplog) -> None:
-    exc = await _pipelined(Feed(huge_bytes(b"", SMALL_BYTE_LIMIT + 1)), DecoderFailure, caplog)
-    assert exc.state is BlockFetchState.BFBusy
-
-
-async def test_pipelined_block_fetch_streaming_byte_limit(caplog) -> None:
-    feed = Feed(encode_start_batch(), oversize(bf_streaming, LARGE_BYTE_LIMIT))
-    exc = await _pipelined(feed, ExceededSizeLimit, caplog)
-    assert exc.state is BlockFetchState.BFStreaming
-
-
-async def test_pipelined_block_fetch_busy_time_limit(monkeypatch, caplog) -> None:
-    monkeypatch.setitem(bfp.BLOCK_FETCH_TIME_LIMITS, BlockFetchState.BFBusy, 0.1)
-    await _pipelined(Feed(), ExceededTimeLimit, caplog)
-
-
 async def test_tx_submission_server_init_cannot_grow() -> None:
     """StInit's only message is ``[6]`` (TxSubmission2/Codec.hs:395-396): no
     prefix grows, and a byte string where the list should be fails at once.
@@ -677,7 +711,7 @@ async def test_tx_submission_server_txs_short_wait(monkeypatch) -> None:
 async def test_tx_submission_client_byte_limit_in_idle() -> None:
     feed = Feed(oversize(ts_idle, SMALL_BYTE_LIMIT))
     with pytest.raises(ExceededSizeLimit) as info:
-        await asyncio.wait_for(tsp.run_tx_submission_client(feed, _noop, _noop), 5)
+        await asyncio.wait_for(_tx_outbound(feed), 5)
     assert info.value.state is TxSubmissionStateToken.StIdle
 
 

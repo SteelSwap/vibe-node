@@ -88,7 +88,11 @@ def test_devnet_relay_starts(
     assert config.topology is not None
     sg = json.loads((DEVNET_ENV / "shelley-genesis.json").read_text())
     assert config.network_magic == sg["networkMagic"]
-    assert config.epoch_length == sg["epochLength"]
+    # The epoch length reaches the node only through the genesis it was
+    # started with (the hard fork summary's era params, M7.3.17b).
+    assert config.cardano_protocol_params is not None
+    shelley = config.cardano_protocol_params.cardano_ledger_transition_config.shelley_genesis
+    assert shelley.sg_epoch_length == sg["epochLength"]
     assert (config.host, config.port) == ("127.0.0.1", 3001)
     assert config.socket_path == str(tmp_path / "node.socket")
     assert config.db_path == tmp_path / "db"
@@ -133,6 +137,117 @@ def test_the_configured_query_batch_size_reaches_the_node_config(
     assert status == 0
     (config,) = started
     assert config.query_batch_size == RequestedQueryBatchSize(7)
+
+
+def test_the_configured_mempool_settings_reach_the_node_mempool(
+    started: list[NodeConfig],
+    tmp_path: Path,
+    topology: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The configured mempool capacity override and timeouts reach ``open_node_mempool`` (M7.8.9).
+
+    cardano-node's ``handleSimpleNode`` passes ``srnMaybeMempoolCapacityOverride =
+    ncMaybeMempoolCapacityOverride`` (Cardano/Node/Run.hs:525) and
+    ``rnMempoolTimeoutConfig = Just MempoolTimeoutConfig {..}`` (Run.hs:411-414); the
+    consensus ``initNodeKernel`` opens the mempool with them and
+    ``chainDBLedgerInterface chainDB`` (NodeKernel.hs:499-506). Then the node's
+    ``_start_node_threads`` gives them, the ChainDB's ledger interface and the HFC
+    ``LedgerConfig`` to ``open_node_mempool``.
+    """
+    import threading
+    from types import SimpleNamespace
+
+    import vibe.cardano.mempool.node_ledger as nl
+    import vibe.cardano.node.run as run_module
+    from vibe.cardano.consensus.ledger.supports_mempool import ByteSize32
+    from vibe.cardano.mempool.api import MempoolCapacityBytesOverride, MempoolTimeoutConfig
+    from vibe.cardano.mempool.internal_state import LedgerInterface
+    from vibe.core.resource_registry import with_registry
+
+    env = tmp_path / "env"
+    shutil.copytree(DEVNET_ENV, env)
+    cfg = json.loads((env / "configuration.yaml").read_text())
+    cfg["Configuration"]["Mempool"] = {  # cardano-config's Mempool section
+        "CapacityBytesOverride": 123456,
+        "MempoolTimeoutSoft": 2,
+        "MempoolTimeoutHard": 3.5,
+        "MempoolTimeoutCapacity": 7,
+    }
+    (env / "configuration.yaml").write_text(json.dumps(cfg))
+    args = ["run", "--config", str(env / "configuration.yaml"), "--topology", topology]
+    assert entry.main([*args, "--database-path", str(tmp_path / "db")]) == 0
+    (config,) = started
+    want_override = MempoolCapacityBytesOverride(ByteSize32(123456))
+    want_timeouts = MempoolTimeoutConfig(2.0, 3.5, 7.0)
+    assert config.mempool_capacity_override == want_override
+    assert config.mempool_timeout_config == want_timeouts
+
+    seen: dict[str, object] = {}
+
+    def fake_open(registry: object, ledger: object, lcfg: object, **kw: object) -> object:
+        seen.update(registry=registry, ledger=ledger, cfg=lcfg, **kw)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(nl, "open_node_mempool", fake_open)
+    # The node's BlockchainTime (M7.3.17b) runs in a linked thread this fake
+    # registry never starts: stand it in with a clock whose slot is known.
+    monkeypatch.setattr(
+        run_module,
+        "_start_blockchain_time",
+        lambda _config, _chain_db, _threads: SimpleNamespace(get_current_slot=lambda *_: 0),
+    )
+    # M7.7.12c's block-fetch kernel and initiator apps read the ChainDB, which
+    # this test does not open: stand them in too, recording the kernel's
+    # arguments.
+    import vibe.cardano.node.kernel_fetch as kf
+    import vibe.cardano.node.n2n_apps as apps_module
+
+    kernel_kw: dict[str, object] = {}
+
+    def fake_kernel(*_args: object, **kw: object) -> object:
+        kernel_kw.update(kw)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(kf, "init_cardano_block_fetch_kernel", fake_kernel)
+    monkeypatch.setattr(kf, "start_block_fetch_logic", lambda *_a, **_kw: None)
+    monkeypatch.setattr(apps_module, "mk_initiator_apps", lambda *_a, **_kw: None)
+    forked: list[str] = []
+    with with_registry() as reg:
+        threads = SimpleNamespace(
+            registry=reg,
+            shutdown=threading.Event(),
+            fork_linked_thread=lambda label, _body: forked.append(label),
+            fork_linked_task=None,
+        )
+        run_module._start_node_threads(config, object(), threads)  # type: ignore[arg-type]
+    assert seen["registry"] is reg
+    assert isinstance(seen["ledger"], LedgerInterface)
+    assert seen["cfg"] is config.protocol_info.pinfo_config.ledger
+    assert seen["capacity_override"] == want_override
+    assert seen["timeout_config"] == want_timeouts
+    assert "vibe-serve" in forked and "vibe-receive" in forked
+    # The kernel reads the node's BlockchainTime (getCurrentSlot btime, the
+    # stand-in's slot 0) and the system start that clock reads.
+    get_current_slot = kernel_kw["get_current_slot"]
+    assert callable(get_current_slot) and get_current_slot(None) == 0
+    assert kernel_kw["system_start"] == run_module._system_start(
+        config, config.protocol_info.pinfo_config
+    )
+
+
+def test_the_kernel_reads_current_slot_unknown_as_none() -> None:
+    """The block-fetch kernel's ``getCurrentSlot btime``: ``CurrentSlotUnknown`` is ``None``.
+
+    ``readFetchModeDefault`` reads ``CurrentSlotUnknown`` as bulk sync
+    (ClientInterface.hs:86-130); the kernel's ``get_current_slot`` says it with
+    ``None`` (``_current_slot_or_none``), and a known slot passes as it is.
+    """
+    from vibe.cardano.consensus.blockchain_time import CURRENT_SLOT_UNKNOWN
+    from vibe.cardano.node.run import _current_slot_or_none
+
+    assert _current_slot_or_none(CURRENT_SLOT_UNKNOWN) is None
+    assert _current_slot_or_none(42) == 42
 
 
 def test_genesis_mode_exits_1(started: list[NodeConfig], capsys: pytest.CaptureFixture) -> None:

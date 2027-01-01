@@ -1,0 +1,50 @@
+# The M7.8.9 live differential (Plane VNODE-573, VNODE-552): the same
+# transactions over node-to-client LocalTxSubmission to a keyless vibe-node
+# relay and to haskell-node-1, every verdict and every ApplyTxErr compared byte
+# for byte, the LocalTxMonitor answers of both recorded
+# (battery_steps/submit_to_vibe.sh; the cases are in scripts/submit_to_vibe.py).
+# Builds this commit's vibe-node image: long slot.
+#
+#   infra/devnet/devnet-run --purpose "M7.8.9 submit to vibe" --duration 1h \
+#       -- infra/devnet/scripts/battery.sh infra/devnet/batteries/m789-submit.toml
+#   # check the manifest and print the plan, without docker:
+#   CHECK_ONLY=1 infra/devnet/scripts/battery.sh infra/devnet/batteries/m789-submit.toml
+#
+# Another battery calls the step the same way: start the vibe service in an
+# earlier step (start_service.sh with `starts`), then submit_to_vibe.sh with
+# its env (SUBMIT_VIBE, SUBMIT_HASKELL, SUBMIT_KEY, SUBMIT_CASES; the step's
+# header).
+
+[battery]
+name = "m789-submit"
+compose_files = ["infra/devnet/docker-compose.yml"]
+requires = { profile = "conway", f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
+build = ["vibe-relay"]
+
+[[step]]
+name = "chain-at-20"
+run = "infra/devnet/scripts/battery_steps/chain_agree.sh"
+args = ["20"]
+kind = "passive"
+timeout_s = 900
+needs_services = ["haskell-node-1", "haskell-node-2"]
+needles = ["Exception"]
+needle_services = ["haskell-node-1", "haskell-node-2"]
+
+[[step]]
+name = "start-vibe-relay"
+run = "infra/devnet/scripts/battery_steps/start_service.sh"
+args = ["vibe-relay"]
+kind = "state-changing"
+timeout_s = 120
+starts = ["vibe-relay"]
+
+[[step]]
+name = "submit-to-vibe"
+run = "infra/devnet/scripts/battery_steps/submit_to_vibe.sh"
+kind = "state-changing"
+timeout_s = 1500
+needs_services = ["haskell-node-1", "vibe-relay"]
+env = { SUBMIT_VIBE = "vibe-relay", SUBMIT_HASKELL = "haskell-node-1", SUBMIT_KEY = "3" }
+needles = ["Traceback", "Exception"]
+needle_services = ["vibe-relay", "haskell-node-1"]

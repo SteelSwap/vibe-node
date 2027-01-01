@@ -1,0 +1,73 @@
+# M7.0.16b (VNODE-802) scenario (b): a slow server against the Limit on
+# Patience at its real defaults.
+#
+# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode):
+#   block_chain.py --out <out> --slots 2000 --end-margin 30
+# One chain, "honest" (about 100 blocks over 2000 slots of 0.1 s).
+# Run:
+#   python3 -m vibe.tools.devnet.injector run-scenario --chains <out> \
+#       --scenario infra/devnet/scenarios/m7.0.16b/slow_server.toml --out <runs>
+#
+# The LoP bucket's defaults: capacity 100 000 tokens, leaking 500 tokens/s
+# (ouroboros-consensus 88ae3dbc
+# ouroboros-consensus-diffusion/src/ouroboros-consensus-diffusion/Ouroboros/Consensus/Node/Genesis.hs:174-175);
+# a token per valid header (ChainSync/Client.hs:1989); empty: EmptyBucket
+# (Client.hs:489). The bucket runs only while the GSM is Syncing (Client.hs:482-497)
+# and is paused on MsgAwaitReply (Client.hs:1410) and while the client waits
+# beyond the forecast horizon (Client.hs:1885-1895).
+#
+# Feasible on a devnet chain: one header every 8 s (under the 10 s CanAwait
+# limit, Limits.hs:111-112, with 2 s margin), so the level before the k-th
+# header is 100000 - 500 * 8k + (k - 1) (the LoP test's formula,
+# Test/Consensus/Genesis/Tests/LoP.hs:196-269): it reaches 0 at about
+# 200 s, before the 26th header (at 208 s). The chain has about 100 headers,
+# so 26 are there. The slow peer is on the honest chain, so the GDD never
+# judges it (its fragment is a prefix of the honest one and it neither idles
+# nor has a block after the window, Genesis/Governor.hs:377-500): the bucket is
+# what drops it.
+#
+# The honest peer keeps its own bucket: it serves 30 headers at once, about
+# 600 slots, past the 300-slot forecast range (3k/f, StabilityWindow.hs:18-21)
+# of the selection the LoE holds at the slow peer's tip, so its client waits
+# beyond the horizon, paused, while it lasts.
+#
+# Victim: GenesisMode defaults (LoE, GDD, LoP on), CSJ off so the slow peer
+# is not a jumper (a jumper is paused while it waits for instructions,
+# Client.hs:1266-1269).
+
+name = "slow_server"
+module = "M7.0.16b"
+findings = ["VNODE-802"]
+what = "a peer serving one header every 8 s at the default LoP bucket (100 000 tokens, 500/s): EmptyBucket after about 200 s of Syncing"
+haskell = "Node/Genesis.hs:174-175 LoP defaults; ChainSync/Client.hs:482-497, :489 EmptyBucket; Tests/LoP.hs:196-269"
+# About 200 s after the GSM reaches Syncing, plus its start.
+judge_by_s = 245
+min_end_s = 275
+
+[victim.genesis]
+EnableCSJ = false
+
+[expect]
+tip = "honest:tip"
+
+[[peer]]
+name = "honest"
+chain = "honest"
+role = "honest"
+schedule = [
+  { t = 0, tip = "tip", header = 30, block = 30 },
+  # Never caught up before the slow peer is judged (GSM.hs:377-405).
+  { ramp = { t0 = 1, t1 = 250, from = 30, to = "tip", fields = ["header", "block"] } },
+]
+
+[[peer]]
+name = "slow"
+chain = "honest"
+role = "adversary"
+reconnect = false
+schedule = [
+  { t = 0, tip = "tip" },
+  # One header (and its block) every 8 s from genesis.
+  { ramp = { t0 = 0, every = 8, from = "origin", to = "tip", fields = ["header", "block"] } },
+]
+expect = { disconnect = true, reasons = ["EmptyBucket"], by_s = 245 }

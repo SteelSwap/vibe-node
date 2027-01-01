@@ -75,8 +75,9 @@ never counts as verified against Haskell.
   `type` alias of their union (`GetForkerError = PointNotOnChain | PointTooOld`).
   Exceptions (`ChainDbError`, `LedgerDbError`) are exception classes.
 - **Left out on purpose.** The Peras fields of the `ChainDB` record
-  (`getPerasWeightSnapshot` … `getTimeResolutionContextHandle`) and LoE are
-  NEW capabilities (plan §7.2). `rollback_exceeds_suffix` drops Haskell's
+  (`getPerasWeightSnapshot` … `getTimeResolutionContextHandle`) are
+  NEW capabilities (plan §7.2). The LoE type and `GetLoEFragment` came with
+  6.10 ([below](#limit-on-eagerness-in-chainsel-610-vnode-789)). `rollback_exceeds_suffix` drops Haskell's
   `PerasWeightSnapshot` argument: it is empty on every 11.2.4 network, so a
   fragment's weight is its length. Types the Haskell modules only re-export
   (`BlockComponent`, `StreamFrom`, `StreamTo`, `SeekBlockError`) belong to the
@@ -498,8 +499,9 @@ protocol, the envelope checks with `UnexpectedEBBInSlot`, the Peras certificate 
 `vibe.cardano.testing.chain_db_test_block` so the conformance replays and the unit tests share
 one block.
 
-Left out, as the plan says: Limit on Eagerness (the candidate is never trimmed), Peras weights
-(empty), `chainSelAsync` with `ChainSelReprocessLoEBlocks`, and `ChainSelAddPerasCert`. Not wired
+Left out, as the plan says: Peras weights (empty) and `ChainSelAddPerasCert`. The Limit on
+Eagerness, `chainSelAsync` and `ChainSelReprocessLoEBlocks` came with 6.10
+([below](#limit-on-eagerness-in-chainsel-610-vnode-789)). Not wired
 into the node yet: 6.7 opens the ChainDB and runs `addBlockRunner`, 6.9 switches the node over.
 
 ```mermaid
@@ -558,6 +560,78 @@ the invalid-block map, `olderThanImmTip` or the EBB envelope check removed, the 
 The legacy `tests/unit/test_chaindb_out_of_order.py` and
 `packages/vibe-cardano/tests/storage/test_chaindb_gaps2.py` stay: they test the legacy
 `storage/chaindb.py`, which runs the node until 6.9.
+
+### Limit on Eagerness in ChainSel (6.10, VNODE-789)
+
+The Limit on Eagerness (LoE) is the ChainDB half of Ouroboros Genesis: chain selection never
+selects more than `k` blocks past the fragment every peer agrees on. The whole design (GSM, GDD,
+LoP, CSJ, Devoted BlockFetch) is in [Genesis mode](../genesis-mode.md); this module is its
+"LoE in ChainSel" row. It is a library change only. Nothing in the running node sets an LoE
+(the default stays `LoEDisabled`, as in Haskell's `defaultArgs`, Args.hs:136), so the node
+behaves as before; M7.3.19d wires the GSM-driven action in.
+
+| Haskell (ouroboros-consensus at the pin) | vibe |
+|---|---|
+| `data LoE a = LoEDisabled \| LoEEnabled !a`, `GetLoEFragment` (API.hs:1141-1152) | `chain_db/api.py`: `LoEDisabled`, `LoEEnabled`, `LoE`, `LOE_DISABLED`, `GetLoEFragment` (they replace the old `"LoEDisabled"` string) |
+| `cdbsLoE` (Args.hs:91-93, :136), `cdbLoE` (Types.hs:374) | `ChainDbSpecificArgs.loe`, `ChainDbEnv.loe` (`cdb_loe`) |
+| `sanitizeLoEFrag`, `trimToLoE` (ChainSel.hs:795-850) | `chain_sel.sanitize_loe_frag`, `chain_sel.trim_to_loe` (same `error` texts, as `RuntimeError`) |
+| `constructPreferableCandidates` (ChainSel.hs:707-782) | reads the LoE once per call, traces `ChainSelectionLoEDebug` (the fragment's `hwtHeader`s), trims every diff **before** the preference filter |
+| `initialChainSelection` k-cap (ChainSel.hs:199-210; Impl.hs:219-230) | `initial_chain_selection(..., loe)`: `maximal_candidates(succs_of, k)` when enabled; `open_db` reads the LoE once and passes `void` of it |
+| `ChainSelReprocessLoEBlocks`, `addReprocessLoEBlocks`, `getChainSelMessage`, `closeChainSelQueue`, `processedChainSelMessage` (Types.hs:610-774) | `chain_sel_types.py`: the message, a queue write with no point, no starvation end for it, the promise filled on close |
+| the reprocess arm of `chainSelSync` (ChainSel.hs:377-418) | `chain_sel._reprocess_loe_blocks`: every successor of the anchor and of the selection not on it, in Haskell's order, through one `chainSelection` with no punishment |
+| `triggerChainSelectionAsync`, `chainSelAsync` (ChainSel.hs:333-337; Impl.hs:296) | `chain_sel.trigger_chain_selection_async`; `ChainDbRecord.chain_sel_async` (it raised `NotImplementedError` before) |
+| `addBlockRunner` (Background.hs:682-720) | traces `PoppedReprocessLoEBlocksFromQueue`; on an exception fills the reprocess promise |
+
+```mermaid
+flowchart LR
+    D[diffs from the paths] --> T[trimToLoE each diff<br/>k past the LoE tip,<br/>or the shared prefix]
+    L[cdbLoE, read once] --> S[sanitizeLoEFrag<br/>against the selection's anchor] --> T
+    S --> DBG[trace ChainSelectionLoEDebug]
+    T --> P[preferAnchoredCandidate filter] --> C[chainSelection]
+    R[ChainSelReprocessLoEBlocks<br/>no point, no starvation end] --> RP[every successor not selected] --> T
+```
+
+Checked by the unit tests in
+`packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_loe.py`, each citing the Haskell
+lines it follows: the type and defaults, both `sanitizeLoEFrag` cases, `trimToLoE`'s branches
+and preconditions, the k-ahead stop under `Empty AnchorGenesis`, the trace stripping
+`HeaderWithTime`, the trim before preference, the reprocess (postponed blocks adopted, one
+`chainSelection` for every candidate, `loePoints` order, FIFO, no starvation end, the promise on
+close and on a runner exception), the k-cap of the initial selection and of a reopen, and
+`chain_sel_async` through the record. A 40-seed property test compares `trim_to_loe` with a port
+of the Haskell ChainDB model's `trimToLoE` (`storage-test/.../ChainDB/Model.hs:599-640`), used as
+a specification, not as Haskell output. Mutations (`take_oldest(k+1)`, no trim, no initial cap,
+reversed successor order) each fail tests.
+
+**The Haskell answers are frozen, and vibe agrees on every one.** `chainsel_diff` has the LoE
+operations (`set_loe`, `add`, `restart`, `trigger_reprocess`), `build_loe_scenarios` (the 380
+frozen scenarios × four LoE values: `Empty AnchorGenesis`, which `sanitizeLoEFrag` turns into
+the immutable tip, the first half of the common prefix, the first leaf's prefix one block past
+the fork point, and the common prefix), a
+codec, `run_vibe_loe` and `blockdiff.ChainSelLoESink` (the node's `openChainDB` with `cdbsLoE`
+set through `customiseArgs`). The ledger oracle's e8 source (M7.0.16c, VNODE-807 T3;
+`infra/ledger-oracle/src/LedgerOracle/ChainDB.hs`) answers the same operations on a real
+ChainDB: `chaindb_open` with `loe` opens with `openDBInternal args False`
+(`Storage/ChainDB/Impl.hs:141-381` at ouroboros-consensus `88ae3dbc`) and a forked
+`intAddBlockRunner`, its `cdbsLoE` (`Impl/Args.hs:91-93`) reading a TVar that
+`chaindb_set_loe` writes; `chaindb_trigger_reprocess` is `triggerChainSelection`
+(`API.hs:631-633`), waited for; `chaindb_restart` is `intCopyToImmutableDB`, close, an enabled
+LoE reset to `LoEEnabled (Empty AnchorGenesis)`, and reopen with the same TVar, as the peer
+simulator's `lifecycleStop`/`mkChainDb` (`PeerSimulator/NodeLifecycle.hs:135-185`, `:248-270`,
+the reset at `:266-268`); `ChainSelLoESink.restart` resets its LoE the same way. Every answer of such a session carries
+its `ChainSelectionLoEDebug` events (`Impl/Types.hs:943-944`). The fragment's `HeaderWithTime`
+slot times come from the Shelley-based eras' one slot length, which chain selection never reads
+(see "LoE sessions" in `infra/ledger-oracle/README.md`).
+`vibe.tools.oracle.chaindb_loe_vectors --freeze` records the 1,520 scenarios into
+`tests/conformance/vectors/chaindb/loe-scenarios.jsonl` with Haskell-vs-Haskell controls in its
+meta. e8 is pinned for amd64 only (there is no arm64 e8 pin), and the file was frozen with it
+on 2026-12-30 (52,832 ops, 0 failed sessions, the controls holding).
+`tests/conformance/differential/chainsel/test_chainsel_loe_differential.py` compares the tip,
+the invalid set and the `ChainSelectionLoEDebug` events after every operation, for all four
+LoE values, and vibe's sink gives Haskell's answer on every one; reading the file needs no
+image. Its vibe-only tests (builder, codec, the sink on two linear forks) run too. Two behaviours the scenarios probably do not reach,
+`sanitizeLoEFrag`'s fallback and an enabled LoE moving before a reprocess, are VNODE-812
+(M7.0.16d).
 
 ### ChainSel's Cardano instances (6.6b)
 
@@ -1263,7 +1337,7 @@ sequenceDiagram
 | The ChainDB arguments | `Node.hs:531-545`, `:850-883`, `:1035-1040`, `:1154-1164` | `_open_node`: `update_chain_db_defaults(default_args(), tracer, snapshot_policy_args, query_batch_size)` (the configuration's `LedgerDB.QueryBatchSize`, `srnQueryBatchSize`, since the M7.6.9d review), `std_mk_chain_db_has_fs`, `cardano_storage_config`, the era ledgers registered before the open |
 | The snapshot policy and its sanity check | `Node.hs:526-529` (traces each issue, never fails) | `NodeConfig.snapshot_policy_args` from the configuration file; each issue is logged as a warning |
 | The RNG split | `Node.hs:661-664`, `newStdGen` at `:1101` | `chain_db_open.split_gen` (gap: storage, "No splitGen in Python") |
-| `HasBeenCaughtUp`, `delaySnapshotsOnceCaughtUp` | `Node/GSM.hs:575-605`; `Node.hs:896-907`; `NodeKernel.hs:486-495` | `node/gsm.py`; `chain_db_open.delay_snapshots_once_caught_up`; the boot records `PreSyncing` (gap: consensus, "The ChainDB never delays its snapshots: no GSM records CaughtUp") |
+| `HasBeenCaughtUp`, `delaySnapshotsOnceCaughtUp` | `Node/GSM.hs:575-605`; `Node.hs:896-907`; `NodeKernel.hs:486-495` | `node/gsm.py` (the whole GSM is a library since M7.3.19b, not yet run: [consensus](consensus.md#the-genesis-state-machine-library-m7319b)); `chain_db_open.delay_snapshots_once_caught_up`; the boot records `PreSyncing` (gap: consensus, "The ChainDB never delays its snapshots: no GSM records CaughtUp") |
 | `closeDB` on the registry, after the node's threads | `withRegistry` frees LIFO; `openDBInternal` allocates `closeDB` | `open_db_internal`'s `registry.allocate`; `_run_threads_until_exception` stops the threads, then closes the registry |
 | A failure while ending | the first exception wins (`bracket`'s release does not replace it) | a ChainDB linked thread that fails while it is cancelled is logged and the first exception is re-raised |
 | The add-block trace line | `Tracing/ChainDB.hs:699-775` | `node/chain_db_trace.py` (gap: storage, "The add-block trace line is vibe's format") |
@@ -1342,8 +1416,8 @@ flowchart LR
 | `node/test_kernel_ledger_view.py` | The forecast over the node's ChainDB, its LedgerDB replayed by vibe from db-analyser's state at slot 0, equals Haskell's `nesPd` at the tip and Haskell's mark distribution past the boundary; `OutsideForecastRange (1812, 2113, slot)`; `PointNotOnChain`; the real loop's trace order. |
 | `node/test_self_forge_apply.py` | A block no ledger elects, added from the forge thread's loop: ChainSel marks it invalid, the forge traces `TraceForgedInvalidBlock` with that reason, the tip stays at 1812; the adopted and not-adopted outcomes. |
 | `node/test_forge_loop_block_context.py`, `node/test_forge_loop_nonce.py`, `node/test_forge_loop_gates.py`, `node/test_forge_loop_hotkey.py`, `node/test_forge_leader_oracle.py` | The block context on the devnet ChainDB and on a fresh one (genesis); the nonce of the ticked chain-dependent state; the interim gates; the HotKey; the 600 `checkIsLeader` oracle answers through `HardForkLeaderCheck`. |
-| `node/test_peer_manager_add_fetched.py` | A fetched block reaches the ported ChainSel (marked invalid; its first invalid tip header is forgiven under pipelining, so the connection stays); an invalid prefix enacted on another thread closes only the sender's connection and the shared processor keeps running; the pipelining punishment forgives one invalid tip header and punishes a repeat, per connection; the known points include the anchor, are read at each connect, and over the devnet ChainDB are the ImmutableDB tip. |
-| `node/test_storage_failure_exit.py` | Any exception out of `addFetchedBlock` ends both block processors (the catch-all is deleted). |
+| `node/test_peer_manager_add_fetched.py` | A fetched block reaches the ported ChainSel (marked invalid; its first invalid tip header is forgiven under pipelining, so the connection stays); an invalid prefix enacted on another thread closes only the sender's connection and the shared processor keeps running; the pipelining punishment forgives one invalid tip header and punishes a repeat, per connection; the known points include the anchor, are read at each connect, and over the devnet ChainDB are the ImmutableDB tip. The file was deleted with `PeerManager` at M7.7.12c; its add-block case moved to `node/test_kernel_cardano.py`. |
+| `node/test_storage_failure_exit.py` | Any exception out of `addFetchedBlock` ends both block processors (the catch-all is deleted). These processor cases were deleted with the processors and `PeerManager` at M7.7.12c. |
 | `conformance/consensus/test_cardano_initial_state_vectors.py` (4), (5) | The forecast from `pInfoInitLedger` (1/3 per pool below 300, `OutsideForecastRange` from 300) and, on a second genesis-started devnet chain, Haskell's whole `nesPd` of epochs 2, 3 and 4 (the strict xfail of epochs 3 and 4 passes). |
 | `storage/chain_db/test_c2_cutover_manifest.py` | `test_gate_forge_leads_from_the_ledger_db` passes (its strict xfail removed); the manifest drops the forge loop's, the kernel's, the peer manager's and `run.py`'s legacy uses. |
 

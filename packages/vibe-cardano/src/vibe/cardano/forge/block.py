@@ -1,16 +1,26 @@
 """Shelley-based block forging: ``forgeShelleyBlock`` and the per-era ``BlockForging`` records.
 
-A forged block is exactly what Haskell's forging code builds (m7.8.8a, FORGE-8):
+A forged block is exactly what Haskell's forging code builds (m7.8.8a for the
+Praos eras, m7.8.8b for the TPraos eras; FORGE-8):
 
-* the **body** is the ledger's ``AlonzoBlockBody`` pattern constructor
-  (:func:`vibe.cardano.ledger.eras.alonzo.block_body.mk_alonzo_block_body`) over
-  every transaction the forge was given, serialised at the era's
-  ``eraProtVerLow``;
-* the **header** is the Praos ``HeaderBody`` with the protocol version of the
-  block config (``shelleyProtocolVersion``: ``cardanoProtocolVersion``, 11.6 for
-  cardano-node 11.2.4), signed by the KES ``HotKey`` through
-  ``forgePraosFields`` and memoized by the ``Header`` pattern
-  (:func:`vibe.cardano.protocol.praos.header.mk_header`);
+* the **body** is the era's ledger block-body pattern constructor over every
+  transaction the forge was given, serialised at the era's ``eraProtVerLow``:
+  ``ShelleyBlockBody``
+  (:func:`vibe.cardano.ledger.eras.shelley.block_body.mk_shelley_block_body`)
+  for Shelley, Allegra and Mary, ``AlonzoBlockBody``
+  (:func:`vibe.cardano.ledger.eras.alonzo.block_body.mk_alonzo_block_body`) for
+  Alonzo, Babbage and Conway; its hash and size are the M7.1.12a
+  ``hashBlockBody``/``blockBodySize``
+  (:mod:`vibe.cardano.ledger.eras.block`);
+* the **header** is the protocol's ``mkHeader`` with the protocol version of
+  the block config (``shelleyProtocolVersion``: ``cardanoProtocolVersion``,
+  11.6 for cardano-node 11.2.4), signed by the KES ``HotKey``: for Babbage and
+  Conway the Praos ``HeaderBody`` through ``forgePraosFields``, memoized by the
+  ``Header`` pattern (:func:`vibe.cardano.protocol.praos.header.mk_header`);
+  for Shelley to Alonzo the TPraos ``BHBody`` through ``forgeTPraosFields``
+  (:func:`vibe.cardano.consensus.protocol.tpraos.forge_tpraos_fields`),
+  memoized by the ``BHeader`` pattern
+  (:func:`vibe.cardano.protocol.tpraos.header.mk_bheader`);
 * the block is ``mkShelleyBlock (SL.Block hdr body)``, asserted to pass
   ``verifyBlockIntegrity``.
 
@@ -25,19 +35,25 @@ Haskell sources (11.2.4 pins: ouroboros-consensus 88ae3dbc, cardano-ledger 8af7a
   Ouroboros/Consensus/Shelley/Ledger/Forge.hs: ``forgeShelleyBlock`` (:41-86);
 * ``PP.hs`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/
   Ouroboros/Consensus/Shelley/Protocol/Praos.hs: Praos ``mkHeader`` (:97-120);
+* ``TP.hs`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/
+  Ouroboros/Consensus/Shelley/Protocol/TPraos.hs: TPraos
+  ``configSlotsPerKESPeriod`` (:80), ``mkHeader`` (:99-125);
 * ``NP.hs`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/
   Ouroboros/Consensus/Shelley/Node/Praos.hs: ``praosBlockForging`` (:41-58),
   ``praosSharedBlockForging`` (:60-92);
 * ``NT.hs`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/
-  Ouroboros/Consensus/Shelley/Node/TPraos.hs: ``shelleySharedBlockForging``
-  (:71-138), whose TPraos ``checkCanForge`` and ``mkHeader`` are m7.8.8b's;
+  Ouroboros/Consensus/Shelley/Node/TPraos.hs: ``shelleyBlockForging`` (:80-100),
+  ``shelleySharedBlockForging`` (:102-137);
 * ``Block.hs`` = vendor/ouroboros-consensus/ouroboros-consensus-cardano/src/shelley/
   Ouroboros/Consensus/Shelley/Ledger/Block.hs: ``toShelleyPrevHash`` (:274-277),
   ``encodeShelleyBlock`` (:314-318);
 * ``I.hs`` = vendor/cardano-ledger/eras/alonzo/impl/src/Cardano/Ledger/Alonzo/
   BlockBody/Internal.hs: ``pattern AlonzoBlockBody`` (:126-160),
   ``blockBodySize`` (:104); Babbage and Conway reuse it
-  (eras/conway/impl/src/Cardano/Ledger/Conway/BlockBody.hs:33-39).
+  (eras/conway/impl/src/Cardano/Ledger/Conway/BlockBody.hs:33-39);
+* ``SI.hs`` = vendor/cardano-ledger/eras/shelley/impl/src/Cardano/Ledger/Shelley/
+  BlockBody/Internal.hs: ``pattern ShelleyBlockBody`` (:170-202),
+  ``blockBodySize`` (:113); Allegra and Mary reuse it.
 
 :func:`forge_block` is the **interim** adapter the forge loop
 (``node/forge_loop.py``) calls until m7.8.15 replaces the loop with Haskell's
@@ -70,6 +86,15 @@ from vibe.cardano.consensus.protocol.praos_common import (
     MaxMajorProtVer,
     PraosCanBeLeader,
 )
+from vibe.cardano.consensus.protocol.tpraos import (
+    TPraosConfig,
+    TPraosIsLeader,
+    TPraosToSign,
+    forge_tpraos_fields,
+    forging_vrf_hash,
+    mk_tpraos_params,
+    tpraos_check_can_forge,
+)
 from vibe.cardano.consensus.shelley.block import mk_shelley_block
 from vibe.cardano.consensus.shelley.integrity import verify_block_integrity
 from vibe.cardano.consensus.shelley.ledger import ShelleyTip, TickedShelleyLedgerState
@@ -79,11 +104,14 @@ from vibe.cardano.forge.api import (
     ForgeStateUpdateInfo,
     forge_state_update_info_from_update_info,
 )
+from vibe.cardano.ledger.core.base_types import NEUTRAL_NONCE
 from vibe.cardano.ledger.eras.alonzo.block_body import AlonzoSegWitTx, mk_alonzo_block_body
 from vibe.cardano.ledger.eras.block import Block as LedgerBlock
 from vibe.cardano.ledger.eras.block import block_body_size, encode_block, hash_block_body
+from vibe.cardano.ledger.eras.shelley.block_body import SegWitTx, mk_shelley_block_body
 from vibe.cardano.network.block import Point
 from vibe.cardano.protocol.praos.header import HeaderBody, mk_header
+from vibe.cardano.protocol.tpraos.header import BHBody, mk_bheader
 from vibe.cardano.serialization.cardano_block import CardanoBlock, encode_disk_block
 
 logger = logging.getLogger(__name__)
@@ -100,6 +128,7 @@ __all__ = [
     "forge_shelley_block",
     "praos_block_forging",
     "praos_shared_block_forging",
+    "shelley_block_forging",
     "shelley_shared_block_forging",
     "slot_to_kes_period",
 ]
@@ -114,9 +143,10 @@ TPRAOS_ERAS: frozenset[CardanoEra] = frozenset(
     {CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY, CardanoEra.ALONZO}
 )
 
-_TPRAOS_PENDING = (
-    "TPraos forging (forgeTPraosFields, the TPraos mkHeader and tpraosCheckCanForge) "
-    "lands in m7.8.8b"
+#: The eras whose ``BlockBody`` is ``ShelleyBlockBody`` (Shelley, and Allegra
+#: and Mary, which reuse it); every later era's is ``AlonzoBlockBody``.
+_SHELLEY_BODY_ERAS: frozenset[CardanoEra] = frozenset(
+    {CardanoEra.SHELLEY, CardanoEra.ALLEGRA, CardanoEra.MARY}
 )
 
 
@@ -132,38 +162,59 @@ def _shelley_based(era: CardanoEra) -> CardanoEra:
 # ---------------------------------------------------------------------------
 
 
-def _extract_tx(vtx: Any) -> Any:
+def _extract_tx(vtx: Any, era: CardanoEra) -> Any:
     """``extractTx (ShelleyValidatedTx _txid vtx) = SL.extractValidatedTx vtx`` (Forge.hs:78-79).
 
     The body constructor needs each transaction's parts as their original
-    bytes and its is-valid flag (``originalBytes . view bodyTxL``, ``witsTxL``,
-    ``auxDataTxL``, ``isPhase2ValidTxL``, I.hs:126-160), which is what an
-    ``AlonzoSegWitTx`` holds. Accepted here:
+    bytes (``originalBytes . view bodyTxL``, ``witsTxL``, ``auxDataTxL``,
+    I.hs:141-150, SI.hs:179-202) and, from Alonzo on, its is-valid flag
+    (``isPhase2ValidTxL``, I.hs:126-160). Accepted here:
 
     * the mempool's typed ``Validated (GenTx (ShelleyBlock proto era))``, a
       :class:`~vibe.cardano.consensus.shelley.mempool.ShelleyValidatedTx`
       (m7.8.9b): ``extractValidatedTx`` gives the ``ConwayTx`` as validated (its
-      flag as ``applyAlonzoBasedTx`` set it), and ``ConwayTx.seg_wit_tx`` its parts'
-      original bytes;
-    * an ``AlonzoSegWitTx`` as is;
-    * a transaction's original bytes, split by :meth:`AlonzoSegWitTx.from_tx_bytes`
-      (the parts' bytes are slices, never re-encoded, as a memoized ``AlonzoTx``
-      keeps them).
+      flag as ``applyAlonzoBasedTx`` set it), and ``ConwayTx.seg_wit_tx`` its
+      parts' original bytes. The mempool instance is Conway's only, so this is
+      an Alonzo-family transaction; for a Shelley-family era it is a
+      ``TypeError`` naming the era, never an Alonzo body;
+    * the era family's parts as is: an ``AlonzoSegWitTx`` for Alonzo, Babbage
+      and Conway, a ``SegWitTx`` for Shelley, Allegra and Mary;
+    * a transaction's original bytes, split by the family's ``from_tx_bytes``
+      (the parts' bytes are slices, never re-encoded, as a memoized ledger
+      ``Tx`` keeps them).
 
     Raises:
-        TypeError: anything else.
-        DecoderError: bytes that are not an Alonzo-family transaction.
+        TypeError: anything else, or the other body family's parts.
+        DecoderError: bytes that are not a transaction of the era's family.
     """
     from vibe.cardano.consensus.shelley.mempool import ShelleyValidatedTx
     from vibe.cardano.ledger.api.mempool import extract_validated_tx
 
+    shelley_family = era in _SHELLEY_BODY_ERAS
     if isinstance(vtx, ShelleyValidatedTx):
+        if shelley_family:
+            raise TypeError(
+                f"extractTx: a validated Alonzo-family transaction in {era_name(int(era))}"
+            )
         return extract_validated_tx(vtx.vtx).seg_wit_tx()
-    if isinstance(vtx, AlonzoSegWitTx):
+    seg_wit = SegWitTx if shelley_family else AlonzoSegWitTx
+    if isinstance(vtx, seg_wit):
         return vtx
     if isinstance(vtx, bytes | bytearray | memoryview):
-        return AlonzoSegWitTx.from_tx_bytes(bytes(vtx))
-    raise TypeError(f"extractTx: no ledger transaction in {type(vtx).__name__}")
+        return seg_wit.from_tx_bytes(bytes(vtx))
+    raise TypeError(f"extractTx: no {era_name(int(era))} transaction in {type(vtx).__name__}")
+
+
+def _mk_basic_block_body(era: CardanoEra, txs: list[Any]) -> Any:
+    """``mkBasicBlockBody & txSeqBlockBodyL .~ txs`` at the era's ``eraProtVerLow`` (Forge.hs:71-74).
+
+    Shelley, Allegra, Mary: the ``ShelleyBlockBody`` pattern (SI.hs:170-202);
+    Alonzo, Babbage, Conway: the ``AlonzoBlockBody`` pattern (I.hs:126-160).
+    """
+    version = ERA_PROT_VER_LOW[era_name(int(era))]
+    if era in _SHELLEY_BODY_ERAS:
+        return mk_shelley_block_body(txs, version)
+    return mk_alonzo_block_body(txs, version)
 
 
 def _prev_hash(ticked_ledger_state: Any) -> bytes | None:
@@ -190,14 +241,18 @@ def forge_shelley_block(
     ``blockCapacityTxMeasure``). Then (Forge.hs:48-86):
 
     * ``protocolVersion = shelleyProtocolVersion (configBlock fbConfig)`` (:69);
-    * ``body = mkBasicBlockBody & txSeqBlockBodyL .~ txs`` (:71-74), i.e. the
-      ``AlonzoBlockBody`` pattern at the era's ``eraProtVerLow`` (I.hs:126-160);
+    * ``body = mkBasicBlockBody & txSeqBlockBodyL .~ txs`` (:71-74): the
+      era's body pattern at its ``eraProtVerLow`` (``ShelleyBlockBody``,
+      SI.hs:170-202, for Shelley, Allegra and Mary; ``AlonzoBlockBody``,
+      I.hs:126-160, from Alonzo on);
     * ``actualBodySize = blockBodySize protocolVersion body`` (:76), the length
-      of the body's segments (I.hs:104);
+      of the body's segments (I.hs:104, SI.hs:113);
     * ``hdr <- mkHeader hotKey cbl fbIsLeader fbCurrentSlotNo fbCurrentBlockNo
       prevHash (hashBlockBody body) actualBodySize protocolVersion`` (:53-63),
-      Praos ``mkHeader`` (PP.hs:97-120): ``forgePraosFields`` signs the
-      ``HeaderBody`` with the HotKey and the ``Header`` pattern memoizes it at
+      the protocol's ``mkHeader``: Praos (PP.hs:97-120), where
+      ``forgePraosFields`` signs the ``HeaderBody`` and the ``Header`` pattern
+      memoizes it, or TPraos (TP.hs:99-125), where ``forgeTPraosFields``
+      signs the ``BHBody`` and the ``BHeader`` pattern memoizes it, both at
       ``pvMajor protocolVersion``;
     * ``blk = mkShelleyBlock (SL.Block hdr body)`` (:64), returned under
       ``assert (verifyBlockIntegrity (configSlotsPerKESPeriod (configConsensus
@@ -207,10 +262,12 @@ def forge_shelley_block(
       assert (verifyBlockIntegrity ...) runs").
 
     ``era`` is the type application ``@era`` (Haskell's function is
-    era-polymorphic): Babbage and Conway forge here; the TPraos eras
-    (Shelley..Alonzo) need TPraos ``mkHeader`` and raise ``NotImplementedError``
-    (m7.8.8b). ``args.fb_config`` is the era's ``TopLevelConfig``: ``block`` a
-    ``ShelleyBlockConfig``, ``protocol`` a ``PraosConfig``.
+    era-polymorphic). ``args.fb_config`` is the era's ``TopLevelConfig``:
+    ``block`` a ``ShelleyBlockConfig``, ``protocol`` a ``PraosConfig``
+    (Babbage, Conway) or a ``TPraosConfig`` (Shelley to Alonzo), whose
+    ``slotsPerKESPeriod`` is the ``configSlotsPerKESPeriod`` of the assertion
+    (PP.hs:72-75, TP.hs:80). ``args.fb_is_leader`` is the protocol's
+    ``IsLeader`` (``PraosIsLeader`` or ``TPraosIsLeader``).
     ``args.fb_current_ticked_ledger_state`` is a ``TickedShelleyLedgerState``;
     only its tip is read (``getTipHash``).
 
@@ -218,24 +275,61 @@ def forge_shelley_block(
         The ``ShelleyBlock`` (``vibe.cardano.consensus.shelley.block``).
 
     Raises:
-        NotImplementedError: a TPraos era (m7.8.8b).
         ValueError: Byron (never a Shelley block).
         RuntimeError: from ``HotKey.getOCert`` / ``HotKey.sign`` on a poisoned key.
         AssertionError: the forged block fails ``verifyBlockIntegrity``.
     """
     era = _shelley_based(era)
-    if era in TPRAOS_ERAS:
-        raise NotImplementedError(_TPRAOS_PENDING)
-    if era not in PRAOS_ERAS:
-        raise ValueError(f"forgeShelleyBlock: {era_name(int(era))} is not a Praos era")
-
     protocol_version = args.fb_config.block.shelley_protocol_version
-    body = mk_alonzo_block_body(
-        [_extract_tx(t) for t in args.fb_txs], ERA_PROT_VER_LOW[era_name(int(era))]
-    )
+    body = _mk_basic_block_body(era, [_extract_tx(t, era) for t in args.fb_txs])
     actual_body_size = block_body_size(body, Version(protocol_version.major))
     body_hash = hash_block_body(body)
     prev_hash = _prev_hash(args.fb_current_ticked_ledger_state)
+
+    if era in TPRAOS_ERAS:
+        hdr = _tpraos_mk_header(
+            hot_key,
+            can_be_leader,
+            args,
+            prev_hash=prev_hash,
+            body_hash=body_hash,
+            actual_body_size=actual_body_size,
+            protocol_version=protocol_version,
+        )
+        # configSlotsPerKESPeriod for TPraos: tpraosSlotsPerKESPeriod (tpraosParams cfg)
+        # (TP.hs:80).
+        slots_per_kes_period = args.fb_config.protocol.tpraos_params.tpraos_slots_per_kes_period
+    else:
+        hdr = _praos_mk_header(
+            hot_key,
+            can_be_leader,
+            args,
+            prev_hash=prev_hash,
+            body_hash=body_hash,
+            actual_body_size=actual_body_size,
+            protocol_version=protocol_version,
+        )
+        # configSlotsPerKESPeriod for Praos: praosSlotsPerKESPeriod (praosParams cfg)
+        # (PP.hs:72-75).
+        slots_per_kes_period = args.fb_config.protocol.praos_params.praos_slots_per_kes_period
+    blk = mk_shelley_block(LedgerBlock(hdr, body))
+    assert verify_block_integrity(slots_per_kes_period, blk), (
+        "forgeShelleyBlock: the forged block fails verifyBlockIntegrity"
+    )
+    return blk
+
+
+def _praos_mk_header(
+    hot_key: Any,
+    can_be_leader: Any,
+    args: ForgeBlockArgs,
+    *,
+    prev_hash: bytes | None,
+    body_hash: bytes,
+    actual_body_size: int,
+    protocol_version: Any,
+) -> Any:
+    """Praos ``mkHeader`` (PP.hs:97-120): ``forgePraosFields`` over ``mkBhBodyBytes``, then ``Header``."""
 
     def mk_bh_body_bytes(to_sign: PraosToSign) -> HeaderBody:
         # mkBhBodyBytes (PP.hs:101-119).
@@ -253,15 +347,46 @@ def forge_shelley_block(
         )
 
     fields = forge_praos_fields(hot_key, can_be_leader, args.fb_is_leader, mk_bh_body_bytes)
-    hdr = mk_header(fields.praos_to_sign, fields.praos_signature)
-    blk = mk_shelley_block(LedgerBlock(hdr, body))
-    # configSlotsPerKESPeriod for Praos: praosSlotsPerKESPeriod (praosParams cfg)
-    # (PP.hs:72-75).
-    slots_per_kes_period = args.fb_config.protocol.praos_params.praos_slots_per_kes_period
-    assert verify_block_integrity(slots_per_kes_period, blk), (
-        "forgeShelleyBlock: the forged block fails verifyBlockIntegrity"
-    )
-    return blk
+    return mk_header(fields.praos_to_sign, fields.praos_signature)
+
+
+def _tpraos_mk_header(
+    hot_key: Any,
+    can_be_leader: Any,
+    args: ForgeBlockArgs,
+    *,
+    prev_hash: bytes | None,
+    body_hash: bytes,
+    actual_body_size: int,
+    protocol_version: Any,
+) -> Any:
+    """TPraos ``mkHeader`` (TP.hs:99-125).
+
+    ``TPraosFields{tpraosSignature, tpraosToSign} <- forgeTPraosFields hotKey
+    canBeLeader isLeader mkBhBody``, then ``SL.BHeader tpraosToSign
+    tpraosSignature``: the ``BHeader`` pattern memoizes the header at
+    ``pvMajor (bprotver body)`` (cardano-protocol
+    ``Cardano/Protocol/TPraos/BlockHeader.hs:269-278``).
+    """
+
+    def mk_bh_body(to_sign: TPraosToSign) -> BHBody:
+        # mkBhBody (TP.hs:104-125): bsize = fromIntegral actualBodySize.
+        return BHBody(
+            block_no=args.fb_current_block_no,
+            slot_no=args.fb_current_slot_no,
+            prev_hash=prev_hash,
+            issuer_vk=to_sign.tpraos_to_sign_issuer_vk,
+            vrf_vk=to_sign.tpraos_to_sign_vrf_vk,
+            eta=to_sign.tpraos_to_sign_eta,
+            leader=to_sign.tpraos_to_sign_leader,
+            body_size=actual_body_size,
+            body_hash=body_hash,
+            ocert=to_sign.tpraos_to_sign_ocert,
+            prot_ver=protocol_version,
+        )
+
+    fields = forge_tpraos_fields(hot_key, can_be_leader, args.fb_is_leader, mk_bh_body)
+    return mk_bheader(fields.tpraos_to_sign, fields.tpraos_signature)
 
 
 def era_block_envelope(era: CardanoEra, shelley_block: Any) -> Any:
@@ -314,11 +439,11 @@ class ShelleyBasedBlockForging:
     """The ``BlockForging`` record of one Shelley-based era (``forge.api.BlockForging``).
 
     Praos eras: ``praosSharedBlockForging`` (NP.hs:73-92); TPraos eras:
-    ``shelleySharedBlockForging`` (NT.hs:111-124), whose fields are the same
-    except ``checkCanForge`` (``tpraosCheckCanForge``) and the header the
-    shared ``forgeShelleyBlock`` builds (TPraos ``mkHeader``), both m7.8.8b's.
-    Several eras' records share one ``hot_key`` (``blockForgingShelleyBased``,
-    Cardano/Node.hs:1005-1050).
+    ``shelleySharedBlockForging`` (NT.hs:111-137), whose fields are the same
+    except ``checkCanForge`` (``tpraosCheckCanForge`` with ``forgingVRFHash``)
+    and the header the shared ``forgeShelleyBlock`` builds (TPraos
+    ``mkHeader``). Several eras' records share one ``hot_key``
+    (``blockForgingShelleyBased``, Cardano/Node.hs:1005-1050).
 
     Attributes:
         hot_key: The KES ``HotKey`` (``vibe.cardano.consensus.protocol.hotkey``).
@@ -361,13 +486,22 @@ class ShelleyBasedBlockForging:
         is_leader: Any,
         forge_state_info: Any,
     ) -> Any:
-        """``praosCheckCanForge (configConsensus cfg) curSlot`` on the forge state info.
+        """The era protocol's ``checkCanForge`` on the forge state info; ``None`` is ``Right ()``.
 
-        ``None`` is ``Right ()``. Haskell: NP.hs:86-89 (TPraos: NT.hs:118-122,
-        m7.8.8b).
+        Praos: ``praosCheckCanForge (configConsensus cfg) curSlot`` (NP.hs:86-89),
+        which ignores the ``IsLeader`` proof. TPraos: ``tpraosCheckCanForge
+        (configConsensus cfg) forgingVRFHash curSlot`` (NT.hs:118-122), with
+        ``forgingVRFHash`` the hash of the VRF key derived from the
+        credentials' VRF signing key (NT.hs:131-137).
         """
         if self.era in TPRAOS_ERAS:
-            raise NotImplementedError(_TPRAOS_PENDING)
+            return tpraos_check_can_forge(
+                cfg.protocol,
+                forging_vrf_hash(self.can_be_leader),
+                slot,
+                is_leader,
+                forge_state_info,
+            )
         return praos_check_can_forge(cfg.protocol, slot, forge_state_info)
 
     def forge_block(self, args: ForgeBlockArgs) -> Any:
@@ -396,11 +530,7 @@ def praos_shared_block_forging(
 def shelley_shared_block_forging(
     hot_key: Any, slot_to_period: Callable[[int], int], credentials: Any, era: CardanoEra
 ) -> ShelleyBasedBlockForging:
-    """``shelleySharedBlockForging``: a TPraos era's record (NT.hs:71-138).
-
-    Its ``check_can_forge`` and ``forge_block`` raise ``NotImplementedError``
-    until m7.8.8b; the record exists so that the hard fork dispatch never
-    reports ``CurrentEraLacksBlockForging`` where Haskell has a forging.
+    """``shelleySharedBlockForging``: a TPraos era's record over a shared ``HotKey`` (NT.hs:97-137).
 
     Raises:
         ValueError: ``era`` is not a TPraos era (Shelley..Alonzo).
@@ -420,6 +550,18 @@ def praos_block_forging(
     """
     return praos_shared_block_forging(
         hot_key, slot_to_kes_period(praos_params.praos_slots_per_kes_period), credentials, era
+    )
+
+
+def shelley_block_forging(
+    tpraos_params: Any, hot_key: Any, credentials: Any, era: CardanoEra
+) -> ShelleyBasedBlockForging:
+    """``shelleyBlockForging``: one TPraos era's record, ``slotToPeriod`` from ``tpraosSlotsPerKESPeriod``.
+
+    Haskell: NT.hs:80-100.
+    """
+    return shelley_shared_block_forging(
+        hot_key, slot_to_kes_period(tpraos_params.tpraos_slots_per_kes_period), credentials, era
     )
 
 
@@ -487,50 +629,82 @@ def forge_block(
     * ``hot_key``: the KES ``HotKey``, already evolved to the slot's KES period
       by ``updateForgeState`` (m7.8.15a, ``checkShouldForge``): the header's
       opcert is ``HotKey.getOCert`` and its KES signature ``HotKey.sign`` of
-      the header body (``forgePraosFields``, Protocol/Praos.hs:172-205);
+      the header body (``forgePraosFields``, Protocol/Praos.hs:172-205;
+      ``forgeTPraosFields``, Protocol/TPraos.hs:132-160);
     * ``can_be_leader``: the ``PraosCanBeLeader`` of the leader credentials
       (the header's issuer key is its cold key, its VRF key
-      ``deriveVerKeyVRF`` of its VRF signing key).
+      ``deriveVerKeyVRF`` of its VRF signing key);
+    * ``is_leader``: the era protocol's ``IsLeader``: a ``PraosIsLeader`` for
+      Babbage and Conway, a ``TPraosIsLeader`` for Shelley to Alonzo.
 
     It builds:
 
     * the era's ``TopLevelConfig``: ``block = mkShelleyBlockConfig
-      protocol_version genesis`` and ``protocol = PraosConfig`` of the era's
-      ``PraosParams``, both from the Shelley genesis (Cardano/Node.hs:627-641,
-      647-777); ``protocol_version`` is the node's ``cardanoProtocolVersion``
-      (``ProtVer 11 6``), which also gives ``MaxMajorProtVer`` (Node.hs:588);
+      protocol_version genesis`` and ``protocol`` the era's consensus config
+      from the Shelley genesis: ``PraosConfig`` of the era's ``PraosParams``
+      (Cardano/Node.hs:627-641), or for a TPraos era ``TPraosConfig`` of
+      ``mkTPraosParams`` (Node.hs:618-623), with no initial nonce
+      (``NeutralNonce``: only the Byron to Shelley ``ChainDepState``
+      translation reads it, never ``forgeShelleyBlock``); the block configs
+      are Node.hs:647-777; ``protocol_version`` is the node's
+      ``cardanoProtocolVersion`` (``ProtVer 11 6``), which also gives
+      ``MaxMajorProtVer`` (Node.hs:588);
     * a ``TickedShelleyLedgerState`` holding only the tip at
       ``bc_prev_point`` (``ShelleyTip prev.slot (bc_block_no - 1) prev.hash``,
       ``Origin`` at genesis): ``forgeShelleyBlock`` reads only its
       ``getTipHash`` (Forge.hs:81-86), and ``forge`` takes the ledger state at
       ``bcPrevPoint`` (NodeKernel/Forge.hs:91-127);
     * ``fbTxs``: all of ``mempool_txs`` (transaction bytes, split by
-      ``AlonzoSegWitTx.from_tx_bytes``); there is no size selection here.
+      ``SegWitTx.from_tx_bytes`` or ``AlonzoSegWitTx.from_tx_bytes``); there
+      is no size selection here.
 
     Raises:
-        NotImplementedError: a TPraos era (m7.8.8b).
+        TypeError: a TPraos era with a leader proof that is not a
+            ``TPraosIsLeader``. A caller-contract guard only: the forge loop
+            never gets here in a TPraos era, since its ledger view and tick
+            raise ``NotImplementedError`` for a pre-Babbage state first
+            (``hardfork/combinator/protocol.py`` ``_complete_consensus_config``
+            and ``ledger.py``; ``node/forge_loop.py`` logs "No leadership check
+            at slot N (not ported)" and skips the slot) until M7.3.18 wires the
+            TPraos tick, ledger view and leader check.
         RuntimeError: ``HotKey.getOCert`` / ``HotKey.sign`` on a poisoned key
             (``"trying to read OpCert for poisoned key"``); the forge loop never
             gets here then, since ``updateForgeState`` failed first.
         AssertionError: the block fails ``verifyBlockIntegrity`` (Forge.hs:65-67).
     """
     era = _shelley_based(era)
-    if era in TPRAOS_ERAS:
-        raise NotImplementedError(_TPRAOS_PENDING)
+    if era in TPRAOS_ERAS and not isinstance(is_leader, TPraosIsLeader):
+        # Unreachable in Haskell (IsLeader (TPraos c) is a type), and from the
+        # forge loop too: in a TPraos era its hard fork ledger view and tick
+        # raise NotImplementedError before any leader check (M7.3.18 wires
+        # them). A guard for direct callers only.
+        raise TypeError(
+            f"forge_block: a {era_name(int(era))} block needs a TPraosIsLeader proof, got "
+            f"{type(is_leader).__name__} (the TPraos leader check is m7.3.18's)"
+        )
     g = shelley_genesis
-    cfg = TopLevelConfig(
-        # forgeShelleyBlock reads no EpochInfo.
-        protocol=PraosConfig(
+    max_major_pv = MaxMajorProtVer(protocol_version.major)
+    # forgeShelleyBlock reads no EpochInfo.
+    protocol: PraosConfig | TPraosConfig
+    if era in TPRAOS_ERAS:
+        protocol = TPraosConfig(
+            tpraos_params=mk_tpraos_params(max_major_pv, NEUTRAL_NONCE, g),
+            tpraos_epoch_info=dummy_epoch_info(),
+        )
+    else:
+        protocol = PraosConfig(
             praos_params=mk_praos_params(
                 era,
                 slots_per_kes_period=g.sg_slots_per_kes_period,
                 active_slots_coeff=g.sg_active_slot_coeff,
                 security_param=g.sg_security_param,
                 max_kes_evolutions=g.sg_max_kes_evolutions,
-                max_major_pv=MaxMajorProtVer(protocol_version.major),
+                max_major_pv=max_major_pv,
             ),
             praos_epoch_info=dummy_epoch_info(),
-        ),
+        )
+    cfg = TopLevelConfig(
+        protocol=protocol,
         ledger=None,
         block=mk_shelley_block_config(
             protocol_version, g, is_before_conway=era < CardanoEra.CONWAY

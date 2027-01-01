@@ -1,0 +1,156 @@
+cabal-version: 3.0
+name: genesis-traces
+version: 0.1.0.0
+synopsis: Runs Haskell's own Genesis components and tests and writes JSONL vectors (cardano-node 11.2.4)
+description:
+  M7.0.16 (VNODE-801). Runs, on JSON inputs or on inputs drawn by
+  Haskell's own test generators with fixed seeds, the Genesis code of
+  ouroboros-consensus 5.5.0.0, ouroboros-network 2.1.1.0 and
+  cardano-diffusion 1.4.1.0 (the cardano-node 11.2.4 build plan): the
+  Genesis configuration (mkGenesisConfig over cardano-node's own
+  LowLevelGenesisOptions parser), the leaky bucket, the GSM under IOSim,
+  the GDD's pure functions, the trusted-state rule
+  (outboundConnectionsState, readAssociationMode), the Genesis block-fetch
+  decision (fetchDecisionsGenesisM), the upstream peer-simulator
+  scenarios (the Genesis TestSuite, which also yields the CSJ events) and
+  the ChainSync jumping governor's hooks on scripted client calls.
+  A test oracle for vibe-node, not node code. See ../README.md,
+  "Genesis traces", and tests/conformance/vectors/genesis/README.md.
+
+license: AGPL-3.0-only
+author: vibe-node contributors
+build-type: Simple
+
+executable genesis-traces
+  -- upstream/ is filled by vendor_upstream.sh (this directory, run by the
+  -- Dockerfile) from the ouroboros-consensus 5.5.0.0 tarball the library is
+  -- built from; it is not in the repository. consensus-test/ holds the whole
+  -- module set of the consensus-diffusion-test suite
+  -- (ouroboros-consensus.cabal:1420-1475), infra-test/ the leaky bucket's
+  -- tests (ouroboros-consensus.cabal:874-891).
+  hs-source-dirs: app, upstream/consensus-test, upstream/infra-test
+  main-is: Main.hs
+  -- The exporter's own modules, then consensus-diffusion-test's modules
+  -- (ouroboros-consensus.cabal:1426-1475, in the stanza's order), then
+  -- consensus-infra-test's leaky bucket tests (:886).
+  other-modules:
+    GenesisTraces.Common
+    GenesisTraces.Config
+    GenesisTraces.Csj
+    GenesisTraces.FetchGenesis
+    GenesisTraces.Gdd
+    GenesisTraces.Gsm
+    GenesisTraces.LeakyBucket
+    GenesisTraces.Outbound
+    GenesisTraces.PeerSim
+    Test.Consensus.BlockTree
+    Test.Consensus.BlockTree.Tests
+    Test.Consensus.DBLock
+    Test.Consensus.Genesis.Setup
+    Test.Consensus.Genesis.Setup.Classifiers
+    Test.Consensus.Genesis.Setup.GenChains
+    Test.Consensus.Genesis.Tests
+    Test.Consensus.Genesis.Tests.CSJ
+    Test.Consensus.Genesis.Tests.DensityDisconnect
+    Test.Consensus.Genesis.Tests.LoE
+    Test.Consensus.Genesis.Tests.LoE.CaughtUp
+    Test.Consensus.Genesis.Tests.LongRangeAttack
+    Test.Consensus.Genesis.Tests.LoP
+    Test.Consensus.Genesis.Tests.Uniform
+    Test.Consensus.Genesis.TestSuite
+    Test.Consensus.Genesis.TestSuite.SmallKey
+    Test.Consensus.Genesis.TestSuite.SmallKey.Tests
+    Test.Consensus.GSM
+    Test.Consensus.HardFork.Combinator
+    Test.Consensus.HardFork.Combinator.A
+    Test.Consensus.HardFork.Combinator.B
+    Test.Consensus.Network.AnchoredFragment.Extras
+    Test.Consensus.PeerSimulator.BlockFetch
+    Test.Consensus.PeerSimulator.ChainSync
+    Test.Consensus.PeerSimulator.Config
+    Test.Consensus.PeerSimulator.CSJInvariants
+    Test.Consensus.PeerSimulator.Handlers
+    Test.Consensus.PeerSimulator.NodeLifecycle
+    Test.Consensus.PeerSimulator.Resources
+    Test.Consensus.PeerSimulator.Run
+    Test.Consensus.PeerSimulator.ScheduledBlockFetchServer
+    Test.Consensus.PeerSimulator.ScheduledChainSyncServer
+    Test.Consensus.PeerSimulator.ScheduledServer
+    Test.Consensus.PeerSimulator.StateDiagram
+    Test.Consensus.PeerSimulator.StateView
+    Test.Consensus.PeerSimulator.Tests
+    Test.Consensus.PeerSimulator.Tests.LinkedThreads
+    Test.Consensus.PeerSimulator.Tests.Rollback
+    Test.Consensus.PeerSimulator.Tests.Timeouts
+    Test.Consensus.PeerSimulator.Trace
+    Test.Consensus.PointSchedule
+    Test.Consensus.PointSchedule.NodeState
+    Test.Consensus.PointSchedule.Peers
+    Test.Consensus.PointSchedule.Shrinking
+    Test.Consensus.PointSchedule.Shrinking.Tests
+    Test.Consensus.PointSchedule.SinglePeer
+    Test.Consensus.PointSchedule.SinglePeer.Indices
+    Test.Consensus.PointSchedule.Tests
+    Test.Util.PartialAccessors
+    Test.Util.TersePrinting
+    Test.Ouroboros.Consensus.Util.LeakyBucket.Tests
+
+  -- The test suites' own settings (ouroboros-consensus.cabal, common-test):
+  -- Haskell2010, -threaded, -rtsopts. Warnings are not errors.
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat -threaded -rtsopts "-with-rtsopts=-N1"
+  -- Versions are pinned by ../cabal.project.freeze (the project file imports
+  -- it); quickcheck-dynamic by genesis-traces.project. The list is the union
+  -- of consensus-diffusion-test's build-depends
+  -- (ouroboros-consensus.cabal:1477-1524) and consensus-infra-test's
+  -- (:893-905), plus what the exporter itself uses (aeson, cardano-diffusion,
+  -- ouroboros-network's framework for Provenance).
+  build-depends:
+    aeson,
+    base,
+    binary,
+    bytestring,
+    cardano-binary,
+    cardano-crypto-class:cardano-crypto-class,
+    cardano-diffusion:{api, cardano-diffusion},
+    cardano-ledger-core,
+    cardano-protocol,
+    cardano-slotting:{cardano-slotting, testlib},
+    cardano-strict-containers,
+    cborg,
+    containers,
+    contra-tracer,
+    directory,
+    fs-api,
+    fs-sim,
+    hashable,
+    io-classes:{io-classes, si-timers, strict-stm},
+    io-sim,
+    measures,
+    mempack,
+    monoidal-containers ^>=0.6,
+    mtl,
+    nothunks,
+    ouroboros-consensus:{diffusion, ouroboros-consensus, protocol, unstable-consensus-testlib, unstable-diffusion-testlib},
+    ouroboros-network:{api, api-tests-lib, framework, ouroboros-network, protocols},
+    pretty,
+    QuickCheck,
+    quickcheck-dynamic ^>=4,
+    quiet,
+    random,
+    reflection,
+    resource-registry,
+    serialise,
+    sop-core,
+    sop-extras,
+    strict-checked-vars,
+    strict-sop-core,
+    tasty,
+    tasty-hunit,
+    tasty-quickcheck,
+    temporary,
+    text,
+    time,
+    tree-diff,
+    typed-protocols,
+    vector,

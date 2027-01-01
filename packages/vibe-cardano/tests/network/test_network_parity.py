@@ -3,10 +3,12 @@
 Covers the key protocol correctness areas tested in the Haskell ouroboros-network
 test suite that were missing from our existing test files:
 
-- Handshake: version negotiation, magic mismatch rejection, refuse handling,
-  server-side N2N and N2C handshake, timeout behavior
+- Handshake: refuse-reason codec round trips (negotiation, the server and the
+  client are the bearer handshake's, tested in n2n/test_n2n_handshake_golden.py
+  and n2n/test_n2n_handshake_on_bearer.py)
 - Chain-sync: MsgFindIntersect with various point sets, MsgRequestNext flow,
-  rollback handling, AwaitReply semantics, intersect not found
+  rollback handling, AwaitReply semantics, intersect not found, and the
+  node's client paired directly with the node's server
 - Block-fetch: MsgRequestRange with valid/invalid ranges, batch streaming,
   MsgNoBlocks, multiple sequential batches
 - Tx-submission: MsgReplyTxIds flow, MsgRequestTxs/MsgReplyTxs round-trip,
@@ -33,6 +35,8 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from vibe.cardano.network.block import HeaderFields
+
 # -- Block-fetch imports --
 from vibe.cardano.network.blockfetch_protocol import (
     BLOCK_FETCH_SIZE_LIMITS,
@@ -56,7 +60,6 @@ from vibe.cardano.network.chainsync import (
     Tip,
 )
 from vibe.cardano.network.chainsync_protocol import (
-    ChainSyncClient,
     ChainSyncCodec,
     ChainSyncProtocol,
     ChainSyncState,
@@ -72,33 +75,11 @@ from vibe.cardano.network.chainsync_protocol import (
 
 # -- Handshake imports --
 from vibe.cardano.network.handshake.codec import (
-    MAINNET_NETWORK_MAGIC,
-    N2N_V14,
-    N2N_V15,
-    PREPROD_NETWORK_MAGIC,
-    MsgAcceptVersion,
-    MsgProposeVersions,
     MsgRefuse,
-    NodeToNodeVersionData,
-    PeerSharing,
     RefuseReasonRefused,
     RefuseReasonVersionMismatch,
-    build_version_table,
     decode_handshake_response,
-    encode_propose_versions,
     encode_refuse,
-)
-from vibe.cardano.network.handshake_protocol import (
-    HandshakeProtocol,
-    HandshakeRefusedError,
-    HandshakeState,
-    HandshakeTimeoutError,
-    MsgAcceptVersionMsg,
-    MsgProposeVersionsMsg,
-    MsgRefuseMsg,
-    negotiate_version,
-    run_handshake_client,
-    run_handshake_server,
 )
 
 # -- Keep-alive imports --
@@ -131,6 +112,7 @@ from vibe.cardano.network.txsubmission.codec import (
     TxSubmissionProtocol,
     TxSubmissionState,
 )
+from vibe.cardano.testing.fakes.chainsync_header_checks import UnvalidatedHeaderChecks
 from vibe.core.protocols import Agency
 from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.runner import ProtocolRunner
@@ -183,155 +165,6 @@ def _tip(slot: int) -> Tip:
 # =========================================================================
 
 
-class TestHandshakeVersionNegotiation:
-    """Test pure version negotiation logic.
-
-    Haskell ref: pureHandshake in Ouroboros.Network.Protocol.Handshake.Direct
-    """
-
-    def test_negotiate_picks_highest_common_version(self) -> None:
-        """When both sides support V14 and V15, the highest (V15) is selected."""
-        client = build_version_table(MAINNET_NETWORK_MAGIC)
-        server = build_version_table(MAINNET_NETWORK_MAGIC)
-        result = negotiate_version(client, server)
-        assert result is not None
-        assert result.version_number == N2N_V15
-
-    def test_negotiate_single_common_version(self) -> None:
-        """When only V14 is common, V14 is selected."""
-        vd = NodeToNodeVersionData(network_magic=MAINNET_NETWORK_MAGIC)
-        client = {N2N_V14: vd}
-        server = {N2N_V14: vd, N2N_V15: vd}
-        result = negotiate_version(client, server)
-        assert result is not None
-        assert result.version_number == N2N_V14
-
-    def test_negotiate_no_common_version(self) -> None:
-        """When no versions overlap, negotiation returns None."""
-        vd = NodeToNodeVersionData(network_magic=MAINNET_NETWORK_MAGIC)
-        client = {N2N_V14: vd}
-        server = {N2N_V15: vd}
-        result = negotiate_version(client, server)
-        assert result is None
-
-    def test_negotiate_magic_mismatch_rejects(self) -> None:
-        """When network magic differs, negotiation fails even with common versions.
-
-        Haskell ref: acceptVersion checks network magic equality.
-        """
-        client = build_version_table(MAINNET_NETWORK_MAGIC)
-        server = build_version_table(PREPROD_NETWORK_MAGIC)
-        result = negotiate_version(client, server)
-        assert result is None
-
-    def test_negotiate_merges_diffusion_mode(self) -> None:
-        """Merged version data ORs initiator_only_diffusion_mode from both sides.
-
-        Haskell ref: nodeToNodeVersionDataCodec merge logic.
-        """
-        client_vd = NodeToNodeVersionData(
-            network_magic=MAINNET_NETWORK_MAGIC,
-            initiator_only_diffusion_mode=True,
-        )
-        server_vd = NodeToNodeVersionData(
-            network_magic=MAINNET_NETWORK_MAGIC,
-            initiator_only_diffusion_mode=False,
-        )
-        client = {N2N_V15: client_vd}
-        server = {N2N_V15: server_vd}
-        result = negotiate_version(client, server)
-        assert result is not None
-        # OR of True and False = True
-        assert result.version_data.initiator_only_diffusion_mode is True
-
-    def test_negotiate_uses_server_peer_sharing(self) -> None:
-        """Merged version data uses server's peer_sharing preference."""
-        client_vd = NodeToNodeVersionData(
-            network_magic=MAINNET_NETWORK_MAGIC,
-            peer_sharing=PeerSharing.ENABLED,
-        )
-        server_vd = NodeToNodeVersionData(
-            network_magic=MAINNET_NETWORK_MAGIC,
-            peer_sharing=PeerSharing.DISABLED,
-        )
-        client = {N2N_V15: client_vd}
-        server = {N2N_V15: server_vd}
-        result = negotiate_version(client, server)
-        assert result is not None
-        assert result.version_data.peer_sharing == PeerSharing.DISABLED
-
-    def test_negotiate_uses_client_query(self) -> None:
-        """Merged version data uses client's query flag."""
-        client_vd = NodeToNodeVersionData(network_magic=MAINNET_NETWORK_MAGIC, query=True)
-        server_vd = NodeToNodeVersionData(network_magic=MAINNET_NETWORK_MAGIC, query=False)
-        client = {N2N_V15: client_vd}
-        server = {N2N_V15: server_vd}
-        result = negotiate_version(client, server)
-        assert result is not None
-        assert result.version_data.query is True
-
-
-class TestHandshakeProtocolFSM:
-    """Test the handshake protocol state machine definition.
-
-    Haskell ref: instance Protocol Handshake
-    """
-
-    def setup_method(self) -> None:
-        self.proto = HandshakeProtocol()
-
-    def test_initial_state(self) -> None:
-        assert self.proto.initial_state() == HandshakeState.StPropose
-
-    def test_agency_propose(self) -> None:
-        assert self.proto.agency(HandshakeState.StPropose) == Agency.Client
-
-    def test_agency_confirm(self) -> None:
-        assert self.proto.agency(HandshakeState.StConfirm) == Agency.Server
-
-    def test_agency_done(self) -> None:
-        assert self.proto.agency(HandshakeState.StDone) == Agency.Nobody
-
-    def test_valid_messages_propose(self) -> None:
-        msgs = self.proto.valid_messages(HandshakeState.StPropose)
-        assert MsgProposeVersionsMsg in msgs
-        assert len(msgs) == 1
-
-    def test_valid_messages_confirm(self) -> None:
-        msgs = self.proto.valid_messages(HandshakeState.StConfirm)
-        assert MsgAcceptVersionMsg in msgs
-        assert MsgRefuseMsg in msgs
-        assert len(msgs) == 2
-
-    def test_valid_messages_done_is_empty(self) -> None:
-        msgs = self.proto.valid_messages(HandshakeState.StDone)
-        assert len(msgs) == 0
-
-    def test_propose_to_confirm_transition(self) -> None:
-        """MsgProposeVersions transitions StPropose -> StConfirm."""
-        vt = build_version_table(MAINNET_NETWORK_MAGIC)
-        msg = MsgProposeVersionsMsg(MsgProposeVersions(version_table=vt))
-        assert msg.from_state == HandshakeState.StPropose
-        assert msg.to_state == HandshakeState.StConfirm
-
-    def test_accept_to_done_transition(self) -> None:
-        """MsgAcceptVersion transitions StConfirm -> StDone."""
-        accept = MsgAcceptVersion(
-            version_number=N2N_V15,
-            version_data=NodeToNodeVersionData(network_magic=MAINNET_NETWORK_MAGIC),
-        )
-        msg = MsgAcceptVersionMsg(accept)
-        assert msg.from_state == HandshakeState.StConfirm
-        assert msg.to_state == HandshakeState.StDone
-
-    def test_refuse_to_done_transition(self) -> None:
-        """MsgRefuse transitions StConfirm -> StDone."""
-        refuse = MsgRefuse(reason=RefuseReasonVersionMismatch(versions=[14, 15]))
-        msg = MsgRefuseMsg(refuse)
-        assert msg.from_state == HandshakeState.StConfirm
-        assert msg.to_state == HandshakeState.StDone
-
-
 class TestHandshakeRefuseReasons:
     """Test encoding/decoding of all refuse reason variants.
 
@@ -364,93 +197,6 @@ class TestHandshakeRefuseReasons:
         assert isinstance(decoded.reason, RefuseReasonRefused)
         assert decoded.reason.version_number == 14
         assert decoded.reason.message == "not today"
-
-
-class TestHandshakeServerN2N:
-    """Test the N2N handshake server (run_handshake_server).
-
-    Haskell ref: handshakeServerPeer in Ouroboros.Network.Protocol.Handshake.Server
-    """
-
-    @pytest.mark.asyncio
-    async def test_server_accepts_matching_magic(self) -> None:
-        """Server accepts when client proposes matching network magic."""
-        mock = MockChannel()
-        client_versions = build_version_table(MAINNET_NETWORK_MAGIC)
-        proposal_bytes = encode_propose_versions(client_versions)
-
-        async def feed_proposal() -> None:
-            await mock.server_side.send(proposal_bytes)
-
-        asyncio.create_task(feed_proposal())
-        result = await run_handshake_server(mock.client_side, MAINNET_NETWORK_MAGIC, timeout=5.0)
-        assert result.version_number == N2N_V15
-        assert result.version_data.network_magic == MAINNET_NETWORK_MAGIC
-
-    @pytest.mark.asyncio
-    async def test_server_refuses_mismatched_magic(self) -> None:
-        """Server refuses when client proposes a different network magic."""
-        mock = MockChannel()
-        client_versions = build_version_table(PREPROD_NETWORK_MAGIC)
-        proposal_bytes = encode_propose_versions(client_versions)
-
-        async def feed_proposal() -> None:
-            await mock.server_side.send(proposal_bytes)
-
-        asyncio.create_task(feed_proposal())
-        with pytest.raises(HandshakeRefusedError):
-            await run_handshake_server(mock.client_side, MAINNET_NETWORK_MAGIC, timeout=5.0)
-
-
-class TestHandshakeClientServer:
-    """End-to-end handshake: client and server via direct pairing.
-
-    Haskell ref: prop_direct for Handshake protocol
-    """
-
-    @pytest.mark.asyncio
-    async def test_client_server_happy_path(self) -> None:
-        """Client and server negotiate successfully over connected channels."""
-        mock = MockChannel()
-
-        async def run_client() -> MsgAcceptVersion:
-            return await run_handshake_client(mock.client_side, MAINNET_NETWORK_MAGIC, timeout=5.0)
-
-        async def run_server() -> MsgAcceptVersion:
-            return await run_handshake_server(mock.server_side, MAINNET_NETWORK_MAGIC, timeout=5.0)
-
-        client_result, server_result = await asyncio.gather(run_client(), run_server())
-        assert client_result.version_number == server_result.version_number
-        assert client_result.version_number == N2N_V15
-
-    @pytest.mark.asyncio
-    async def test_client_server_magic_mismatch(self) -> None:
-        """Client and server with different magic: client gets refusal."""
-        mock = MockChannel()
-
-        async def run_client() -> MsgAcceptVersion:
-            return await run_handshake_client(mock.client_side, PREPROD_NETWORK_MAGIC, timeout=5.0)
-
-        async def run_server() -> None:
-            with pytest.raises(HandshakeRefusedError):
-                await run_handshake_server(mock.server_side, MAINNET_NETWORK_MAGIC, timeout=5.0)
-
-        with pytest.raises(HandshakeRefusedError):
-            await asyncio.gather(run_client(), run_server())
-
-
-class TestHandshakeTimeout:
-    """Test handshake timeout behavior.
-
-    Haskell ref: the handshake miniprotocol has a spec-mandated 10s timeout.
-    """
-
-    @pytest.mark.asyncio
-    async def test_client_timeout_on_no_response(self) -> None:
-        """Client raises HandshakeTimeoutError if server never responds."""
-        mock = MockChannel()
-        with pytest.raises(HandshakeTimeoutError):
-            await run_handshake_client(mock.client_side, MAINNET_NETWORK_MAGIC, timeout=0.1)
 
 
 # =========================================================================
@@ -692,98 +438,205 @@ class TestChainSyncStateTransitions:
         assert state == ChainSyncState.StDone
 
 
-class TestChainSyncDirectPairing:
-    """Direct client-server chain-sync pairing.
+@dataclass(frozen=True, slots=True)
+class _PairHdr:
+    """A header ``[slot, block_no, hash]`` for the direct pairing."""
 
-    Haskell ref: prop_direct for ChainSync protocol
+    slot: int
+    block_no: int
+    hash: bytes
+
+    def get_header_fields(self) -> HeaderFields:
+        return HeaderFields(slot=self.slot, block_no=self.block_no, hash=self.hash)
+
+    @property
+    def point(self) -> Point:
+        return Point(slot=self.slot, hash=self.hash)
+
+
+def _pair_chain(n: int, fork: str) -> list[_PairHdr]:
+    return [
+        _PairHdr(slot=2 * i + 1, block_no=i, hash=f"{fork}:{i}".encode().ljust(32, b"\0"))
+        for i in range(n)
+    ]
+
+
+def _encode_pair_hdr(h: _PairHdr) -> bytes:
+    import cbor2
+
+    return cbor2.dumps([h.slot, h.block_no, h.hash])
+
+
+def _read_pair_hdr(d) -> _PairHdr:
+    d.decode_list_len_of(3)
+    return _PairHdr(d.decode_word64(), d.decode_word64(), d.decode_bytes())
+
+
+def _pair_tip(c: list[_PairHdr]) -> Tip:
+    return (
+        Tip(point=c[-1].point, block_number=c[-1].block_no)
+        if c
+        else Tip(point=ORIGIN, block_number=0)
+    )
+
+
+class _ChainFollower:
+    """A ChainDB follower over a fixed chain (``ChainDB.Impl.Follower`` semantics for
+    a chain that never changes): ``followerForward`` finds the first offered point
+    on the chain; ``followerInstruction`` rolls forward one header at a time and
+    is ``Nothing`` at the tip, where the blocking read waits for ever.
+    """
+
+    def __init__(self, chain: list[_PairHdr]) -> None:
+        self.chain = chain
+        self.at = 0
+        self.closed = False
+
+    async def follower_forward(self, points):
+        for p in points:
+            if p == ORIGIN:
+                self.at = 0
+                return p
+            for i, h in enumerate(self.chain):
+                if h.point == p:
+                    self.at = i + 1
+                    return p
+        return None
+
+    async def follower_instruction(self):
+        from vibe.cardano.network.block import AddBlock
+        from vibe.cardano.storage.chain_db.api import WithPoint
+
+        if self.at >= len(self.chain):
+            return None
+        h = self.chain[self.at]
+        self.at += 1
+        return AddBlock(WithPoint(without_point=h, point=h.point))
+
+    async def follower_instruction_blocking(self):
+        await asyncio.Event().wait()
+
+    async def follower_close(self) -> None:
+        self.closed = True
+
+
+def _pair_view(ours: list[_PairHdr], k: int):
+    """The client's ``ChainDbView`` over our selection ``ours``: its last ``k``
+    headers and their header states (``getCurrentChain``, ``getHeaderStateHistory``).
+    """
+    from vibe.cardano.consensus.header_validation import (
+        AnnTip,
+        HeaderState,
+        HeaderStateHistory,
+        HeaderStateWithTime,
+    )
+    from vibe.cardano.network import chainsync_client as csc
+    from vibe.cardano.network.anchored_fragment import (
+        ANCHOR_GENESIS,
+        AnchoredFragment,
+        anchor_from_block,
+    )
+
+    keep = ours[-k:]
+    before = ours[: len(ours) - len(keep)]
+    anchor = anchor_from_block(before[-1]) if before else ANCHOR_GENESIS
+
+    def state(h: _PairHdr | None) -> HeaderStateWithTime:
+        tip = ORIGIN if h is None else AnnTip(h.slot, h.block_no, h.hash)
+        return HeaderStateWithTime(HeaderState(tip, None), 0)
+
+    return csc.ChainDbView(
+        get_current_chain=lambda: AnchoredFragment.from_oldest_first(anchor, keep),
+        get_header_state_history=lambda: HeaderStateHistory(
+            state(before[-1] if before else None), tuple(state(h) for h in keep)
+        ),
+    )
+
+
+async def _direct(ours: list[_PairHdr], theirs: list[_PairHdr], k: int, stop_at: int):
+    """``prop_direct``: the consensus chain-sync client (``chainSyncClient``) and
+    the node's chain-sync server (``chainSyncServerForFollower``) over one channel
+    pair. The client terminates once its candidate holds ``stop_at`` headers.
+
+    Returns the client's result, its last candidate, and the server's follower.
+    """
+    from vibe.cardano.network import chainsync_client as csc
+    from vibe.cardano.network.chainsync_codec import codec_chain_sync
+    from vibe.cardano.network.chainsync_server import chain_sync_server_for_follower
+
+    mock = MockChannel()
+    flr = _ChainFollower(theirs)
+    server_runner = ProtocolRunner(
+        role=PeerRole.Responder,
+        protocol=ChainSyncProtocol(),
+        codec=codec_chain_sync(_encode_pair_hdr, _read_pair_hdr, role=PeerRole.Responder),
+        channel=mock.server_side,
+    )
+    candidates: list = []
+
+    def control() -> csc.ControlMessage:
+        if candidates and len(candidates[-1]) >= stop_at:
+            return csc.ControlMessage.TERMINATE
+        return csc.ControlMessage.CONTINUE
+
+    cfg = csc.ConfigEnv(
+        security_param=k,
+        chain_db_view=_pair_view(ours, k),
+        header_checks=UnvalidatedHeaderChecks(),
+        read_header=_read_pair_hdr,
+    )
+    dyn = csc.DynamicEnv(
+        set_candidate=candidates.append,
+        set_latest_slot=lambda _s: None,
+        control_message=control,
+    )
+    result, _ = await asyncio.wait_for(
+        asyncio.gather(
+            csc.chain_sync_client(cfg, dyn, mock.client_side),
+            chain_sync_server_for_follower(server_runner, lambda: _pair_tip(theirs), flr),
+        ),
+        10,
+    )
+    return result, (candidates[-1] if candidates else None), flr
+
+
+class TestChainSyncDirectPairing:
+    """Direct client-server chain-sync pairing: the node's client against the node's server.
+
+    Haskell ref: ``propChainSyncDirectIO`` (ouroboros-network
+    ``ouroboros-network/protocols/tests-lib/Ouroboros/Network/Protocol/ChainSync/Test.hs:162-165``), here with
+    consensus's ``chainSyncClient`` (``MiniProtocol/ChainSync/Client.hs``) on one end
+    and ``chainSyncServerForFollower`` (``MiniProtocol/ChainSync/Server.hs:99-166``)
+    on the other.
     """
 
     @pytest.mark.asyncio
     async def test_find_intersect_then_sync(self) -> None:
-        """Client finds intersection then syncs 3 blocks."""
-        mock = MockChannel()
-        protocol = ChainSyncProtocol()
-        codec = ChainSyncCodec()
+        """From genesis, the client finds the intersection at Origin and its
+        candidate becomes the server's 3 headers; it then ends with ``MsgDone``.
+        """
+        from vibe.cardano.network import chainsync_client as csc
 
-        async def run_client() -> list[bytes]:
-            runner = ProtocolRunner(
-                role=PeerRole.Initiator,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.client_side,
-            )
-            client = ChainSyncClient(runner)
-            point, tip = await client.find_intersection([_point(0)])
-            assert point is not None
-
-            headers: list[bytes] = []
-            for _ in range(3):
-                resp = await client.request_next()
-                assert isinstance(resp, CsMsgRollForward)
-                headers.append(resp.header)
-            await client.done()
-            return headers
-
-        async def run_server() -> None:
-            runner = ProtocolRunner(
-                role=PeerRole.Responder,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.server_side,
-            )
-            # Receive FindIntersect
-            msg = await runner.recv_message()
-            assert isinstance(msg, CsMsgFindIntersect)
-            await runner.send_message(CsMsgIntersectFound(point=_point(0), tip=_tip(3)))
-            # Serve 3 blocks
-            for i in range(1, 4):
-                msg = await runner.recv_message()
-                assert isinstance(msg, CsMsgRequestNext)
-                await runner.send_message(
-                    CsMsgRollForward(header=f"block-{i}".encode(), tip=_tip(i))
-                )
-            # Receive Done
-            msg = await runner.recv_message()
-            assert isinstance(msg, CsMsgDone)
-
-        headers, _ = await asyncio.gather(run_client(), run_server())
-        assert headers == [b"block-1", b"block-2", b"block-3"]
+        theirs = _pair_chain(3, "a")
+        result, candidate, _ = await _direct([], theirs, k=4, stop_at=3)
+        assert isinstance(result, csc.AskedToTerminate)
+        assert [h.hwt_header for h in candidate.to_oldest_first()] == theirs
 
     @pytest.mark.asyncio
-    async def test_intersect_not_found_recoverable(self) -> None:
-        """Client handles IntersectNotFound without crashing."""
-        mock = MockChannel()
-        protocol = ChainSyncProtocol()
-        codec = ChainSyncCodec()
+    async def test_intersect_not_found_ends_the_client(self) -> None:
+        """Our chain is past ``k`` on another fork, so no offered point is on the
+        server's chain: ``MsgIntersectNotFound``, and the client ends with
+        ``ForkTooDeep`` after ``MsgDone`` (``chainSyncClient``,
+        vendor/ouroboros-consensus/ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:856-876).
+        """
+        from vibe.cardano.network import chainsync_client as csc
 
-        async def run_client() -> tuple[PointOrOrigin | None, Tip]:
-            runner = ProtocolRunner(
-                role=PeerRole.Initiator,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.client_side,
-            )
-            client = ChainSyncClient(runner)
-            result = await client.find_intersection([_point(999)])
-            await client.done()
-            return result
-
-        async def run_server() -> None:
-            runner = ProtocolRunner(
-                role=PeerRole.Responder,
-                protocol=protocol,
-                codec=codec,
-                channel=mock.server_side,
-            )
-            msg = await runner.recv_message()
-            assert isinstance(msg, CsMsgFindIntersect)
-            await runner.send_message(CsMsgIntersectNotFound(tip=_tip(50)))
-            msg = await runner.recv_message()
-            assert isinstance(msg, CsMsgDone)
-
-        (point, tip), _ = await asyncio.gather(run_client(), run_server())
-        assert point is None
-        assert tip.block_number == 50
+        ours = _pair_chain(3, "x")
+        theirs = _pair_chain(5, "a")
+        result, candidate, _ = await _direct(ours, theirs, k=2, stop_at=99)
+        assert isinstance(result, csc.ForkTooDeep)
+        assert result.their_tip == _pair_tip(theirs)
+        assert candidate is None
 
 
 # =========================================================================
@@ -1234,11 +1087,6 @@ class TestTerminalStateInvariants:
     Haskell ref: NobodyHasAgency type family in each Protocol instance.
     """
 
-    def test_handshake_done_is_terminal(self) -> None:
-        proto = HandshakeProtocol()
-        assert proto.agency(HandshakeState.StDone) == Agency.Nobody
-        assert len(proto.valid_messages(HandshakeState.StDone)) == 0
-
     def test_chainsync_done_is_terminal(self) -> None:
         proto = ChainSyncProtocol()
         assert proto.agency(ChainSyncState.StDone) == Agency.Nobody
@@ -1321,34 +1169,3 @@ class TestHypothesisBlockFetch:
         assert isinstance(decoded, BfMsgRequestRange)
         assert decoded.point_from.slot == slot_from
         assert decoded.point_to.slot == slot_to
-
-
-class TestHypothesisHandshake:
-    """Property-based tests for handshake version negotiation."""
-
-    @given(
-        magic=st.integers(min_value=0, max_value=0xFFFFFFFF),
-    )
-    @settings(max_examples=50)
-    def test_negotiate_same_magic_succeeds(self, magic: int) -> None:
-        """Negotiation always succeeds when both sides use the same magic."""
-        client = build_version_table(magic)
-        server = build_version_table(magic)
-        result = negotiate_version(client, server)
-        assert result is not None
-        assert result.version_data.network_magic == magic
-
-    @given(
-        magic_a=st.integers(min_value=0, max_value=0xFFFFFFFF),
-        magic_b=st.integers(min_value=0, max_value=0xFFFFFFFF),
-    )
-    @settings(max_examples=50)
-    def test_negotiate_different_magic_fails(self, magic_a: int, magic_b: int) -> None:
-        """Negotiation fails when magics differ (assuming they are different)."""
-        from hypothesis import assume
-
-        assume(magic_a != magic_b)
-        client = build_version_table(magic_a)
-        server = build_version_table(magic_b)
-        result = negotiate_version(client, server)
-        assert result is None

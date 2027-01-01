@@ -146,10 +146,39 @@ INPUTS: Mapping[str, str] = {
         "the published preprod configuration and genesis files: input the node reads, "
         "not Haskell output"
     ),
+    "tests/conformance/vectors/oracle-decode/edges/cases.jsonl.gz": (
+        "the decode-edge questions for the ledger oracle (M7.0.8c): transactions and "
+        "blocks vibe's generator built from the committed corpus and the vendored "
+        "goldens, not Haskell output; answers.jsonl.gz and meta.json, written by the "
+        "freeze, are the evidence"
+    ),
+    "tests/conformance/vectors/oracle-decode/edges/manifest.json": (
+        "the decode-edge generator's manifest (M7.0.8c): seed, caps, counts and source "
+        "hashes of cases.jsonl.gz, not Haskell output"
+    ),
     "packages/vibe-cardano/tests/crypto/fixtures/cardano-cli/throwaway.kes.skey": (
         "the throwaway Sum6KES sign key: random key material the KES tests and the "
         "pinned cardano-cli read, which no build can re-derive (M7.1.2b; its "
         "verification key is tied by meta.json beside it)"
+    ),
+    "tests/conformance/vectors/ledger/v1v2-context/cases.jsonl": (
+        "M7.5.9d's PlutusV1/V2 context cases: transactions vibe-tools builds and signs "
+        "(v1v2_context_cases --write-inputs), the oracle's input, not Haskell output; "
+        "Haskell's answers go to answers.jsonl beside it, covered by meta.json"
+    ),
+    "tests/conformance/vectors/ledger/v1v2-context/inputs.meta.json": (
+        "the manifest of those inputs (seed, sources, the corpus pre-states they are "
+        "judged on); it names no image because no Haskell has answered yet"
+    ),
+    "tests/conformance/vectors/block/block-only-cases/blocks/": (
+        "M7.0.11g's re-signed blocks: vibe-built transactions in block 68 of the "
+        "re-signing chain, its header forged again by vibe.tools.conformance.resign; the "
+        "ledger oracle's input, not Haskell output (meta.json, once frozen, names the image "
+        "that judged them)"
+    ),
+    "tests/conformance/vectors/block/block-only-cases/manifest.json": (
+        "M7.0.11g's case list: what each block holds and the derived states' hashes, "
+        "with no expected answer"
     ),
 }
 """Path prefixes under the evidence roots that hold inputs, with the reason."""
@@ -276,6 +305,10 @@ README_PINS: Mapping[str, str] = {
     "sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit a5ebddd9; "
         "M7.0.11c's two-node capture)"
+    ),
+    "sha256:a7d8d3ec3bdee020dab6c6d16961e45d9e23c55a4be687f4459282f968c9fd8a": (
+        "infra/devnet/README.md, pinned vibe-devnet-init builds (amd64, commit 10288666; "
+        "M7.0.16b's frozen scheduled-injector runs, VNODE-802)"
     ),
     "sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1": (
         "infra/devnet/README.md, pinned vibe-devnet-init builds (arm64, tree of commit "

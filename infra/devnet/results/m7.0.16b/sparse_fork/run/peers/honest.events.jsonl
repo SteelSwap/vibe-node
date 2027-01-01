@@ -1,0 +1,194 @@
+{"host": "127.0.0.1", "kind": "listen", "port": 3101, "rt": null, "t": "2026-12-31T20:29:52.073Z"}
+{"conn": 1, "kind": "connect", "peer": "('127.0.0.1', 3103)", "rt": null, "t": "2026-12-31T20:29:52.482Z"}
+{"conn": 1, "kind": "handshake", "magic": 42, "t": "2026-12-31T20:29:52.483Z", "version": 16}
+{"conn": 1, "kind": "handshake_ok", "rt": 0.0, "t": "2026-12-31T20:29:52.483Z"}
+{"conn": 1, "kind": "tx_init", "t": "2026-12-31T20:29:52.484Z"}
+{"conn": 1, "found": -1, "kind": "intersect", "rt": 0.002, "t": "2026-12-31T20:29:52.484Z"}
+{"block_no": 0, "conn": 1, "hash": "09974a682b58177fd2668ee46ac8eafd2f7e517d5a038af7fe6f405c73b43170", "kind": "roll_forward", "rt": 0.007, "slot": 131, "t": "2026-12-31T20:29:52.489Z"}
+{"block_no": 1, "conn": 1, "hash": "752d96c7aba912ec04adc2b448f5ab146d5cf68e5f8e6afdc99bfac433d5f309", "kind": "roll_forward", "rt": 0.007, "slot": 158, "t": "2026-12-31T20:29:52.489Z"}
+{"block_no": 2, "conn": 1, "hash": "398096a11f92b852508110ce636b2415e14a2d22b8b5f965e31e568303e28e64", "kind": "roll_forward", "rt": 0.007, "slot": 172, "t": "2026-12-31T20:29:52.489Z"}
+{"block_no": 3, "conn": 1, "hash": "eae515539e591bc497febfcfbe9f5462aa97e64ea42eb06fa3da83781d6ee265", "kind": "roll_forward", "rt": 0.007, "slot": 187, "t": "2026-12-31T20:29:52.489Z"}
+{"block_no": 4, "conn": 1, "hash": "b48c24e36b7adce550d0c90069e1a6ce5df1450795b7ed3013e561072a5dcb83", "kind": "roll_forward", "rt": 0.007, "slot": 188, "t": "2026-12-31T20:29:52.489Z"}
+{"block_no": 5, "conn": 1, "hash": "8e3db670f71b4bfd984be3daf74de97475b10d134d1db5823085b4bf4b76c42c", "kind": "roll_forward", "rt": 0.007, "slot": 264, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 6, "conn": 1, "hash": "3e9ce63f7739f812aae1b4ad49e6088dc1e9074bd4c7ef0b1b0a08aa6c3dd582", "kind": "roll_forward", "rt": 0.007, "slot": 284, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 7, "conn": 1, "hash": "28322be09fa1a9f2a7a31091082f88f17c68dc2d1011d050052f12efcd2a7e2c", "kind": "roll_forward", "rt": 0.007, "slot": 329, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 8, "conn": 1, "hash": "fb8315de94f4c7fd3e7b00556a4eb16db427a01985f984ca9175519c261da63f", "kind": "roll_forward", "rt": 0.007, "slot": 348, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 9, "conn": 1, "hash": "ec85137171c0178ee9be3d6f28c4827e0ab5c249453319ee7450afda558f7268", "kind": "roll_forward", "rt": 0.007, "slot": 364, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 10, "conn": 1, "hash": "151dfbafe1b5db115761f7f35b0be6816d4a7c9d4b2bdea87a569986f9d379a7", "kind": "roll_forward", "rt": 0.007, "slot": 393, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 11, "conn": 1, "hash": "198c3ea4f8f9b242d91636460e2a121bf532b1b7b22ed4674ce48e316cb20700", "kind": "roll_forward", "rt": 0.007, "slot": 395, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 12, "conn": 1, "hash": "f5ccc5d795e8c7c7d9a2fdbfa6a4c297063a722549fd88c824da48d50e1d1a74", "kind": "roll_forward", "rt": 0.007, "slot": 408, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 13, "conn": 1, "hash": "cf78cfc6d47a23aad5289c75650ce3c8b035d215e7f9d7176df322df54de588d", "kind": "roll_forward", "rt": 0.007, "slot": 433, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 14, "conn": 1, "hash": "d65c1a0f23d17e08aac6c7dc918dce64ccb07001f7567d033f5b6dd063ad07f0", "kind": "roll_forward", "rt": 0.007, "slot": 442, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 15, "conn": 1, "hash": "9df43396de79056414667282e52d4348a2146014d6f8127fe21a5b694f8485fa", "kind": "roll_forward", "rt": 0.007, "slot": 459, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 16, "conn": 1, "hash": "051a168c6d5e2d3a9070e630df433cf05d6cdea3bb2cb9023da03d938575447b", "kind": "roll_forward", "rt": 0.008, "slot": 470, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 17, "conn": 1, "hash": "0425f5c5a20953dd56327c75bcbf8ed67959e3a33718f634d75a567dd988d8b9", "kind": "roll_forward", "rt": 0.008, "slot": 473, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 18, "conn": 1, "hash": "99184fbe8bc41872634b600b838f757f3f1bc2800fc6d376a2897b2df8bd217e", "kind": "roll_forward", "rt": 0.008, "slot": 477, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 19, "conn": 1, "hash": "97e18d33b3028223e757d014ad7bf6a6903f4ab9099fcb5ecb67ff5f05601c87", "kind": "roll_forward", "rt": 0.008, "slot": 480, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 20, "conn": 1, "hash": "c2fc90264b9823649eb012b554db070dc5fddd3d3bf9afe7857aeecd20d4ad53", "kind": "roll_forward", "rt": 0.008, "slot": 489, "t": "2026-12-31T20:29:52.490Z"}
+{"block_no": 21, "conn": 1, "hash": "3cedaca33099f723133c9f0c536f3b7c31643ae2c8154fef3fc81c67c7a3aebb", "kind": "roll_forward", "rt": 0.008, "slot": 519, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 22, "conn": 1, "hash": "0e2ab6e758a15105b94cca57370b4c2a854499efecc86960a3cb7507fc0a7f29", "kind": "roll_forward", "rt": 0.008, "slot": 523, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 23, "conn": 1, "hash": "2cfe499889d996c3e54991a37a2dd2fb93609cc3308264f5154ba68e1e5d28a0", "kind": "roll_forward", "rt": 0.008, "slot": 536, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 24, "conn": 1, "hash": "b02bc1846aed53fb29d92928c7a148548115b2d9ddc2cff1233f5de1e0ab2bfa", "kind": "roll_forward", "rt": 0.008, "slot": 540, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 25, "conn": 1, "hash": "dd5b38427714591aaab89c390a703a68aa441976cbc84d1bc77877ddb13ce7a9", "kind": "roll_forward", "rt": 0.008, "slot": 565, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 26, "conn": 1, "hash": "70402d61653145e6c9bb0dd39cbf8872fa3a13070480807039b5b8bdcaf5f8b7", "kind": "roll_forward", "rt": 0.008, "slot": 640, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 27, "conn": 1, "hash": "e1162b3e6f7c73d0a9c719431ee5d59b71edc00203c8b7038b478079bfbb2d6e", "kind": "roll_forward", "rt": 0.008, "slot": 761, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 28, "conn": 1, "hash": "9295b0ca3587f3b03d26c839e3cc9f631cb13f262c729eed0b5611ca179e126d", "kind": "roll_forward", "rt": 0.008, "slot": 804, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 29, "conn": 1, "hash": "ae4ab5c7df832de981c7e51070fb074d44acfd15fd5571b334a7b2f235038e16", "kind": "roll_forward", "rt": 0.008, "slot": 828, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 30, "conn": 1, "hash": "b332a1e68bfe881c072e58a052c596ce72cb09bee94cdef1ce0af73227eacb4c", "kind": "roll_forward", "rt": 0.008, "slot": 829, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 31, "conn": 1, "hash": "827610c25c7291e9722d5eaca4ad246f6078adfc0a7d3a21217fd9aec9f757c0", "kind": "roll_forward", "rt": 0.008, "slot": 851, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 32, "conn": 1, "hash": "74896c286f3ff52604fb53487fbe72394edb39a802c37fe88efaef6cb03116de", "kind": "roll_forward", "rt": 0.008, "slot": 868, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 33, "conn": 1, "hash": "9a685cd89c9feee992271d9290f7f1c188a9f92d48128a714f77d87dd97eefe2", "kind": "roll_forward", "rt": 0.008, "slot": 870, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 34, "conn": 1, "hash": "33f4b7ee87936673a25aa0405e65dcc937b158f4bd36e6c9f188dafe224b446a", "kind": "roll_forward", "rt": 0.009, "slot": 875, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 35, "conn": 1, "hash": "41dcdaee95ad93d2cdf740a53daec9fc055a9634a69b978651243fd50aa5e0f2", "kind": "roll_forward", "rt": 0.009, "slot": 885, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 36, "conn": 1, "hash": "96daa3b2c1c10020bc5e7f40f339eb74dbfbd5dc13f23d24718b8b88797586b9", "kind": "roll_forward", "rt": 0.009, "slot": 896, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 37, "conn": 1, "hash": "362eeb7687f651387562e3ccbb5645804f6100cf1244164c8ac6b8a30c7c0ae8", "kind": "roll_forward", "rt": 0.009, "slot": 910, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 38, "conn": 1, "hash": "1c2d47e98711f39b3e9d2f5a0505351ab3458f6b89dab8393ecbdbca751f7104", "kind": "roll_forward", "rt": 0.009, "slot": 914, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 39, "conn": 1, "hash": "d4f9f8435d738092c7538390bbf1a49adeb52d3e4a5a18dbcedd4c6fdded29c0", "kind": "roll_forward", "rt": 0.009, "slot": 935, "t": "2026-12-31T20:29:52.491Z"}
+{"block_no": 40, "conn": 1, "hash": "6df82a3873fb594f3c12c3001952b42b28ef1a9635d82c412744711d352869a5", "kind": "roll_forward", "rt": 0.009, "slot": 955, "t": "2026-12-31T20:29:52.491Z"}
+{"conn": 1, "header": 40, "kind": "silent", "rt": 0.009, "t": "2026-12-31T20:29:52.492Z", "tip": 88}
+{"block_nos": [0, 1, 2, 3, 4, 5, 6], "conn": 1, "kind": "fetched", "rt": 0.038, "t": "2026-12-31T20:29:52.521Z"}
+{"block_nos": [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19], "conn": 1, "kind": "fetched", "rt": 0.082, "t": "2026-12-31T20:29:52.565Z"}
+{"block_nos": [20, 21], "conn": 1, "kind": "fetched", "rt": 1.03, "t": "2026-12-31T20:29:53.513Z"}
+{"block_nos": [22, 23, 24, 25, 26, 27, 28], "conn": 1, "kind": "fetched", "rt": 1.054, "t": "2026-12-31T20:29:53.537Z"}
+{"block_nos": [29, 30], "conn": 1, "kind": "fetched", "rt": 1.095, "t": "2026-12-31T20:29:53.578Z"}
+{"block_no": 41, "conn": 1, "hash": "dc53fc99dcb40b848e3138d624bf2104d7dccd8b3b5e5477d328321b7b5d4220", "kind": "roll_forward", "rt": 1.115, "slot": 1000, "t": "2026-12-31T20:29:53.598Z"}
+{"conn": 1, "header": 41, "kind": "silent", "rt": 1.115, "t": "2026-12-31T20:29:53.598Z", "tip": 88}
+{"block_no": 42, "conn": 1, "hash": "48c7ca149f6e113f8a11abe1803cb05e6ffe2828106d34d73297b52a53d73ff3", "kind": "roll_forward", "rt": 1.731, "slot": 1010, "t": "2026-12-31T20:29:54.213Z"}
+{"conn": 1, "header": 42, "kind": "silent", "rt": 1.731, "t": "2026-12-31T20:29:54.213Z", "tip": 88}
+{"block_nos": [31, 32, 33], "conn": 1, "kind": "fetched", "rt": 2.017, "t": "2026-12-31T20:29:54.499Z"}
+{"block_nos": [34, 35, 36, 37, 38, 39, 40, 41, 42], "conn": 1, "kind": "fetched", "rt": 2.018, "t": "2026-12-31T20:29:54.501Z"}
+{"block_no": 43, "conn": 1, "hash": "1bdf4523240bda2eb9044479f591975dd8709d29a6caf2ce2eebcbf962e88b86", "kind": "roll_forward", "rt": 2.346, "slot": 1047, "t": "2026-12-31T20:29:54.828Z"}
+{"conn": 1, "header": 43, "kind": "silent", "rt": 2.346, "t": "2026-12-31T20:29:54.829Z", "tip": 88}
+{"block_no": 44, "conn": 1, "hash": "f8de22d3bfd3e4650d3ea0f0931164f65b02dc69a3937f1bd7308181f705e1a8", "kind": "roll_forward", "rt": 2.961, "slot": 1090, "t": "2026-12-31T20:29:55.444Z"}
+{"conn": 1, "header": 44, "kind": "silent", "rt": 2.961, "t": "2026-12-31T20:29:55.444Z", "tip": 88}
+{"block_no": 45, "conn": 1, "hash": "3ee0ceac0a0ef3e250a838eb8032d762bf55a6ebb0348c68dd1e318145ab389a", "kind": "roll_forward", "rt": 3.576, "slot": 1102, "t": "2026-12-31T20:29:56.059Z"}
+{"conn": 1, "header": 45, "kind": "silent", "rt": 3.577, "t": "2026-12-31T20:29:56.059Z", "tip": 88}
+{"block_no": 46, "conn": 1, "hash": "32eba5c115179985a03c13a106fbc077febf94b6f09ae0a0a96b5e961936f164", "kind": "roll_forward", "rt": 4.19, "slot": 1120, "t": "2026-12-31T20:29:56.673Z"}
+{"conn": 1, "header": 46, "kind": "silent", "rt": 4.191, "t": "2026-12-31T20:29:56.673Z", "tip": 88}
+{"block_no": 47, "conn": 1, "hash": "892df4c9a6931331e52aa5c2150c92f0df719fd2a96ecd53cb83ac297142380c", "kind": "roll_forward", "rt": 4.804, "slot": 1123, "t": "2026-12-31T20:29:57.286Z"}
+{"conn": 1, "header": 47, "kind": "silent", "rt": 4.804, "t": "2026-12-31T20:29:57.286Z", "tip": 88}
+{"block_nos": [43, 44, 45, 46, 47], "conn": 1, "kind": "fetched", "rt": 5.009, "t": "2026-12-31T20:29:57.491Z"}
+{"block_no": 48, "conn": 1, "hash": "5b63cefd59b30d07d2bb6292365a7aba14b2ebea3cc1bf33df7669cce21459e6", "kind": "roll_forward", "rt": 5.419, "slot": 1137, "t": "2026-12-31T20:29:57.902Z"}
+{"conn": 1, "header": 48, "kind": "silent", "rt": 5.42, "t": "2026-12-31T20:29:57.902Z", "tip": 88}
+{"block_nos": [48], "conn": 1, "kind": "fetched", "rt": 5.422, "t": "2026-12-31T20:29:57.904Z"}
+{"block_no": 49, "conn": 1, "hash": "142244657c6058b94b80d7f7091f21a5382b703d31d99799ba76e02a4b629182", "kind": "roll_forward", "rt": 6.033, "slot": 1139, "t": "2026-12-31T20:29:58.516Z"}
+{"conn": 1, "header": 49, "kind": "silent", "rt": 6.034, "t": "2026-12-31T20:29:58.516Z", "tip": 88}
+{"block_nos": [49], "conn": 1, "kind": "fetched", "rt": 6.035, "t": "2026-12-31T20:29:58.518Z"}
+{"block_no": 50, "conn": 1, "hash": "9cee543c8c0154497ce4944c8e6980446bf180dfac68d824fa4a9bd739008d02", "kind": "roll_forward", "rt": 6.646, "slot": 1142, "t": "2026-12-31T20:29:59.129Z"}
+{"conn": 1, "header": 50, "kind": "silent", "rt": 6.646, "t": "2026-12-31T20:29:59.129Z", "tip": 88}
+{"block_nos": [50], "conn": 1, "kind": "fetched", "rt": 6.649, "t": "2026-12-31T20:29:59.131Z"}
+{"block_no": 51, "conn": 1, "hash": "eae83267173ed33d4dd533c595a02efec6fe55c6dc76f0b1756d283e8d4df80f", "kind": "roll_forward", "rt": 7.264, "slot": 1153, "t": "2026-12-31T20:29:59.747Z"}
+{"conn": 1, "header": 51, "kind": "silent", "rt": 7.264, "t": "2026-12-31T20:29:59.747Z", "tip": 88}
+{"block_nos": [51], "conn": 1, "kind": "fetched", "rt": 7.266, "t": "2026-12-31T20:29:59.749Z"}
+{"block_no": 52, "conn": 1, "hash": "ef2750437b238310eb4e8d21ba5fd3bcb0518f4583e47bc5265c0f661e3bddcf", "kind": "roll_forward", "rt": 7.877, "slot": 1161, "t": "2026-12-31T20:30:00.360Z"}
+{"conn": 1, "header": 52, "kind": "silent", "rt": 7.877, "t": "2026-12-31T20:30:00.360Z", "tip": 88}
+{"block_nos": [52], "conn": 1, "kind": "fetched", "rt": 7.879, "t": "2026-12-31T20:30:00.362Z"}
+{"block_no": 53, "conn": 1, "hash": "93d5f8c01ee8ba1f399f4e3fefdd6eb9993bbac4d2e0336317be951d5de8b78a", "kind": "roll_forward", "rt": 8.494, "slot": 1177, "t": "2026-12-31T20:30:00.976Z"}
+{"conn": 1, "header": 53, "kind": "silent", "rt": 8.494, "t": "2026-12-31T20:30:00.977Z", "tip": 88}
+{"block_nos": [53], "conn": 1, "kind": "fetched", "rt": 8.496, "t": "2026-12-31T20:30:00.979Z"}
+{"block_no": 54, "conn": 1, "hash": "1b510f00bc93a71e1bb1fc1e6ecfafdff18a442afdbfa0b9bddb01c99d1fef1a", "kind": "roll_forward", "rt": 9.108, "slot": 1241, "t": "2026-12-31T20:30:01.590Z"}
+{"conn": 1, "header": 54, "kind": "silent", "rt": 9.108, "t": "2026-12-31T20:30:01.590Z", "tip": 88}
+{"block_nos": [54], "conn": 1, "kind": "fetched", "rt": 9.11, "t": "2026-12-31T20:30:01.593Z"}
+{"block_no": 55, "conn": 1, "hash": "9505b11850dfe3bbb06db385fca7521d7611c860c10362a7480a63ebdbb34008", "kind": "roll_forward", "rt": 9.721, "slot": 1255, "t": "2026-12-31T20:30:02.204Z"}
+{"conn": 1, "header": 55, "kind": "silent", "rt": 9.721, "t": "2026-12-31T20:30:02.204Z", "tip": 88}
+{"block_nos": [55], "conn": 1, "kind": "fetched", "rt": 9.724, "t": "2026-12-31T20:30:02.206Z"}
+{"block_no": 56, "conn": 1, "hash": "b86e9401e625cefecc7513b7d16c63201984c834519fadb71fe25c203715805a", "kind": "roll_forward", "rt": 10.336, "slot": 1281, "t": "2026-12-31T20:30:02.818Z"}
+{"conn": 1, "header": 56, "kind": "silent", "rt": 10.336, "t": "2026-12-31T20:30:02.818Z", "tip": 88}
+{"block_nos": [56], "conn": 1, "kind": "fetched", "rt": 10.34, "t": "2026-12-31T20:30:02.822Z"}
+{"block_no": 57, "conn": 1, "hash": "254573042fc7043c9a1f55138d01cfbe3364bf01959319ad66265193c29f159d", "kind": "roll_forward", "rt": 10.95, "slot": 1285, "t": "2026-12-31T20:30:03.433Z"}
+{"conn": 1, "header": 57, "kind": "silent", "rt": 10.95, "t": "2026-12-31T20:30:03.433Z", "tip": 88}
+{"block_nos": [57], "conn": 1, "kind": "fetched", "rt": 10.952, "t": "2026-12-31T20:30:03.435Z"}
+{"block_no": 58, "conn": 1, "hash": "e3fdd99e8561e58d6fbb75fb8de6ad0a6a06a76501e09ff6d03c6bb0ed635719", "kind": "roll_forward", "rt": 11.566, "slot": 1347, "t": "2026-12-31T20:30:04.049Z"}
+{"conn": 1, "header": 58, "kind": "silent", "rt": 11.567, "t": "2026-12-31T20:30:04.049Z", "tip": 88}
+{"block_nos": [58], "conn": 1, "kind": "fetched", "rt": 11.569, "t": "2026-12-31T20:30:04.051Z"}
+{"block_no": 59, "conn": 1, "hash": "1f1f74772d150bcd37038685e4bc0e8cc22ec9b550d484235c6013c0fac424d6", "kind": "roll_forward", "rt": 12.179, "slot": 1355, "t": "2026-12-31T20:30:04.662Z"}
+{"conn": 1, "header": 59, "kind": "silent", "rt": 12.18, "t": "2026-12-31T20:30:04.662Z", "tip": 88}
+{"block_nos": [59], "conn": 1, "kind": "fetched", "rt": 12.181, "t": "2026-12-31T20:30:04.664Z"}
+{"block_no": 60, "conn": 1, "hash": "a23b1e0a3189ee48ac1136cac54013cdf6951deb539861d61150b183d64b745e", "kind": "roll_forward", "rt": 12.793, "slot": 1400, "t": "2026-12-31T20:30:05.276Z"}
+{"conn": 1, "header": 60, "kind": "silent", "rt": 12.793, "t": "2026-12-31T20:30:05.276Z", "tip": 88}
+{"block_nos": [60], "conn": 1, "kind": "fetched", "rt": 12.795, "t": "2026-12-31T20:30:05.278Z"}
+{"block_no": 61, "conn": 1, "hash": "0aa5b69396c8fc6c09266e4de7ae584b3a43eb06bbc5401537b38bd880672441", "kind": "roll_forward", "rt": 13.41, "slot": 1407, "t": "2026-12-31T20:30:05.892Z"}
+{"conn": 1, "header": 61, "kind": "silent", "rt": 13.41, "t": "2026-12-31T20:30:05.892Z", "tip": 88}
+{"block_nos": [61], "conn": 1, "kind": "fetched", "rt": 13.412, "t": "2026-12-31T20:30:05.895Z"}
+{"block_no": 62, "conn": 1, "hash": "4fd5713efdf6af113e5aeae207b488d7fab89e8b977308256d5084d2c9d2e090", "kind": "roll_forward", "rt": 14.024, "slot": 1424, "t": "2026-12-31T20:30:06.506Z"}
+{"conn": 1, "header": 62, "kind": "silent", "rt": 14.024, "t": "2026-12-31T20:30:06.506Z", "tip": 88}
+{"block_nos": [62], "conn": 1, "kind": "fetched", "rt": 14.026, "t": "2026-12-31T20:30:06.508Z"}
+{"block_no": 63, "conn": 1, "hash": "c8f85c5e2245fe3b02621ee19f073bda9bc9d9c372eb9aff006bb90ae5ed26e7", "kind": "roll_forward", "rt": 14.637, "slot": 1442, "t": "2026-12-31T20:30:07.119Z"}
+{"conn": 1, "header": 63, "kind": "silent", "rt": 14.637, "t": "2026-12-31T20:30:07.119Z", "tip": 88}
+{"block_nos": [63], "conn": 1, "kind": "fetched", "rt": 14.638, "t": "2026-12-31T20:30:07.121Z"}
+{"block_no": 64, "conn": 1, "hash": "7d88a0b72b04de67a04ab4bbcb293f81e94e61b3b6a064093a944b8f4e022d81", "kind": "roll_forward", "rt": 15.252, "slot": 1451, "t": "2026-12-31T20:30:07.735Z"}
+{"conn": 1, "header": 64, "kind": "silent", "rt": 15.252, "t": "2026-12-31T20:30:07.735Z", "tip": 88}
+{"block_nos": [64], "conn": 1, "kind": "fetched", "rt": 15.254, "t": "2026-12-31T20:30:07.737Z"}
+{"block_no": 65, "conn": 1, "hash": "a82f24e87eb4248228d08e8310ddeae45bd4ea4819737275486c7e9304d5af3a", "kind": "roll_forward", "rt": 15.867, "slot": 1453, "t": "2026-12-31T20:30:08.350Z"}
+{"conn": 1, "header": 65, "kind": "silent", "rt": 15.867, "t": "2026-12-31T20:30:08.350Z", "tip": 88}
+{"block_nos": [65], "conn": 1, "kind": "fetched", "rt": 15.869, "t": "2026-12-31T20:30:08.352Z"}
+{"block_no": 66, "conn": 1, "hash": "8fd3e11d2241f10353c48e8b551ceca6950ffe5ea2c770878780074f808a108c", "kind": "roll_forward", "rt": 16.483, "slot": 1454, "t": "2026-12-31T20:30:08.965Z"}
+{"conn": 1, "header": 66, "kind": "silent", "rt": 16.483, "t": "2026-12-31T20:30:08.965Z", "tip": 88}
+{"block_nos": [66], "conn": 1, "kind": "fetched", "rt": 16.485, "t": "2026-12-31T20:30:08.968Z"}
+{"block_no": 67, "conn": 1, "hash": "92cf006938177d4be643f0fde01f0f17a47d93339dd1353b2bd1b905ce02dc5d", "kind": "roll_forward", "rt": 17.096, "slot": 1461, "t": "2026-12-31T20:30:09.578Z"}
+{"conn": 1, "header": 67, "kind": "silent", "rt": 17.096, "t": "2026-12-31T20:30:09.579Z", "tip": 88}
+{"block_nos": [67], "conn": 1, "kind": "fetched", "rt": 17.098, "t": "2026-12-31T20:30:09.581Z"}
+{"block_no": 68, "conn": 1, "hash": "b886337edf7ce25102025e68bada0eaa6a62099c8aa66fa6e5dc1d25e3fa3c6f", "kind": "roll_forward", "rt": 17.709, "slot": 1493, "t": "2026-12-31T20:30:10.192Z"}
+{"conn": 1, "header": 68, "kind": "silent", "rt": 17.71, "t": "2026-12-31T20:30:10.192Z", "tip": 88}
+{"block_nos": [68], "conn": 1, "kind": "fetched", "rt": 17.712, "t": "2026-12-31T20:30:10.194Z"}
+{"block_no": 69, "conn": 1, "hash": "d951ed2f311ca16f7fc46980625461d38b70f4b60414fb1cf7a1664e05122173", "kind": "roll_forward", "rt": 18.327, "slot": 1505, "t": "2026-12-31T20:30:10.810Z"}
+{"conn": 1, "header": 69, "kind": "silent", "rt": 18.327, "t": "2026-12-31T20:30:10.810Z", "tip": 88}
+{"block_nos": [69], "conn": 1, "kind": "fetched", "rt": 18.33, "t": "2026-12-31T20:30:10.812Z"}
+{"block_no": 70, "conn": 1, "hash": "58c4ca6c0c70112ceed3fbbf7fbf22e1321c282e2a0b1670b12fcc2cba336a11", "kind": "roll_forward", "rt": 18.94, "slot": 1515, "t": "2026-12-31T20:30:11.423Z"}
+{"conn": 1, "header": 70, "kind": "silent", "rt": 18.94, "t": "2026-12-31T20:30:11.423Z", "tip": 88}
+{"block_nos": [70], "conn": 1, "kind": "fetched", "rt": 18.943, "t": "2026-12-31T20:30:11.425Z"}
+{"block_no": 71, "conn": 1, "hash": "97ed8fe51ff2b6768123890e30b4ddc64b2cf47e0e5fed89e5e27164ee3646fa", "kind": "roll_forward", "rt": 19.556, "slot": 1531, "t": "2026-12-31T20:30:12.038Z"}
+{"conn": 1, "header": 71, "kind": "silent", "rt": 19.556, "t": "2026-12-31T20:30:12.039Z", "tip": 88}
+{"block_nos": [71], "conn": 1, "kind": "fetched", "rt": 19.558, "t": "2026-12-31T20:30:12.040Z"}
+{"block_no": 72, "conn": 1, "hash": "265fdbf076acd12e71491df95c7c46db6081b7d66ba60b116cb26e07c187cf50", "kind": "roll_forward", "rt": 20.168, "slot": 1538, "t": "2026-12-31T20:30:12.651Z"}
+{"conn": 1, "header": 72, "kind": "silent", "rt": 20.169, "t": "2026-12-31T20:30:12.651Z", "tip": 88}
+{"block_nos": [72], "conn": 1, "kind": "fetched", "rt": 20.173, "t": "2026-12-31T20:30:12.655Z"}
+{"block_no": 73, "conn": 1, "hash": "1dffd1fdce87757785dc94608cb7f0370e5a9a5a41bd0ad86d4405dcda645f29", "kind": "roll_forward", "rt": 20.784, "slot": 1572, "t": "2026-12-31T20:30:13.267Z"}
+{"conn": 1, "header": 73, "kind": "silent", "rt": 20.784, "t": "2026-12-31T20:30:13.267Z", "tip": 88}
+{"block_nos": [73], "conn": 1, "kind": "fetched", "rt": 20.789, "t": "2026-12-31T20:30:13.271Z"}
+{"block_no": 74, "conn": 1, "hash": "fe2c8627cb24fbc01492a06d5c8198022811b07ec84fbab68ce766e0d0322976", "kind": "roll_forward", "rt": 21.4, "slot": 1584, "t": "2026-12-31T20:30:13.883Z"}
+{"conn": 1, "header": 74, "kind": "silent", "rt": 21.4, "t": "2026-12-31T20:30:13.883Z", "tip": 88}
+{"block_nos": [74], "conn": 1, "kind": "fetched", "rt": 21.403, "t": "2026-12-31T20:30:13.885Z"}
+{"block_no": 75, "conn": 1, "hash": "b56e7cdd32c2469b326f7d135b7ff4740840df319ad20d0d077fd818ddf0573e", "kind": "roll_forward", "rt": 22.013, "slot": 1653, "t": "2026-12-31T20:30:14.496Z"}
+{"conn": 1, "header": 75, "kind": "silent", "rt": 22.013, "t": "2026-12-31T20:30:14.496Z", "tip": 88}
+{"block_nos": [75], "conn": 1, "kind": "fetched", "rt": 22.015, "t": "2026-12-31T20:30:14.498Z"}
+{"block_no": 76, "conn": 1, "hash": "8c2c0a4663083878d68ebc129c8263be0b40a8ca8e0709bd44ec1a91b01f8119", "kind": "roll_forward", "rt": 22.629, "slot": 1706, "t": "2026-12-31T20:30:15.111Z"}
+{"conn": 1, "header": 76, "kind": "silent", "rt": 22.629, "t": "2026-12-31T20:30:15.111Z", "tip": 88}
+{"block_nos": [76], "conn": 1, "kind": "fetched", "rt": 22.631, "t": "2026-12-31T20:30:15.113Z"}
+{"block_no": 77, "conn": 1, "hash": "3f78e62b84dbadd126090b4728f32399fac145bd25fd80d654db982d982ef7c7", "kind": "roll_forward", "rt": 23.243, "slot": 1739, "t": "2026-12-31T20:30:15.726Z"}
+{"conn": 1, "header": 77, "kind": "silent", "rt": 23.243, "t": "2026-12-31T20:30:15.726Z", "tip": 88}
+{"block_nos": [77], "conn": 1, "kind": "fetched", "rt": 23.245, "t": "2026-12-31T20:30:15.728Z"}
+{"block_no": 78, "conn": 1, "hash": "3e97b7aea7e852ac9c616201276b8cf7b1940028e92ddd43c12fc1e1cbc127c0", "kind": "roll_forward", "rt": 23.856, "slot": 1752, "t": "2026-12-31T20:30:16.339Z"}
+{"conn": 1, "header": 78, "kind": "silent", "rt": 23.856, "t": "2026-12-31T20:30:16.339Z", "tip": 88}
+{"block_nos": [78], "conn": 1, "kind": "fetched", "rt": 23.858, "t": "2026-12-31T20:30:16.341Z"}
+{"block_no": 79, "conn": 1, "hash": "0b415f2a4e16a27136259dce4375022308715e86adbf44201921f173c9d7390a", "kind": "roll_forward", "rt": 24.472, "slot": 1791, "t": "2026-12-31T20:30:16.955Z"}
+{"conn": 1, "header": 79, "kind": "silent", "rt": 24.473, "t": "2026-12-31T20:30:16.955Z", "tip": 88}
+{"block_nos": [79], "conn": 1, "kind": "fetched", "rt": 24.474, "t": "2026-12-31T20:30:16.957Z"}
+{"block_no": 80, "conn": 1, "hash": "d374d63a21335704d09ccece041ff99492e5ac4d34ef205f3c840138a8cb4b74", "kind": "roll_forward", "rt": 25.086, "slot": 1882, "t": "2026-12-31T20:30:17.569Z"}
+{"conn": 1, "header": 80, "kind": "silent", "rt": 25.087, "t": "2026-12-31T20:30:17.569Z", "tip": 88}
+{"block_nos": [80], "conn": 1, "kind": "fetched", "rt": 25.088, "t": "2026-12-31T20:30:17.571Z"}
+{"block_no": 81, "conn": 1, "hash": "4ec7ef3f01416b6c82af438b99d23b3edfde62960fd08031abf1e29879bfa4eb", "kind": "roll_forward", "rt": 25.699, "slot": 1889, "t": "2026-12-31T20:30:18.182Z"}
+{"conn": 1, "header": 81, "kind": "silent", "rt": 25.699, "t": "2026-12-31T20:30:18.182Z", "tip": 88}
+{"block_nos": [81], "conn": 1, "kind": "fetched", "rt": 25.701, "t": "2026-12-31T20:30:18.183Z"}
+{"block_no": 82, "conn": 1, "hash": "0aa2c376f595477e9a336142fa12305dc31ae938f1efccefcd3a7f2dead39ef9", "kind": "roll_forward", "rt": 26.315, "slot": 1904, "t": "2026-12-31T20:30:18.798Z"}
+{"conn": 1, "header": 82, "kind": "silent", "rt": 26.316, "t": "2026-12-31T20:30:18.798Z", "tip": 88}
+{"block_nos": [82], "conn": 1, "kind": "fetched", "rt": 26.317, "t": "2026-12-31T20:30:18.800Z"}
+{"block_no": 83, "conn": 1, "hash": "f5726efe435635f1c9588abb18855a2be612eb3459ae6a9e1840e3cdd9f1b7ac", "kind": "roll_forward", "rt": 26.929, "slot": 1921, "t": "2026-12-31T20:30:19.412Z"}
+{"conn": 1, "header": 83, "kind": "silent", "rt": 26.929, "t": "2026-12-31T20:30:19.412Z", "tip": 88}
+{"block_nos": [83], "conn": 1, "kind": "fetched", "rt": 26.931, "t": "2026-12-31T20:30:19.414Z"}
+{"block_no": 84, "conn": 1, "hash": "7d4af26d28cd8383a57112cf67a90cb9a79c34a015eab6fdc80f9213a6471085", "kind": "roll_forward", "rt": 27.543, "slot": 1933, "t": "2026-12-31T20:30:20.026Z"}
+{"conn": 1, "header": 84, "kind": "silent", "rt": 27.544, "t": "2026-12-31T20:30:20.026Z", "tip": 88}
+{"block_nos": [84], "conn": 1, "kind": "fetched", "rt": 27.546, "t": "2026-12-31T20:30:20.028Z"}
+{"block_no": 85, "conn": 1, "hash": "89e6df8074d7e868272f7023a42386a5643ea3e75c2f1b29190678158918f7b1", "kind": "roll_forward", "rt": 28.16, "slot": 1942, "t": "2026-12-31T20:30:20.642Z"}
+{"conn": 1, "header": 85, "kind": "silent", "rt": 28.16, "t": "2026-12-31T20:30:20.642Z", "tip": 88}
+{"block_nos": [85], "conn": 1, "kind": "fetched", "rt": 28.162, "t": "2026-12-31T20:30:20.644Z"}
+{"block_no": 86, "conn": 1, "hash": "524c6915a6043c85a9659b4edccbb497ff33ab2b12cc6a448408d1d62bbd5c7b", "kind": "roll_forward", "rt": 28.772, "slot": 1943, "t": "2026-12-31T20:30:21.255Z"}
+{"conn": 1, "header": 86, "kind": "silent", "rt": 28.772, "t": "2026-12-31T20:30:21.255Z", "tip": 88}
+{"block_nos": [86], "conn": 1, "kind": "fetched", "rt": 28.774, "t": "2026-12-31T20:30:21.257Z"}
+{"block_no": 87, "conn": 1, "hash": "3486bb870ab9726f4ae1510fc603d04d3e0f2c8ef510437cdb0e7dab88f283ba", "kind": "roll_forward", "rt": 29.39, "slot": 1980, "t": "2026-12-31T20:30:21.872Z"}
+{"conn": 1, "header": 87, "kind": "silent", "rt": 29.39, "t": "2026-12-31T20:30:21.872Z", "tip": 88}
+{"block_nos": [87], "conn": 1, "kind": "fetched", "rt": 29.391, "t": "2026-12-31T20:30:21.874Z"}
+{"block_no": 88, "conn": 1, "hash": "447e80342cfe35897d36c99ee8516f18a84d0262c95084f429d1cfe2e21bb062", "kind": "roll_forward", "rt": 30.001, "slot": 1983, "t": "2026-12-31T20:30:22.484Z"}
+{"at": 88, "conn": 1, "kind": "await_reply", "rt": 30.003, "t": "2026-12-31T20:30:22.485Z"}
+{"block_nos": [88], "conn": 1, "kind": "fetched", "rt": 30.003, "t": "2026-12-31T20:30:22.486Z"}
+{"at_stop": true, "conn": 1, "headers": 89, "kind": "disconnect", "reason": "ConnectionResetError", "rt": 60.824, "t": "2026-12-31T20:30:53.307Z"}

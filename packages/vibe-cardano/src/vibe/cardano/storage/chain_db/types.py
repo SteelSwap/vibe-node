@@ -40,7 +40,8 @@ Python shape:
   ``configSecurityParam`` of it, read once (it is static).
 * The Peras databases (``cdbPerasCertDB``, ``cdbPerasVoteDB``) are absent:
   Peras is NEW in this pin and 11.2.4 runs none of it, so the Peras weight
-  snapshot is always empty (plan §7.2). ``cdbLoE`` is ``LoEDisabled``.
+  snapshot is always empty (plan §7.2). ``cdbLoE`` is the ``GetLoEFragment``
+  action of the arguments (``LoEDisabled`` by default; M7.6.10).
 """
 
 # Haskell counterpart: Ouroboros.Consensus.Storage.ChainDB.Impl.Types. An
@@ -63,7 +64,7 @@ from vibe.cardano.network.blockfetch.consensus_interface import (
     Fingerprint,
     WithFingerprint,
 )
-from vibe.cardano.storage.chain_db.api import ClosedDBError
+from vibe.cardano.storage.chain_db.api import LOE_DISABLED, ClosedDBError, GetLoEFragment
 from vibe.cardano.storage.chain_db.chain_sel_types import (
     ChainSelQueue,
     ChainVar,
@@ -119,8 +120,6 @@ BLOCKS_TO_ADD_SIZE = 10
 _GC_DELAY = 60 * 10**12
 #: ``cdbsGcInterval = secondsToDiffTime 10`` (Args.hs:131), picoseconds.
 _GC_INTERVAL = 10 * 10**12
-#: ``LoEDisabled`` (``Ouroboros.Consensus.Config.LoE``): the node's default.
-LOE_DISABLED = "LoEDisabled"
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +356,9 @@ class ChainDbEnv[Blk, Hdr]:
     * ``cdb_tracer``, ``cdb_registry``, ``cdb_gc_delay`` and
       ``cdb_gc_interval`` (picoseconds, Haskell's ``DiffTime`` resolution),
       ``cdb_kill_bg_threads`` (``cdbKillBgThreads``, a ``Var`` of the action);
-    * ``cdb_chain_sel_fuse``, ``cdb_chain_sel_queue``, ``cdb_loe``,
+    * ``cdb_chain_sel_fuse``, ``cdb_chain_sel_queue``, ``cdb_loe`` (the
+      ``GetLoEFragment`` action, ``cdbLoE``, T:374-380; ChainSel calls it once per
+      candidate construction),
       ``cdb_chain_sel_starvation``, ``cdb_snapshot_delay_rng`` and
       ``cdb_delay_snapshots``;
     * ``cdb_chain_sel_lock`` (vibe-only, the L0 lock of
@@ -388,7 +389,7 @@ class ChainDbEnv[Blk, Hdr]:
         follower_tracer: Callable[[Any], None] | None = None,
         iterator_tracer: Callable[[Any], None] | None = None,
         blocks_to_add_size: int = BLOCKS_TO_ADD_SIZE,
-        loe: Any = LOE_DISABLED,
+        loe: GetLoEFragment[Any] = lambda: LOE_DISABLED,
         snapshot_delay_rng: Any = None,
         delay_snapshots: Callable[[], bool] = lambda: True,
     ) -> None:
@@ -405,7 +406,11 @@ class ChainDbEnv[Blk, Hdr]:
         if follower_tracer is not None:
             follower_kw["tracer"] = follower_tracer
         self.follower_env: FollowerEnv[Blk, Hdr] = FollowerEnv(
-            immutable_db, volatile_db, unnest=unnest, lock=threading.RLock(), **follower_kw
+            immutable_db,
+            volatile_db,
+            unnest=unnest,
+            lock=MaskedLock(reentrant=True),
+            **follower_kw,
         )
         self.cdb_chain: ChainVar[Hdr] = ChainVar(self.follower_env, chain)
         iterator_kw: dict[str, Any] = {}

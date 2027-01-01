@@ -1,40 +1,36 @@
-"""The node's mempool: the Cardano instances (m7.8.9d) and the interim fail-closed ones (m7.8.7c).
+"""The node's mempool: ``CardanoBlock``'s mempool instances and ``openMempool`` over the ChainDB.
 
 :class:`CardanoMempoolInstances` (m7.8.9d) holds the ``MempoolInstances`` of
 ``CardanoBlock``, the hard-fork block. It combines the HFC ``LedgerSupportsMempool``
 and ``TxLimits`` (m7.8.9c, over m7.8.9b's era entries), the HFC tick, ``GetTip``,
 ``minimumPossibleSlotNo`` and the UTxO ledger tables.
-:func:`open_node_mempool` opens the mempool over them when it is given a
-``LedgerInterface`` and the HFC ``LedgerConfig``. A transaction the ledger cannot
-judge yet (a Plutus script before m7.4.9b, a pre-Conway, Byron or Dijkstra ledger)
-is refused per transaction with :class:`MempoolFailClosed`. It is never accepted
-and never given a made-up error; over N2C it gets no reply
-(:class:`MempoolFailClosedNoReply`).
 
-The node's run still opens the interim mempool, until the C2 cutover (M7.6.9):
+:func:`open_node_mempool` is ``initNodeKernel``'s ``openMempool registry
+(chainDBLedgerInterface chainDB) (configLedger cfg) mempoolCapacityOverride
+mempoolTimeoutConfig (TraceMempool tracer)`` (ouroboros-consensus-diffusion
+Ouroboros/Consensus/NodeKernel.hs:499-506). Since the C2 cutover (M7.8.9) the node's
+run passes :func:`vibe.cardano.mempool.internal_state.chain_db_ledger_interface` over
+the ported ChainDB (M7.6.9d), so every transaction is judged by the Conway rules on
+the LedgerDB tip, ticked to the next slot, and revalidated on every tip change by the
+mempool's sync watcher (Mempool/Init.hs:54-82).
 
-* **``HasTxId`` and ``TxLimits.txWireSize`` are Haskell's.** A transaction is a
+* **``HasTxId`` and ``txWireSize`` are Haskell's.** A transaction is a
   ``vibe.cardano.serialization.gentx.GenTx``, the hard-fork ``GenTx`` (m7.8.7d):
-  the era's ledger transaction, decoded in full.
-  - Its ``txId`` is ``gentx_id``: the ``NS`` of the TxId of the body's original
-    bytes (``txIdTx``; HardFork/Combinator/Mempool.hs:567-575,
-    Shelley/Ledger/Mempool.hs:255-256).
-  - ``txWireSize`` is the HFC instance (HardFork/Combinator/Mempool.hs:314-326),
-    which is the length of the ``GenTx`` Haskell writes.
-  - Since m7.8.9d both are the HFC module's functions, so there is one definition.
-* **``LedgerSupportsMempool`` and the rest of ``TxLimits`` fail closed.**
-  :class:`FailClosedCardanoMempool` rejects every transaction in
-  ``txMeasurePhase1`` (the first step of ``addTx``, Update.hs:209-217) with
-  :class:`MempoolFailClosed`. This is Elder's decision on VNODE-551, recorded in
-  ``docs/specs/gaps/mempool.md`` ("the M7 mempool fails closed in the node until
-  the C2 swap, and per tx for unported rules").
-* **The ledger interface is interim.** :class:`InterimNodeLedger` is a ``TVar``
-  that stays at ``Origin`` in the node, so the mempool's slot is
-  ``minimumPossibleSlotNo`` (0). At the cutover the node passes
-  :func:`vibe.cardano.mempool.internal_state.chain_db_ledger_interface` (m7.8.7e)
-  over the M7 ChainDB to :func:`open_node_mempool`, with the HFC ``LedgerConfig``.
-  The cutover manifest (``tests/storage/chain_db/c2_cutover_manifest.toml``) lists
-  the interim symbols that it deletes.
+  the era's ledger transaction, decoded in full. Its ``txId`` is the HFC
+  ``txId`` (HardFork/Combinator/Mempool.hs:567-575, Shelley/Ledger/Mempool.hs:255-256)
+  and ``txWireSize`` the HFC instance (HardFork/Combinator/Mempool.hs:314-326).
+* **A transaction the ledger cannot judge yet is refused per transaction.** A Byron,
+  pre-Conway or Dijkstra transaction or ledger state, or a rule that is not ported,
+  gets :class:`MempoolFailClosed`: never accepted, never given a made-up error, and
+  over N2C no reply (:class:`MempoolFailClosedNoReply`). This is the per-transaction
+  part of Elder's VNODE-551 decision (``docs/specs/gaps/mempool.md``).
+* **A tip in an era the ledger cannot tick keeps the mempool open.** Haskell's
+  mempool opens and syncs in every era. vibe's Byron and Shelley-to-Babbage ticks
+  are not ported (DEFER-LOW), so at such a tip (a fresh database's genesis state on
+  preview, preprod or mainnet) :meth:`CardanoMempoolInstances.apply_chain_tick`
+  returns :class:`UnjudgedEraTickedState` instead of raising (a tick that lands in
+  Conway still raises), and the linked sync watcher does not take the node down
+  (``docs/specs/gaps/mempool.md``, "a tip in an era vibe cannot tick").
 
 Haskell: ``Ouroboros.Consensus.HardFork.Combinator.Mempool`` (the
 ``CardanoBlock`` instances), ouroboros-consensus 88ae3dbc (5.5.0.0,
@@ -47,7 +43,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from vibe.cardano.consensus.hardfork.cardano.eras import UnsupportedEra
+from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra, UnsupportedEra
 from vibe.cardano.consensus.ledger.supports_mempool import (
     ApplyTxErrException,
     ByteSize32,
@@ -57,8 +53,6 @@ from vibe.cardano.consensus.ledger.supports_mempool import (
     WhetherToIntervene,
 )
 from vibe.cardano.consensus.shelley.mempool import (
-    FIXED_BLOCK_BODY_OVERHEAD,
-    MAX_REF_SCRIPT_SIZE_PER_BLOCK,
     AlonzoMeasure,
     ExUnitsNatural,
     RefScriptSize,
@@ -74,36 +68,25 @@ from vibe.cardano.mempool.internal_state import (
     REAL_CLOCK,
     LedgerInterface,
     MempoolClock,
-    MempoolLedgerDBView,
 )
 from vibe.cardano.network.block import ORIGIN, PointOrOrigin
 from vibe.cardano.serialization.gentx import GenTx, GenTxId
 from vibe.core.resource_registry import ResourceRegistry
-from vibe.core.stm import Transaction, TVar
 
 __haskell_module__ = "Ouroboros.Consensus.HardFork.Combinator.Mempool"
 
 __all__ = [
     "CARDANO_MEMPOOL_INSTANCES",
-    "FAIL_CLOSED",
     "CardanoMempoolInstances",
     "CardanoTxSubmissionInstances",
-    "FailClosedCardanoMempool",
-    "InterimNodeLedger",
     "MempoolFailClosed",
-    "NodeMempoolConfig",
-    "NodeMempoolLedgerState",
-    "TickedNodeMempoolLedgerState",
     "MempoolFailClosedNoReply",
+    "UnjudgedEraTickedState",
     "encode_node_apply_tx_err",
-    "interim_capacity_unit",
     "node_codec_local_tx_submission",
     "open_node_mempool",
     "tx_wire_size",
 ]
-
-_BYRON = 0
-_WORD32 = 1 << 32
 
 
 # ---------------------------------------------------------------------------
@@ -135,14 +118,17 @@ class CardanoTxSubmissionInstances:
 
     Implements ``vibe.cardano.mempool.tx_submission.TxSubmissionInstances``
     for the node's TxSubmission reader and writer (NodeKernel.hs:576-634).
-    The elements are ``gentx.GenTx`` and ``gentx.GenTxId`` (m7.8.7d); the
-    reader's and writer's methods and shapes are unchanged. A validated tx is
-    the ``GenTx`` itself: ``txForgetValidated`` is the identity (no tx is ever
-    validated until M7.8.9).
+    The elements are ``gentx.GenTx`` and ``gentx.GenTxId`` (m7.8.7d). This is
+    the part of :class:`CardanoMempoolInstances` that needs no ledger: the
+    node's TxSubmission reader and writer take the mempool's own instances
+    (``mp_env_instances``), whose ``txForgetValidated`` turns a
+    ``HardForkValidatedGenTx`` back into its ``GenTx``. Here a validated tx
+    is taken to be the ``GenTx`` itself, for codecs and tests that hold
+    unvalidated ``GenTx`` values only.
     """
 
     def tx_forget_validated(self, vtx: GenTx) -> GenTx:
-        """``txForgetValidated`` (SupportsMempool.hs:204)."""
+        """``txForgetValidated`` (SupportsMempool.hs:204) of a ``GenTx``: the tx itself."""
         return vtx
 
     def tx_id(self, tx: GenTx) -> GenTxId:
@@ -160,200 +146,40 @@ class CardanoTxSubmissionInstances:
 
 
 # ---------------------------------------------------------------------------
-# The fail-closed LedgerSupportsMempool and TxLimits
+# The per-transaction refusal
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class MempoolFailClosed:
-    """The ``ApplyTxErr`` of every transaction until the Cardano ledger rules land (M7.8.9; vibe-only).
+    """The ``ApplyTxErr`` of a transaction the ledger cannot judge yet (vibe-only).
 
     Not a Haskell error: Haskell's ``txMeasure``/``applyTx`` return the
-    era's ``ApplyTxError`` for an invalid tx and accept a valid one. This
-    rejects both (module docstring).
+    era's ``ApplyTxError`` for an invalid tx and accept a valid one. vibe
+    refuses a Byron, pre-Conway or Dijkstra transaction, a transaction at a
+    tip in such an era, or one that reaches a rule that is not ported, with
+    this, and sends no reply for it over N2C (module docstring).
     """
 
-    reason: str = "the ledger rules are not ported yet (M7.8.9): every transaction is rejected"
-
-
-#: The one rejection (module docstring).
-FAIL_CLOSED = MempoolFailClosed()
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
-class NodeMempoolLedgerState:
-    """The interim ``LedgerState (CardanoBlock c) EmptyMK``: its tip only (module docstring)."""
+class UnjudgedEraTickedState:
+    """The mempool's ticked ledger state at a tip vibe cannot tick (vibe-only; module docstring).
 
-    tip: PointOrOrigin = ORIGIN
+    Haskell ticks every era (``applyChainTick``, HardFork/Combinator/Ledger.hs:165-209).
+    vibe's Byron and Shelley-to-Babbage era ledgers are not ported (DEFER-LOW), so
+    :meth:`CardanoMempoolInstances.apply_chain_tick` returns this for an unticked
+    ``state`` whose tick lands in an era before Conway and raises. Every transaction is
+    then refused with ``reason``, every mempool transaction is invalidated on a sync,
+    and the capacity is the smallest one ``computeMempoolCapacity`` takes. ``get_tip`` is the unticked
+    state's tip, so the sync watcher still sees the tip move.
+    """
 
-
-@dataclass(frozen=True, slots=True)
-class TickedNodeMempoolLedgerState:
-    """``Ticked (LedgerState blk)`` of :class:`NodeMempoolLedgerState` at ``slot``."""
-
-    state: NodeMempoolLedgerState
+    state: Any
     slot: int
-
-
-@dataclass(frozen=True, slots=True)
-class NodeMempoolConfig:
-    """The interim ``LedgerConfig (CardanoBlock c)``: the capacity unit only.
-
-    ``capacity_unit`` stands in for ``blockCapacityTxMeasure cfg st``, which
-    reads the protocol parameters of the ticked ledger state
-    (Shelley/Ledger/Mempool.hs:896, the Conway instance); the interim state
-    has none (:func:`interim_capacity_unit`).
-    """
-
-    capacity_unit: TxMeasure
-
-
-def interim_capacity_unit(protocol_params: Mapping[str, Any] | None) -> TxMeasure:
-    """The Conway ``blockCapacityTxMeasure`` from the node's configured protocol parameters, or zero.
-
-    ``TxMeasure (AlonzoMeasure (txsMaxBytes, maxBlockExUnits))
-    (RefScriptSize maxRefScriptSizePerBlock)`` (Shelley/Ledger/Mempool.hs:
-    414-424, 622-633, 739-753, 896) from ``maxBlockBodySize`` and
-    ``maxBlockExecutionUnits`` (``memory``, ``steps``) when the config has
-    them, the zero measure otherwise. Haskell reads them from the ledger
-    state at the tip (MEMP-6, module docstring); the capacity only decides
-    the LocalTxMonitor sizes here, as nothing is ever admitted.
-    """
-    pp = protocol_params or {}
-    body = pp.get("maxBlockBodySize")
-    if not isinstance(body, int) or body < 0:
-        return TxMeasure(AlonzoMeasure.zero(), RefScriptSize.zero())
-    ex = pp.get("maxBlockExecutionUnits") or {}
-    mem = ex.get("memory", 0) if isinstance(ex, Mapping) else 0
-    steps = ex.get("steps", 0) if isinstance(ex, Mapping) else 0
-    if not isinstance(mem, int) or not isinstance(steps, int) or mem < 0 or steps < 0:
-        mem = steps = 0
-    return TxMeasure(
-        AlonzoMeasure(
-            ByteSize32((body - FIXED_BLOCK_BODY_OVERHEAD) % _WORD32), ExUnitsNatural(mem, steps)
-        ),
-        RefScriptSize(ByteSize32(MAX_REF_SCRIPT_SIZE_PER_BLOCK)),
-    )
-
-
-class FailClosedCardanoMempool(CardanoTxSubmissionInstances):
-    """The ``vibe.cardano.mempool.internal_state.MempoolInstances`` the node opens its mempool with.
-
-    ``HasTxId``, ``txWireSize`` and ``txForgetValidated`` are Cardano's
-    (:class:`CardanoTxSubmissionInstances`). ``txMeasure`` rejects every tx
-    with :data:`FAIL_CLOSED`, so ``addTx`` answers ``MempoolTxRejected`` at
-    once and leaves the state alone (Update.hs:209-217); ``applyTx`` and the
-    phase-2 measure reject too, should anything reach them. ``reapplyTxs``
-    invalidates every tx. The ledger tables are empty: no tx reads any.
-    ``minimumPossibleSlotNo`` is the HFC's, the first era's (Byron's,
-    ``SlotNo 0``; HardFork/Combinator/Block.hs:242-244).
-    """
-
-    # -- LedgerSupportsMempool -----------------------------------------------
-
-    def apply_tx(
-        self, cfg: Any, wti: WhetherToIntervene, slot: int, tx: Any, st: Any
-    ) -> tuple[Any, Any]:
-        """``applyTx``: rejects (module docstring)."""
-        raise ApplyTxErrException(FAIL_CLOSED)
-
-    def reapply_txs(
-        self, cfg: Any, slot: int, txs: Sequence[tuple[Any, Any, Any]], st: Any
-    ) -> ReapplyTxsResult[Any, Any, Any, Any, Any, Any]:
-        """``reapplyTxs``: every tx is invalidated."""
-        return ReapplyTxsResult(tuple(Invalidated(vtx, FAIL_CLOSED) for vtx, _, _ in txs), (), st)
-
-    def get_transaction_key_sets(self, tx: Any) -> frozenset[Any]:
-        """``getTransactionKeySets``: no keys."""
-        return frozenset()
-
-    def prepend_mempool_diffs(self, st1: Any, st2: Any) -> Any:
-        """``prependMempoolDiffs``: no tables, so the later state."""
-        return st2
-
-    def apply_mempool_diffs(self, values: Any, keys: Any, st: Any) -> Any:
-        """``applyMempoolDiffs``: no tables."""
-        return st
-
-    def mk_mempool_apply_tx_error(self, st: Any, reason: str) -> Any | None:
-        """``mkMempoolApplyTxError``: the soft-timeout error is the fail-closed one."""
-        return MempoolFailClosed(reason)
-
-    # -- TxLimits ------------------------------------------------------------
-
-    def tx_measure_phase1(self, cfg: Any, st: Any, tx: Any) -> Any:
-        """``txMeasure``'s phase 1: rejects (module docstring)."""
-        raise ApplyTxErrException(FAIL_CLOSED)
-
-    def tx_measure_phase2(self, cfg: Any, st: Any, tx: Any) -> Any:
-        """``txMeasure``'s phase 2: rejects."""
-        raise ApplyTxErrException(FAIL_CLOSED)
-
-    def block_capacity_tx_measure(self, cfg: NodeMempoolConfig, st: Any) -> TxMeasure:
-        """``blockCapacityTxMeasure``: the interim unit (:class:`NodeMempoolConfig`)."""
-        return cfg.capacity_unit
-
-    def tx_measure_zero(self) -> TxMeasure:
-        """``Measure.zero :: TxMeasure (ShelleyBlock p ConwayEra)``."""
-        return TxMeasure(AlonzoMeasure.zero(), RefScriptSize.zero())
-
-    # -- HasTxId's Show, GetTip, IsLedger, BasicEnvelopeValidation -----------
-
-    def show_tx_id(self, txid: GenTxId) -> str:
-        """``show`` of a ``GenTxId``, in the soft-timeout text only (no tx gets that far)."""
-        return f'"{bytes(txid.tx_id).hex()}"'
-
-    def get_tip(self, st: NodeMempoolLedgerState | TickedNodeMempoolLedgerState) -> PointOrOrigin:
-        """``getTip``."""
-        if isinstance(st, TickedNodeMempoolLedgerState):
-            st = st.state
-        return st.tip
-
-    def apply_chain_tick(
-        self, cfg: Any, slot: int, st: NodeMempoolLedgerState
-    ) -> TickedNodeMempoolLedgerState:
-        """``applyChainTick``: the state ticked to ``slot``."""
-        return TickedNodeMempoolLedgerState(st, slot)
-
-    def minimum_possible_slot_no(self) -> int:
-        """``minimumPossibleSlotNo``: ``SlotNo 0`` (the first era's, Byron's)."""
-        return 0
-
-    # -- HasLedgerTables: there are none ------------------------------------
-
-    def empty_keys(self) -> frozenset[Any]:
-        return frozenset()
-
-    def union_keys(self, a: frozenset[Any], b: frozenset[Any]) -> frozenset[Any]:
-        return a | b
-
-    def empty_values(self) -> dict[Any, Any]:
-        return {}
-
-    def union_values(self, a: Mapping[Any, Any], b: Mapping[Any, Any]) -> dict[Any, Any]:
-        out = dict(b)
-        out.update(a)
-        return out
-
-    def restrict_values(self, values: Mapping[Any, Any], keys: frozenset[Any]) -> dict[Any, Any]:
-        return {k: v for k, v in values.items() if k in keys}
-
-    def empty_diffs(self) -> dict[Any, Any]:
-        return {}
-
-    def raw_prepend_diffs(self, d1: Mapping[Any, Any], d2: Mapping[Any, Any]) -> dict[Any, Any]:
-        out = dict(d1)
-        out.update(d2)
-        return out
-
-    def project_ledger_tables(self, st: Any) -> dict[Any, Any]:
-        return {}
-
-    def with_ledger_tables(self, st: Any, tables: Any) -> Any:
-        return st
-
-    def forget_ledger_tables(self, st: Any) -> Any:
-        return st
+    reason: MempoolFailClosed
 
 
 # ---------------------------------------------------------------------------
@@ -442,6 +268,8 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
         """``applyTx`` of the hard fork block (HFC Mempool.hs:127, 477-557)."""
         from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
 
+        if isinstance(st, UnjudgedEraTickedState):
+            raise ApplyTxErrException(st.reason)
         try:
             return hfm.apply_tx(cfg, wti, slot, tx, st)
         except hfm.HardForkApplyTxErr as e:
@@ -455,6 +283,10 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
         """``reapplyTxs`` of the hard fork block (HFC Mempool.hs:132-222)."""
         from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
 
+        if isinstance(st, UnjudgedEraTickedState):
+            return ReapplyTxsResult(
+                tuple(Invalidated(vtx, st.reason) for vtx, _, _ in txs), (), st
+            )
         r = hfm.reapply_txs(cfg, slot, txs, st)
         return ReapplyTxsResult(
             tuple(
@@ -481,18 +313,24 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
         """``prependMempoolDiffs`` (HFC Mempool.hs:249-269)."""
         from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
 
+        if isinstance(st2, UnjudgedEraTickedState):
+            return st2
         return hfm.prepend_mempool_diffs(st1, st2)
 
     def apply_mempool_diffs(self, values: Any, keys: Any, st: Any) -> Any:
         """``applyMempoolDiffs`` (HFC Mempool.hs:278-294)."""
         from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
 
+        if isinstance(st, UnjudgedEraTickedState):
+            return st
         return hfm.apply_mempool_diffs(values, keys, st)
 
     def mk_mempool_apply_tx_error(self, st: Any, reason: str) -> Any | None:
         """``mkMempoolApplyTxError`` (HFC Mempool.hs:296-305): Conway's ``ConwayMempoolFailure``."""
         from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
 
+        if isinstance(st, UnjudgedEraTickedState):
+            return st.reason
         return hfm.mk_mempool_apply_tx_error(st, reason)
 
     # -- TxLimits ------------------------------------------------------------
@@ -500,6 +338,8 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
     def _measure(self, phase: int, cfg: Any, st: Any, tx: Any) -> Any:
         from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
 
+        if isinstance(st, UnjudgedEraTickedState):
+            raise ApplyTxErrException(st.reason)
         measure = hfm.tx_measure_phase1 if phase == 1 else hfm.tx_measure_phase2
         try:
             return measure(cfg, st, tx)
@@ -520,9 +360,18 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
         """``blockCapacityTxMeasure`` of the ticked ledger (HFC Mempool.hs:328-355; Conway
         :896): ``maxBlockBodySize - 1024``, ``maxBlockExUnits`` and the 1 MiB reference-script
         budget of the ticked protocol parameters (MEMP-6).
+
+        At an :class:`UnjudgedEraTickedState` (vibe-only) it is one byte, no execution
+        units and no reference-script bytes: the smallest unit
+        ``computeMempoolCapacity`` divides an override by (Capacity.hs:79-87). Nothing
+        is admitted there, so only LocalTxMonitor's capacity shows it.
         """
         from vibe.cardano.consensus.hardfork.combinator import mempool as hfm
 
+        if isinstance(st, UnjudgedEraTickedState):
+            return TxMeasure(
+                AlonzoMeasure(ByteSize32(1), ExUnitsNatural.zero()), RefScriptSize.zero()
+            )
         return hfm.block_capacity_tx_measure(cfg, st)
 
     def tx_measure_zero(self) -> TxMeasure:
@@ -553,6 +402,8 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
         from vibe.cardano.network.block import Point
         from vibe.cardano.storage.ledger_db.ext_ledger import hard_fork_get_tip
 
+        if isinstance(st, UnjudgedEraTickedState):
+            return self.get_tip(st.state)
         if hasattr(st, "per_era"):
             cur = st.per_era.current.current_state
             tip = getattr(cur, "unticked_shelley_ledger_tip", None)
@@ -562,11 +413,39 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
         return hard_fork_get_tip(st)
 
     def apply_chain_tick(self, cfg: Any, slot: int, st: Any) -> Any:
-        """``applyChainTick OmitLedgerEvents cfg slot st`` (HFC Ledger.hs:165-209)."""
-        from vibe.cardano.consensus.hardfork.combinator.ledger import apply_chain_tick
+        """``applyChainTick OmitLedgerEvents cfg slot st`` (HFC Ledger.hs:165-209).
+
+        A tick that lands in an era before Conway and raises (a Byron or
+        Shelley-to-Babbage ledger, DEFER-LOW) gives an :class:`UnjudgedEraTickedState`
+        instead (vibe-only, module docstring). The guard is decided by the era the tick
+        lands in, not the tip's: a tick into Conway (a Conway tip, or a Babbage tip
+        whose next slot is past the Babbage/Conway boundary) that raises still raises,
+        the Babbage-to-Conway translation included, as Haskell's would fail the sync
+        watcher. Only a pre-Conway era's own transition, translation or tick is
+        covered.
+        """
+        from vibe.cardano.consensus.hardfork.combinator import ledger as hfl
         from vibe.cardano.consensus.ledger.extended import ComputeLedgerEvents
 
-        return apply_chain_tick(ComputeLedgerEvents.OmitLedgerEvents, cfg, slot, st).lr_result
+        def tick() -> Any:
+            return hfl.apply_chain_tick(
+                ComputeLedgerEvents.OmitLedgerEvents, cfg, slot, st
+            ).lr_result
+
+        if len(_per_era(st).past) >= CardanoEra.CONWAY:
+            return tick()
+        try:
+            into = _ticked_era_index(cfg, slot, st)
+        except _IntoConwayFailed as e:
+            raise e.cause from None
+        except (NotImplementedError, UnsupportedEra) as e:
+            return UnjudgedEraTickedState(st, slot, _fail_closed_era(e))
+        if into >= CardanoEra.CONWAY:
+            return tick()
+        try:
+            return tick()
+        except (NotImplementedError, UnsupportedEra) as e:
+            return UnjudgedEraTickedState(st, slot, _fail_closed_era(e))
 
     def minimum_possible_slot_no(self) -> int:
         """``minimumPossibleSlotNo``: ``SlotNo 0`` (the first era's, Byron's)."""
@@ -576,15 +455,21 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
 
     def project_ledger_tables(self, st: Any) -> Any:
         """``projectLedgerTables``: the current era's table (``{}`` for ``EmptyMK``)."""
+        if isinstance(st, UnjudgedEraTickedState):
+            return {}
         return _era_instance(st).project_ledger_tables(_per_era(st).current.current_state)
 
     def with_ledger_tables(self, st: Any, tables: Any) -> Any:
         """``withLedgerTables``: the current era's state with ``tables``."""
+        if isinstance(st, UnjudgedEraTickedState):
+            return st
         cur = _per_era(st).current.current_state
         return _with_current_state(st, _era_instance(st).with_ledger_tables(cur, tables))
 
     def forget_ledger_tables(self, st: Any) -> Any:
         """``forgetLedgerTables``: the current era's state with ``EmptyMK``."""
+        if isinstance(st, UnjudgedEraTickedState):
+            return st
         cur = _per_era(st).current.current_state
         return _with_current_state(st, _era_instance(st).forget_ledger_tables(cur))
 
@@ -616,6 +501,43 @@ class CardanoMempoolInstances(CardanoTxSubmissionInstances):
         return diff_append(d1, d2)
 
 
+class _IntoConwayFailed(Exception):
+    """The Babbage-to-Conway translation raised while the tick crossed into Conway."""
+
+    def __init__(self, cause: BaseException) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+
+
+def _ticked_era_index(cfg: Any, slot: int, st: Any) -> int:
+    """The era index ``applyChainTick cfg slot st`` ticks in: that of ``extendToSlot cfg slot st``
+    (State.hs:187-337), the first step of the HFC tick (HFC Ledger.hs:168-209).
+
+    Used by :meth:`CardanoMempoolInstances.apply_chain_tick` for a pre-Conway tip only.
+    The Babbage-to-Conway translation is wrapped so that its failure is told apart
+    (:class:`_IntoConwayFailed`) from a pre-Conway era's own transition or translation.
+    """
+    from vibe.cardano.consensus.hardfork.combinator.state import (
+        Translate,
+        extend_to_slot,
+        ledger_translations,
+    )
+
+    table = list(ledger_translations(cfg))
+    babbage = CardanoEra.BABBAGE
+    if len(table) > babbage:
+        into_conway = table[babbage].translate_with
+
+        def translate(epoch: int, state: Any) -> Any:
+            try:
+                return into_conway(epoch, state)
+            except (NotImplementedError, UnsupportedEra) as e:
+                raise _IntoConwayFailed(e) from e
+
+        table[babbage] = Translate(translate)
+    return len(extend_to_slot(cfg, slot, st, table).past)
+
+
 def _fail_closed_era(e: Exception) -> MempoolFailClosed:
     """An era the mempool cannot judge yet (Byron, Dijkstra, or a ledger rule that is not
     ported): the transaction is refused per transaction, with no verdict.
@@ -631,108 +553,56 @@ CARDANO_MEMPOOL_INSTANCES = CardanoMempoolInstances()
 
 
 # ---------------------------------------------------------------------------
-# The interim ledger interface
+# openMempool for the node
 # ---------------------------------------------------------------------------
-
-
-class _NoTablesForker:
-    """A ``ReadOnlyForker`` over a state without tables: reads nothing, closes nothing."""
-
-    def roforker_close(self) -> None:
-        return None
-
-    def roforker_read_tables(self, keys: Any) -> dict[Any, Any]:
-        return {}
-
-
-class InterimNodeLedger:
-    """The node mempool's ``LedgerInterface`` until M7.8.9 (module docstring).
-
-    ``var`` is a ``vibe.core.stm.TVar`` of a :class:`NodeMempoolLedgerState`.
-    :attr:`interface` reads it (``getCurrentLedgerState``) with a forker
-    that has no tables to read.
-    """
-
-    __slots__ = ("var",)
-
-    def __init__(self, state: NodeMempoolLedgerState | None = None) -> None:
-        self.var = TVar(NodeMempoolLedgerState() if state is None else state)
-
-    @property
-    def interface(self) -> LedgerInterface:
-        """``LedgerInterface { getCurrentLedgerState }`` (Common.hs:230-245)."""
-        var = self.var
-
-        def get_current_ledger_state(tx: Transaction) -> MempoolLedgerDBView:
-            return MempoolLedgerDBView(tx.read(var), _NoTablesForker)
-
-        return LedgerInterface(get_current_ledger_state)
 
 
 def open_node_mempool(
     registry: ResourceRegistry,
-    ledger: LedgerInterface | Mapping[str, Any] | None = None,
-    cfg: Any = None,
+    ledger: LedgerInterface,
+    cfg: Any,
     *,
-    interim_ledger: InterimNodeLedger | None = None,
     capacity_override: NoMempoolCapacityBytesOverride
     | MempoolCapacityBytesOverride = NoMempoolCapacityBytesOverride(),
     timeout_config: MempoolTimeoutConfig = MEMPOOL_TIMEOUT_DEFAULTS,
     tracer: Callable[[Any], None] = lambda _ev: None,
     clock: MempoolClock = REAL_CLOCK,
-) -> tuple[MempoolImpl, Any]:
+) -> MempoolImpl:
     """``openMempool`` for the node: the Cardano mempool and its sync watcher in ``registry``.
 
     Haskell: ``initNodeKernel``'s ``openMempool registry (chainDBLedgerInterface
     chainDB) (configLedger cfg) mempoolCapacityOverride mempoolTimeoutConfig
-    (TraceMempool tracer)`` (NodeKernel.hs:499-506; Init.hs:31-50): the watcher is a
+    (TraceMempool tracer)`` (ouroboros-consensus-diffusion
+    Ouroboros/Consensus/NodeKernel.hs:499-506; Mempool/Init.hs:33-50): the watcher is a
     ``forkLinkedWatcher`` of the node's registry, so its failure takes the node down.
 
-    * ``ledger`` a ``LedgerInterface`` (m7.8.9d): the mempool over
-      :class:`CardanoMempoolInstances` with the HFC ``LedgerConfig`` ``cfg``; its
-      capacity is ``blockCapacityTxMeasure`` of the ticked ledger (MEMP-6). The C2
-      cutover (M7.6.9) passes ``chain_db_ledger_interface(<M7 ChainDB>)`` here
-      (``c2_cutover_manifest.toml``). Returns ``(mempool, ledger)``.
-    * Otherwise ``ledger`` is the node configuration's protocol parameters (the
-      interim call the node's run makes until the cutover): the fail-closed mempool
-      over an :class:`InterimNodeLedger` (``interim_ledger``, or a new one at
-      ``Origin``) with :func:`interim_capacity_unit`. Returns ``(mempool, interim
-      ledger)``. Deleted at the cutover with the other interim symbols.
-
-    The capacity override and the timeouts default to Haskell's defaults
-    (``NoMempoolCapacityBytesOverride``, :data:`MEMPOOL_TIMEOUT_DEFAULTS`): the node's
-    configuration reader does not pass its values on yet.
+    ``ledger`` is the ``LedgerInterface`` (the node passes
+    ``chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db)``) and ``cfg``
+    the HFC ``LedgerConfig`` (``configLedger``, ``TopLevelConfig.ledger``). The mempool
+    runs over :data:`CARDANO_MEMPOOL_INSTANCES`; its capacity is
+    ``blockCapacityTxMeasure`` of the ticked ledger (MEMP-6) under
+    ``capacity_override`` (``srnMaybeMempoolCapacityOverride``, Node.hs:1182-1185;
+    cardano-node Run.hs:525), and ``timeout_config`` is ``rnMempoolTimeoutConfig``
+    (Run.hs:411-414). Both default to Haskell's defaults.
     """
-    if isinstance(ledger, LedgerInterface):
-        if cfg is None:
-            raise TypeError("open_node_mempool over a LedgerInterface needs the HFC LedgerConfig")
-        mempool = open_mempool(
-            CARDANO_MEMPOOL_INSTANCES,
-            registry,
-            ledger,
-            cfg,
-            capacity_override,
-            timeout_config,
-            tracer,
-            clock,
-        )
-        return mempool, ledger
-    node_ledger = InterimNodeLedger() if interim_ledger is None else interim_ledger
-    mempool = open_mempool(
-        FailClosedCardanoMempool(),
+    if not isinstance(ledger, LedgerInterface):
+        raise TypeError(f"open_node_mempool needs a LedgerInterface, not {type(ledger).__name__}")
+    if cfg is None:
+        raise TypeError("open_node_mempool needs the HFC LedgerConfig")
+    return open_mempool(
+        CARDANO_MEMPOOL_INSTANCES,
         registry,
-        node_ledger.interface,
-        NodeMempoolConfig(interim_capacity_unit(ledger)),
+        ledger,
+        cfg,
         capacity_override,
         timeout_config,
         tracer,
         clock,
     )
-    return mempool, node_ledger
 
 
 # ---------------------------------------------------------------------------
-# LocalTxSubmission: the fail-closed refusal never goes on the wire
+# LocalTxSubmission: the per-transaction refusal never goes on the wire
 # ---------------------------------------------------------------------------
 
 
@@ -742,15 +612,15 @@ class MempoolFailClosedNoReply(Exception):
     Haskell answers a submitted ``GenTx`` with ``MsgAcceptTx`` or with
     ``MsgRejectTx`` of the era's ``ApplyTxError``
     (``MiniProtocol/LocalTxSubmission/Server.hs:30-36``). The node cannot state
-    either for a tx its fail-closed mempool refused: it has not run the ledger
-    rules. So the reject encoder of :func:`node_codec_local_tx_submission`
-    raises this instead of encoding, the run ends with nothing written, and the
-    mux closes the connection (``network-mux Mux.hs:614-621``), as it does on a
-    ``GenTx`` that does not decode. No vibe-only reject bytes ever reach a
-    client. Recorded in ``docs/specs/gaps/mempool.md`` ("the node's mempool
-    rejects every transaction until M7.8.9"; VNODE-551, VNODE-573).
-
-    M7.8.9 deletes this class together with :class:`FailClosedCardanoMempool`.
+    either for a tx the ledger cannot judge yet (:class:`MempoolFailClosed`): it
+    has not run the era's rules. So the reject encoder of
+    :func:`node_codec_local_tx_submission` raises this instead of encoding, the
+    run ends with nothing written, and the mux closes the connection
+    (``network-mux Mux.hs:614-621``), as it does on a ``GenTx`` that does not
+    decode. No vibe-only reject bytes ever reach a client. Every other refusal
+    is sent as Haskell's ``MsgRejectTx``. Recorded in
+    ``docs/specs/gaps/mempool.md`` and ``docs/specs/gaps/miniprotocols_n2c.md``
+    (VNODE-551, VNODE-573).
     """
 
 

@@ -1,0 +1,330 @@
+{
+ "argv": [
+  "infra/devnet/scripts/battery_steps/sync_measure.sh"
+ ],
+ "commit": "520b9e7284ac77249af49a2408f8c383f4522a2a",
+ "ended_utc": "2026-12-29T19:16:23.727Z",
+ "env": {
+  "active_slots_coeff": 0.05,
+  "epoch_length": 500,
+  "expected_header_protocol_version": [
+   11,
+   6
+  ],
+  "genesis_protocol_version": {
+   "major": 10,
+   "minor": 0
+  },
+  "profile": "conway",
+  "security_param": 5,
+  "slot_length": 0.1,
+  "system_start": "2026-12-29T18:34:29Z",
+  "testnet_magic": 42
+ },
+ "exit": 0,
+ "group": "",
+ "images": {
+  "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "vibe-relay": "sha256:01e7301d92f3afd987adeb86065b0e04b79981f7217481dbe0db4d1c2a6d6d01"
+ },
+ "index": 3,
+ "kind": "state-changing",
+ "marks": {},
+ "name": "sync-measure",
+ "needles": {
+  "haskell-node-1": {
+   "Exception": 0,
+   "Traceback": 0
+  },
+  "vibe-relay": {
+   "Exception": 0,
+   "Traceback": 0
+  }
+ },
+ "reason": "caught up to block 644 (epoch 38) in 37.361 s, 22.138 blocks/s; 600 s steady, same tip 0.9817",
+ "started_utc": "2026-12-29T19:05:29.768Z",
+ "summary": {
+  "detail": {
+   "catchup": {
+    "block_no": 644,
+    "blocks_per_s_sync": 22.138,
+    "blocks_per_s_wall": 17.237,
+    "epoch": 38,
+    "first_block_no": 2,
+    "seconds_first_to_catch": 29.0,
+    "seconds_from_start": 37.361,
+    "slot": 19025,
+    "t_catch": 1798571172.822,
+    "t_first_block": 1798571143.822
+   },
+   "caught_up": true,
+   "epoch_length": 500,
+   "haskell_at_start": {
+    "block_no": 630,
+    "hash": "c31ab16708d7ec1f82357041010b9c0ab2afa990d32ad1fb8f9ebf6c8a6d786a",
+    "mempool": {
+     "capacity": 129024,
+     "count": 0,
+     "size": 0,
+     "slot": 18589
+    },
+    "slot": 18588
+   },
+   "load": null,
+   "memory": {
+    "all": {
+     "haskell-node-1": {
+      "cgroup_anon_bytes": {
+       "max": 91000832.0,
+       "mean": 82202585.47962382,
+       "p50": 81649664.0,
+       "p95": 85843968.0,
+       "samples": 319
+      },
+      "cgroup_current_bytes": {
+       "max": 103510016.0,
+       "mean": 95651345.65517241,
+       "p50": 95383552.0,
+       "p95": 98869248.0,
+       "samples": 319
+      },
+      "docker_mem_bytes": {
+       "max": 95641600.0,
+       "mean": 86717507.4106583,
+       "p50": 86413312.0,
+       "p95": 90808320.0,
+       "samples": 319
+      },
+      "vmrss_kb": {
+       "max": 154912.0,
+       "mean": 146300.66457680252,
+       "p50": 145780.0,
+       "p95": 149876.0,
+       "samples": 319
+      }
+     },
+     "vibe-relay": {
+      "cgroup_anon_bytes": {
+       "max": 184340480.0,
+       "mean": 182555676.89028212,
+       "p50": 184340480.0,
+       "p95": 184340480.0,
+       "samples": 319
+      },
+      "cgroup_current_bytes": {
+       "max": 233775104.0,
+       "mean": 229250834.45768026,
+       "p50": 231706624.0,
+       "p95": 233078784.0,
+       "samples": 319
+      },
+      "docker_mem_bytes": {
+       "max": 197443584.0,
+       "mean": 193998642.55799374,
+       "p50": 195862528.0,
+       "p95": 196612096.0,
+       "samples": 319
+      },
+      "vmrss_kb": {
+       "max": 206704.0,
+       "mean": 204849.39184952978,
+       "p50": 206704.0,
+       "p95": 206704.0,
+       "samples": 319
+      }
+     }
+    },
+    "catchup": {
+     "haskell-node-1": {
+      "cgroup_anon_bytes": {
+       "max": 91000832.0,
+       "mean": 86852877.4736842,
+       "p50": 85843968.0,
+       "p95": 91000832.0,
+       "samples": 19
+      },
+      "cgroup_current_bytes": {
+       "max": 103510016.0,
+       "mean": 99046238.31578948,
+       "p50": 98586624.0,
+       "p95": 103510016.0,
+       "samples": 19
+      },
+      "docker_mem_bytes": {
+       "max": 95641600.0,
+       "mean": 91127376.84210527,
+       "p50": 90632192.0,
+       "p95": 95641600.0,
+       "samples": 19
+      },
+      "vmrss_kb": {
+       "max": 154912.0,
+       "mean": 150863.7894736842,
+       "p50": 149876.0,
+       "p95": 154912.0,
+       "samples": 19
+      }
+     },
+     "vibe-relay": {
+      "cgroup_anon_bytes": {
+       "max": 184328192.0,
+       "mean": 154380395.78947368,
+       "p50": 183853056.0,
+       "p95": 184328192.0,
+       "samples": 19
+      },
+      "cgroup_current_bytes": {
+       "max": 230150144.0,
+       "mean": 189518470.7368421,
+       "p50": 222867456.0,
+       "p95": 230150144.0,
+       "samples": 19
+      },
+      "docker_mem_bytes": {
+       "max": 195969024.0,
+       "mean": 163715179.78947368,
+       "p50": 194228224.0,
+       "p95": 195969024.0,
+       "samples": 19
+      },
+      "vmrss_kb": {
+       "max": 206692.0,
+       "mean": 175571.57894736843,
+       "p50": 206228.0,
+       "p95": 206692.0,
+       "samples": 19
+      }
+     }
+    },
+    "steady": {
+     "haskell-node-1": {
+      "cgroup_anon_bytes": {
+       "max": 85848064.0,
+       "mean": 81908066.98666666,
+       "p50": 81649664.0,
+       "p95": 85843968.0,
+       "samples": 300
+      },
+      "cgroup_current_bytes": {
+       "max": 99979264.0,
+       "mean": 95436335.78666666,
+       "p50": 95137792.0,
+       "p95": 98705408.0,
+       "samples": 300
+      },
+      "docker_mem_bytes": {
+       "max": 91574272.0,
+       "mean": 86438215.68,
+       "p50": 86155264.0,
+       "p95": 90472448.0,
+       "samples": 300
+      },
+      "vmrss_kb": {
+       "max": 149880.0,
+       "mean": 146011.66666666666,
+       "p50": 145780.0,
+       "p95": 149876.0,
+       "samples": 300
+      }
+     },
+     "vibe-relay": {
+      "cgroup_anon_bytes": {
+       "max": 184340480.0,
+       "mean": 184340111.36,
+       "p50": 184340480.0,
+       "p95": 184340480.0,
+       "samples": 300
+      },
+      "cgroup_current_bytes": {
+       "max": 233775104.0,
+       "mean": 231767217.49333334,
+       "p50": 231804928.0,
+       "p95": 233078784.0,
+       "samples": 300
+      },
+      "docker_mem_bytes": {
+       "max": 197443584.0,
+       "mean": 195916595.2,
+       "p50": 195895296.0,
+       "p95": 196612096.0,
+       "samples": 300
+      },
+      "vmrss_kb": {
+       "max": 206704.0,
+       "mean": 206703.65333333332,
+       "p50": 206704.0,
+       "p95": 206704.0,
+       "samples": 300
+      }
+     }
+    }
+   },
+   "reason": "caught up to block 644 (epoch 38) in 37.361 s, 22.138 blocks/s; 600 s steady, same tip 0.9817",
+   "settings": {
+    "catchup_timeout": 2400.0,
+    "cmd": "run",
+    "haskell": "haskell-node-1",
+    "interval": 1.0,
+    "key": 3,
+    "load_rate": 2.0,
+    "max_lag": 2,
+    "mem_interval": 2.0,
+    "monitor_every": 5,
+    "steady": 600.0,
+    "vibe": "vibe-relay"
+   },
+   "started_at": "2026-12-29T19:05:35.603966247Z",
+   "steady": {
+    "end": {
+     "haskell": {
+      "block_no": 855,
+      "hash": "8f9aa6cdd590895efa6fbf7c72d7c600d3de1d5239a825510976258f80fc1d67",
+      "slot": 25003
+     },
+     "lag_blocks": 0,
+     "vibe": {
+      "block_no": 855,
+      "hash": "8f9aa6cdd590895efa6fbf7c72d7c600d3de1d5239a825510976258f80fc1d67",
+      "slot": 25003
+     }
+    },
+    "epochs": [
+     38,
+     50
+    ],
+    "in_sync_at_end": true,
+    "lag_blocks": {
+     "count": 601,
+     "max": 1.0,
+     "mean": 0.018302828618968387,
+     "p50": 0.0
+    },
+    "polls": 601,
+    "seconds": 600.0,
+    "share_same_tip": 0.9817
+   },
+   "t_end": 1798571772.8220928,
+   "t_start": 1798571135.4612722,
+   "verdict": "pass",
+   "vibe_mempool": {
+    "catchup": {
+     "capacity": 129024,
+     "max_count": 0,
+     "max_size": 0,
+     "polls": 6
+    },
+    "steady": {
+     "capacity": 129024,
+     "max_count": 0,
+     "max_size": 0,
+     "polls": 120
+    }
+   }
+  },
+  "reason": "caught up to block 644 (epoch 38) in 37.361 s, 22.138 blocks/s; 600 s steady, same tip 0.9817",
+  "verdict": "pass"
+ },
+ "verdict": "pass",
+ "voided_by": null
+}

@@ -86,25 +86,38 @@ async def test_a_vibe_mux_with_the_haskell_keep_alive_budget_tears_down_on_the_f
     vibe-node's own listener registers the budgets of the nodeToNodeProtocols
     table (M7.7.4, ``vibe.cardano.network.node_to_node``); this target isolates
     the mux: given keep-alive's 1,416 bytes, it fails with IngressQueueOverRun
-    and closes the connection, as Haskell's does.
+    and closes the connection, as Haskell's does. The handshake runs on the
+    bearer before the mux exists, as the node's listener runs it
+    (``runHandshakeServer``, framework Handshake.hs:238-277).
     """
-    from vibe.cardano.network.handshake.codec import PeerSharing
-    from vibe.cardano.network.handshake_protocol import run_handshake_server
+    from vibe.cardano.network.handshake import api as hs_api
+    from vibe.cardano.network.handshake import server as hs_server
+    from vibe.cardano.network.handshake.node_to_node_version import PeerSharing
+    from vibe.cardano.network.handshake.node_to_node_versions import node_to_node_versions
 
+    versions = node_to_node_versions(
+        42, lambda _v, agreed: agreed, peer_sharing=PeerSharing.DISABLED
+    )
     failures: list[BaseException] = []
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        mux = Multiplexer(Bearer(reader, writer), is_initiator=False)
-        hs = mux.add_protocol(mux_peer.HANDSHAKE)
-        mux.add_protocol_pair(mux_peer.KEEP_ALIVE, mux_peer.HASKELL_KEEP_ALIVE_INGRESS_LIMIT)
-        task = asyncio.create_task(mux.run())
+        bearer = Bearer(reader, writer)
+        mux: Multiplexer | None = None
         try:
-            await run_handshake_server(hs, 42, peer_sharing=PeerSharing.DISABLED)
-            await task
+            run = await hs_server.run_handshake_server_on_bearer(
+                bearer, lambda data: hs_server.run_n2n_handshake_server(data, versions)
+            )
+            assert isinstance(run.outcome, hs_api.HandshakeNegotiationResult), run.outcome
+            mux = Multiplexer(bearer, is_initiator=False)
+            mux.add_protocol_pair(mux_peer.KEEP_ALIVE, mux_peer.HASKELL_KEEP_ALIVE_INGRESS_LIMIT)
+            await mux.run()
         except Exception as exc:  # the mux failure under test
             failures.append(exc)
         finally:
-            await mux.close()
+            if mux is not None:
+                await mux.close()
+            else:
+                writer.close()
 
     server = await asyncio.start_server(handle, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]

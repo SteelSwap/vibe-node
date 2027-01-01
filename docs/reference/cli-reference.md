@@ -102,10 +102,14 @@ mempool, LedgerDB and network settings are parsed and checked but not yet acted
 on; the gap entry names the module that wires each.
 
 `ConsensusMode: GenesisMode` parses (the official mainnet and preview files use
-it) and is then refused: vibe-node implements Praos mode only. Use a copy of the
+it) and is then refused: vibe-node implements Praos mode only, until Genesis
+mode lands ([M7.3.19](../development/genesis-mode.md)). Use a copy of the
 file with `"ConsensusMode": "PraosMode"` and without `LowLevelGenesisOptions`
 (valid only in Genesis mode); nothing else changes, so every hash still holds.
 The preview compose file's `genesis-init` service makes that copy with `jq`.
+`LowLevelGenesisOptions` is already parsed and checked as cardano-node does,
+in every mode, and resolved with `mkGenesisConfig` (M7.3.19a; see
+[the Genesis configuration](../development/subsystems/consensus.md#the-genesis-configuration-m7319a-vnode-784)).
 
 ### Genesis hashes
 
@@ -183,11 +187,13 @@ can be added there without touching the genesis readers.
 Configuration does not come from the environment. These variables are still
 read, each by the module that owns it, until that module replaces it.
 `VIBE_MITHRIL_SNAPSHOT_PATH` is gone since M7.2.7: `--database-path` is the
-Mithril download (a Haskell-layout database), opened in place.
+Mithril download (a Haskell-layout database), opened in place. `VIBE_STRICT_SYNC`
+is gone since M7.7.12c: nothing read it after the legacy block processor was
+deleted.
 
 | Variable | Read by | Until |
 |----------|---------|-------|
-| `VIBE_LEDGER_ORACLE_CONFIG`, `VIBE_STRICT_SYNC`, `VIBE_ERROR_LOG` | run loop and sync | their owners' rework |
+| `VIBE_LEDGER_ORACLE_CONFIG`, `VIBE_ERROR_LOG` | run loop and sync | their owners' rework |
 | `VIBE_LOG_FORMAT` | logging | |
 | `VIBE_TRACE_ADD_BLOCK` | the ChainDB (`1`: log every change of the selected chain, Haskell's `TraceAddBlockEvent` `AddedToCurrentChain` / `SwitchedToAFork`; read by the devnet kill-cycle harness) | the tracing port reads `TraceOptions` |
 

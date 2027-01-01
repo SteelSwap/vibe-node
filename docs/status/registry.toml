@@ -55,6 +55,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.0.8c"
+slug = "decode-edge-probes"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.0.10"
 slug = "ledger-oracle-apply-tx"
 session = "S0a"
@@ -269,6 +277,30 @@ session = "S0b"
 kind = "repair"
 findings = ["EVID-4", "EVID-11"]
 labels = []
+
+[[module]]
+id = "m7.0.16"
+slug = "genesis-oracle"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
+id = "m7.0.16c"
+slug = "genesis-oracle-csj-loe"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
+id = "m7.0.16b"
+slug = "scheduled-injector"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = ["genesis"]
 
 [[module]]
 id = "m7.1.0"
@@ -550,6 +582,14 @@ findings = ["SER-7"]
 labels = []
 
 [[module]]
+id = "m7.2.14"
+slug = "deterministic-clock"
+session = "S2"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
 id = "m7.3.0a"
 slug = "contracts-praos"
 session = "S3a"
@@ -722,8 +762,24 @@ id = "m7.3.17"
 slug = "hardfork-time-wiring"
 session = "S3b"
 kind = "repair"
-findings = ["CDB-06", "CPH-19", "FORGE-7", "RUN-6", "BHFC-3"]
+findings = ["FORGE-7", "RUN-6", "BHFC-3"]
 labels = []
+
+[[module]]
+id = "m7.3.19"
+slug = "genesis-mode"
+session = "S3b"
+kind = "repair"
+findings = ["RUN-19"]
+labels = ["genesis"]
+
+[[module]]
+id = "m7.3.20"
+slug = "genesis-density-disconnector"
+session = "S3a"
+kind = "repair"
+findings = []
+labels = ["genesis"]
 
 [[module]]
 id = "m7.4.0a"
@@ -1214,6 +1270,14 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.6.10"
+slug = "chainsel-loe"
+session = "S6"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
 id = "m7.7.0"
 slug = "contracts"
 session = "S7"
@@ -1350,12 +1414,65 @@ findings = []
 labels = []
 
 [[module]]
+id = "m7.7.12f"
+slug = "throw-safe-locks-core"
+session = "S7"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.7.13"
 slug = "chainsync-client-validation"
 session = "S7"
 kind = "repair"
-findings = ["NET-5"]
+# CPH-19 (no header in-future check) moved here from m7.3.17 on 2026-12-29
+# with its devnet InFutureCheck acceptance: checkTime runs in the ChainSync
+# client (VNODE-574). CDB-06 (no InFutureCheck / clock skew), the same
+# defect, followed it on 2026-12-30 (M7.7.13 review): m7.3.17.toml already
+# said it closes with M7.7.13.
+findings = ["NET-5", "CPH-19", "CDB-06"]
 labels = []
+
+[[module]]
+id = "m7.7.14"
+slug = "chainsync-lop-historicity"
+session = "S7"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
+id = "m7.7.15"
+slug = "chainsync-jumping"
+session = "S7"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
+id = "m7.7.16"
+slug = "genesis-blockfetch"
+session = "S7"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
+id = "m7.7.17"
+slug = "outbound-connections-state"
+session = "S7"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
+id = "m7.7.18"
+slug = "big-ledger-peers"
+session = "S7"
+kind = "repair"
+findings = ["NET-15"]
+labels = ["genesis"]
 
 [[module]]
 id = "m7.8.0a"
@@ -1512,6 +1629,14 @@ slug = "shelley-block-forging"
 session = "S8b"
 kind = "repair"
 findings = ["FORGE-8"]
+labels = []
+
+[[module]]
+id = "m7.8.8b"
+slug = "tpraos-forging"
+session = "S8b"
+kind = "repair"
+findings = []
 labels = []
 
 [[module]]
