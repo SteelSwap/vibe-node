@@ -1,0 +1,67 @@
+{ "bootStakeholders":
+    { "0415c1d4f7f6081228448513a2b95ff821b73079c78b157ffed3b3e9": 1
+    , "3bdb9e46c73602aa2fa388aaeb136403dff2f0710946a7d5c15723c0": 1
+    , "ac44d7e2b1625e1eb8b0ba01ba5575a47fe617f316736b07e2588f74": 1
+    }
+, "heavyDelegation":
+    { "0415c1d4f7f6081228448513a2b95ff821b73079c78b157ffed3b3e9":
+        { "omega": 0
+        , "issuerPk":
+            "uW4/uTew4vj1ouVnglGi2wKq2CMgxPluT5k0CayXLB6GIgJ1tbZitGEarnk5EXkqvjKXPOac+Ut19F33y/HOHg=="
+        , "delegatePk":
+            "pDPzs2MeG7aCuIDgJAqtLpYaCQWbI/4lRuZ7T7mscCNzEkjdatGOxi4JVwEJgVXnOaOcmOsPjCLaa/2fE0bZOA=="
+        , "cert":
+            "d906761c0a9b1116837c6b0c50a803a05458b974bf9ffc007b5c6c12daf3c5840dcbbda234310f8a39e8944c8f86343ccd2c809fd7cfa29c12f42468fda71908"
+        }
+    , "3bdb9e46c73602aa2fa388aaeb136403dff2f0710946a7d5c15723c0":
+        { "omega": 0
+        , "issuerPk":
+            "pUBEp1+nvSa8OpDwUnWdWt39iN1aMp1YKDy2RQr3tfEC1YzHKnKDs2a3YP6oqdSDbN+TCQH5xm6P4XCXFItY8g=="
+        , "delegatePk":
+            "lPmFf1JCqycfuHceLLsDtVlcJWs+gdqaHMssXOG08GD32CU8HtYhG+o01V6cOx91qcHDJpmLUrfCRns42JhfuA=="
+        , "cert":
+            "87a72a575029064aec9b944329c51599ea929488d9c88e28559e5b0701785593c1a09a2d68cc7389a395e13f9b97a742ec0e978b769384bfdac9d90bfff52706"
+        }
+    , "ac44d7e2b1625e1eb8b0ba01ba5575a47fe617f316736b07e2588f74":
+        { "omega": 0
+        , "issuerPk":
+            "plflpOmnyeZZqeuFm4EKXXUgMNrv2CokzMMJk9szjjGs6hVIS12uBXrEb0VOla3xchn0I9TGyk3D/djC8i71Ig=="
+        , "delegatePk":
+            "PzifT+4mM7OTxoUOcQ1kC4MBOL4JyjSGMY6HoCQlGgNHkv3OD4SYA8u0YtTnr3ucGim8rbdUW2UjGIh0k4ILBg=="
+        , "cert":
+            "f7bb1b2de7bf6b0cec6f9252ef6ade40926471dff344d22e664e5b2067b80386d507064cb6b445d39f506b087960974c8ee08382a2331522c09cd64e80c67001"
+        }
+    }
+, "startTime": 1798748946
+, "nonAvvmBalances":
+    { "2657WMsDfac6VHjyv3JFH5fuoXqDki73kbbKVX9nuki7c9GqaDvij2EsNcLidNyVR":
+        "3000000000"
+    , "2657WMsDfac6jgTruj6RPxDa8oL9gzun83TuPUKDzWbCfv8PNp46MFatKabRSULRa":
+        "3000000000"
+    , "2657WMsDfac7iZ8MPschXjQU92iS9dFZ9Ae4mPRwD8jwqRrwcH4pyjZEfJ82bGhWp":
+        "3000000000"
+    }
+, "blockVersionData":
+    { "scriptVersion": 0
+    , "slotDuration": "1000"
+    , "maxBlockSize": "2000000"
+    , "maxHeaderSize": "2000000"
+    , "maxTxSize": "4096"
+    , "maxProposalSize": "700"
+    , "mpcThd": "20000000000000"
+    , "heavyDelThd": "300000000000"
+    , "updateVoteThd": "1000000000000"
+    , "updateProposalThd": "100000000000000"
+    , "updateImplicit": "10000"
+    , "softforkRule":
+        { "initThd": "900000000000000"
+        , "minThd": "600000000000000"
+        , "thdDecrement": "50000000000000"
+        }
+    , "txFeePolicy":
+        { "summand": "155381000000000" , "multiplier": "43946000000" }
+    , "unlockStakeEpoch": "18446744073709551615"
+    }
+, "protocolConsts": { "k": 5 , "protocolMagic": 42 }
+, "avvmDistr": {}
+}

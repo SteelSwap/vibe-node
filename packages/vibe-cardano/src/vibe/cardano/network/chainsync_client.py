@@ -37,13 +37,19 @@ header codec (:func:`read_cardano_header`), which keeps the header's
 original bytes; a header that does not decode fails the receive
 (``DecoderFailure``) and so the connection.
 
+Every rolled-forward header goes through the :class:`HeaderChecks` of
+the :class:`ConfigEnv` in ``rollForward``'s order (C:1483-1527):
+``recordHeaderArrival``, ``checkKnownInvalid`` (C:1652-1691), ``checkTime``
+(C:1712-1888: the in-future check, the forecast horizon and the waits on
+our selection) and ``checkValid``'s ``validateHeader`` (C:1900-1933). The
+node's checks are
+:class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`
+(M7.7.13); :func:`bracket_chain_sync_client` runs the
+``rejectInvalidBlocks`` watcher (:func:`invalid_block_rejector`, C:2103-2163)
+around the client.
+
 Not here (out of this module's scope, see ``docs/specs/gaps/networking.md``):
 
-* Header validation. ``checkKnownInvalid``, ``checkTime`` (the in-future
-  check and the forecast horizon) and ``validateHeader`` inside
-  ``checkValid`` are the :class:`HeaderChecks` hooks; the default
-  :class:`UnvalidatedHeaderChecks` validates nothing (m7.7.13). The
-  ``rejectInvalidBlocks`` watcher of ``bracketChainSyncClient`` is m7.7.13's too.
 * ChainSync jumping and the limit on patience are Genesis features, disabled
   in Praos mode (``CSJDisabled``, ``ChainSyncLoPBucketDisabled``,
   ``Node/Genesis.hs:116-117``); the client runs ``noJumping``'s behaviour
@@ -69,7 +75,6 @@ from typing import Any, Generic, Protocol, TypeVar
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.consensus.header_validation import (
     AnnTip,
-    HeaderState,
     HeaderStateHistory,
     HeaderStateWithTime,
     HeaderWithTime,
@@ -154,14 +159,16 @@ __all__ = [
     "InvalidBlock",
     "InvalidIntersection",
     "InvalidJumpResponse",
+    "REJECT_INVALID_BLOCKS_LABEL",
     "KnownIntersectionState",
     "LoPBucket",
     "NoLongerIntersects",
     "NoMoreIntersection",
     "RolledBackPastIntersection",
     "StillIntersects",
+    "TraceAccessingForecastHorizon",
+    "TraceWaitingBeyondForecastHorizon",
     "UnknownIntersectionState",
-    "UnvalidatedHeaderChecks",
     "attempt_rollback",
     "bracket_chain_sync_client",
     "chain_sync_client",
@@ -169,6 +176,7 @@ __all__ = [
     "default_chain_db_view",
     "default_mk_pipeline_decision",
     "fib",
+    "invalid_block_rejector",
     "mk_offsets",
     "our_tip_from_chain",
     "read_cardano_header",
@@ -398,6 +406,20 @@ class TraceValidatedHeader:
 
 
 @dataclass(frozen=True, slots=True)
+class TraceWaitingBeyondForecastHorizon:
+    """The header's slot is beyond the forecast horizon: the client waits (C:2402-2404)."""
+
+    slot: SlotNo
+
+
+@dataclass(frozen=True, slots=True)
+class TraceAccessingForecastHorizon:
+    """The slot that was beyond the forecast horizon has entered it (C:2405-2407)."""
+
+    slot: SlotNo
+
+
+@dataclass(frozen=True, slots=True)
 class TraceGaveLoPToken:
     gave: bool
     header: Any
@@ -533,22 +555,31 @@ class StillIntersects(Generic[H]):
 
 
 class HeaderChecks(Protocol):
-    """The header checks of ``rollForward``, as hooks (header validation is m7.7.13).
+    """The header checks of ``rollForward`` (C:1483-1527), in the order the client calls them.
 
-    * ``record_header_arrival``: ``InFutureCheck.recordHeaderArrival`` (C:1495).
-    * ``check_known_invalid``: ``checkKnownInvalid`` (C:1646-1693); raises
-      :class:`InvalidBlock`. Haskell looks up ``headerPrevHash hdr`` under
-      ``DiffusionPipeliningOn`` (the node's default) and ``headerHash hdr``
-      under ``DiffusionPipeliningOff`` (C:1689-1692); m7.7.13 ports it.
+    The node's are
+    :class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`;
+    the protocol is the seam between the block-agnostic client and the
+    block's configuration (Haskell's ``ConfigEnv`` ``cfg``,
+    ``someHeaderInFutureCheck``, ``chainDbView`` and
+    ``getDiffusionPipeliningSupport``, C:775-785).
+
+    * ``record_header_arrival``: ``InFutureCheck.recordHeaderArrival``
+      (C:1495), the header's arrival, called as soon as it arrives.
+    * ``check_known_invalid``: ``checkKnownInvalid`` (C:1652-1691); raises
+      :class:`InvalidBlock`.
     * ``check_time``: ``checkTime`` (C:1712-1888): ``NoLongerIntersects``, or
-      ``StillIntersects((ledger_view, slot_time), kis)``; it must reach the
-      current chain through ``intersects_with_current_chain``.
-    * ``validate_header``: ``HeaderStateHistory.validateHeader`` inside
+      ``StillIntersects((ledger_view, slot_time), kis)``; it reaches the
+      current chain only through ``intersects_with_current_chain`` and traces
+      the forecast-horizon events to ``tracer``; raises
+      :class:`InFutureHeaderExceedsClockSkew` or :class:`CandidateTooSparse`.
+    * ``validate_header``: ``HeaderStateHistory.validateHeader cfg`` inside
       ``checkValid`` (C:1926-1933): the history with the header's new state
-      appended; raises ``vibe.cardano.consensus.header_validation.HeaderError``.
+      appended; raises ``vibe.cardano.consensus.header_validation.HeaderError``,
+      which the client wraps in :class:`HeaderError`.
     """
 
-    def record_header_arrival(self, hdr: Any) -> Any: ...
+    async def record_header_arrival(self, hdr: Any) -> Any: ...
 
     def check_known_invalid(self, hdr: Any) -> None: ...
 
@@ -560,51 +591,12 @@ class HeaderChecks(Protocol):
         intersects_with_current_chain: Callable[
             [KnownIntersectionState], NoLongerIntersects | StillIntersects[Any]
         ],
+        tracer: Callable[[object], None],
     ) -> NoLongerIntersects | StillIntersects[Any]: ...
 
     def validate_header(
         self, ledger_view: Any, hdr: Any, slot_time: Any, history: HeaderStateHistory[Any]
     ) -> HeaderStateHistory[Any]: ...
-
-
-class UnvalidatedHeaderChecks:
-    """The :class:`HeaderChecks` stand-in until m7.7.13: no check rejects anything.
-
-    ``check_time`` keeps only the part of ``checkTime`` that is not about
-    time: ``intersectsWithCurrentChain`` (its ``readLedgerState``, C:1797-1806),
-    with no ledger view and no slot time. ``validate_header`` appends the
-    header's annotated tip as a new header state carrying the previous chain-
-    dependent state forward, unvalidated, so the history keeps the candidate's
-    tips (the ``theirHeaderStateHistory`` invariant, C:701-725).
-    """
-
-    def record_header_arrival(self, hdr: Any) -> None:
-        return None
-
-    def check_known_invalid(self, hdr: Any) -> None:
-        return None
-
-    async def check_time(
-        self,
-        kis: KnownIntersectionState,
-        arrival: Any,
-        slot: SlotNo,
-        intersects_with_current_chain: Callable[
-            [KnownIntersectionState], NoLongerIntersects | StillIntersects[Any]
-        ],
-    ) -> NoLongerIntersects | StillIntersects[Any]:
-        r = intersects_with_current_chain(kis)
-        if isinstance(r, NoLongerIntersects):
-            return r
-        return StillIntersects((None, None), r.kis)
-
-    def validate_header(
-        self, ledger_view: Any, hdr: Any, slot_time: Any, history: HeaderStateHistory[Any]
-    ) -> HeaderStateHistory[Any]:
-        f = hdr.get_header_fields()
-        chain_dep = history.current().hswt_header_state.header_state_chain_dep
-        state = HeaderState(AnnTip(f.slot, f.block_no, f.hash), chain_dep)
-        return history.append(HeaderStateWithTime(state, slot_time))
 
 
 def default_mk_pipeline_decision() -> MkPipelineDecision:
@@ -625,8 +617,12 @@ class ConfigEnv:
     Attributes:
         security_param: ``k``.
         chain_db_view: ``chainDbView``.
+        header_checks: the header checks of ``rollForward`` over ``cfg``,
+            ``someHeaderInFutureCheck``, ``chainDbView`` and
+            ``getDiffusionPipeliningSupport`` (:class:`HeaderChecks`). No
+            default: the node passes
+            :class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`.
         mk_pipeline_decision0: ``mkPipelineDecision0``.
-        header_checks: ``someHeaderInFutureCheck`` and the validation of ``checkValid``.
         historicity_check: ``historicityCheck``'s ``judgeMessageHistoricity``;
             raises the ``HistoricityException`` to wrap in :class:`HistoricityError`.
         read_header: the header decoder of the codec (``decodeNodeToNode``).
@@ -635,10 +631,10 @@ class ConfigEnv:
 
     security_param: int
     chain_db_view: ChainDbView
+    header_checks: HeaderChecks
     mk_pipeline_decision0: MkPipelineDecision = dataclasses.field(
         default_factory=default_mk_pipeline_decision
     )
-    header_checks: HeaderChecks = dataclasses.field(default_factory=UnvalidatedHeaderChecks)
     historicity_check: Callable[[HistoricalChainSyncMessage, HeaderStateWithTime[Any]], None] = (
         no_historicity_check
     )
@@ -910,33 +906,111 @@ class ChainSyncClientCodec(ChainSyncCodec):
 # ---------------------------------------------------------------------------
 
 
+#: The label of the ``rejectInvalidBlocks`` watcher thread (C:382).
+REJECT_INVALID_BLOCKS_LABEL = "ChainSync.Client.rejectInvalidBlocks"
+
+
+def invalid_block_rejector(
+    tracer: Callable[[object], None],
+    version: object,
+    pipelining: Any,
+    get_is_invalid_block: Callable[[], Any],
+    get_candidate: Callable[[], AnchoredFragment[Any]],
+) -> Any:
+    """The watcher that disconnects a peer whose candidate holds a block now known invalid.
+
+    It watches ``getIsInvalidBlock`` (its fingerprint) and, on every change,
+    and once at the start (``wInitial = Nothing``), scans the candidate
+    newest first. Under ``DiffusionPipeliningOn`` the candidate's tip is
+    skipped (``drop 1``): it may be a tentative header. The first invalid
+    header is traced as :class:`TraceException` and raised as
+    :class:`InvalidBlock` of its own point and hash; the watcher thread dies
+    with it, and its ``link`` re-raises it in the client
+    (:func:`bracket_chain_sync_client`).
+
+    Args:
+        get_is_invalid_block: ``getIsInvalidBlock``: a ``WithFingerprint``
+            of the lookup ``hash -> reason | None``.
+        get_candidate: ``csCandidate <$> readTVar varState``: the candidate,
+            of ``HeaderWithTime`` s.
+
+    Haskell: ``invalidBlockRejector`` (C:2103-2163).
+    """
+    from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
+        DiffusionPipeliningSupport,
+    )
+    from vibe.core.resource_registry import Watcher
+
+    del version  # ``_version``: unused, as in Haskell (C:2120)
+
+    def check_invalid(is_invalid_block: Callable[[bytes], Any]) -> None:
+        their_frag = get_candidate()
+        newest_first = their_frag.to_newest_first()
+        if pipelining is DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON:
+            newest_first = newest_first[1:]
+        for hwt in newest_first:
+            hdr = hwt.hwt_header
+            reason = is_invalid_block(block_hash(hdr))
+            if reason is not None:
+                ex = InvalidBlock(block_point(hdr), block_hash(hdr), reason)
+                tracer(TraceException(ex))
+                raise ex
+
+    return Watcher(
+        w_fingerprint=lambda w: w.get_fingerprint,
+        w_initial=None,
+        w_notify=lambda w: check_invalid(w.forget_fingerprint),
+        w_reader=lambda _tx: get_is_invalid_block(),
+    )
+
+
 @asynccontextmanager
 async def bracket_chain_sync_client(
-    var_handles: ChainSyncClientHandleCollection[Any], peer: object
+    var_handles: ChainSyncClientHandleCollection[Any],
+    peer: object,
+    *,
+    tracer: Callable[[object], None],
+    chain_db_view: ChainDbView,
+    version: object,
+    pipelining: Any,
 ) -> AsyncIterator[ChainSyncStateView]:
-    """Register the peer's :class:`ChainSyncClientHandle` for the client's lifetime.
+    """Register the peer's :class:`ChainSyncClientHandle` and run the invalid-block watcher.
 
     A fresh ``ChainSyncState`` (empty candidate anchored at genesis), the
     handle added to ``var_handles`` on entry and removed on exit (also on
-    failure). ``cschGDDKill`` is ``throwTo tid DensityTooLow``: here the
-    client task is cancelled and :class:`DensityTooLow` raised from the block.
+    failure), and inside that the ``rejectInvalidBlocks`` watcher
+    (:func:`invalid_block_rejector` over ``chain_db_view.get_is_invalid_block``
+    and the candidate) around the block, as ``withWatcher`` runs it.
+
+    ``cschGDDKill`` is ``throwTo tid DensityTooLow`` and the watcher's
+    ``link`` throws ``ExceptionInLinkedThread`` to the same thread. The
+    client is a task, so both go through an
+    :class:`~vibe.core.resource_registry.AsyncThrowTarget`: the exception is
+    recorded and the task cancelled, from whatever thread throws, and the
+    block's ``CancelledError`` is raised as the recorded exception. The
+    watcher's failure arrives as ``ExceptionInLinkedThread
+    "ChainSync.Client.rejectInvalidBlocks" (InvalidBlock ...)``, as in
+    Haskell; the consensus rethrow policy looks through the wrapper either
+    way (``RethrowPolicy.hs:117-122``,
+    :func:`vibe.cardano.node.static_peers.shuts_down_node`).
+
     The LoP bucket is disabled (``dummyConfig``) and CSJ is ``CSJDisabled``:
     jumping state ``Disengaged DisengagedDone``, jump info ``Nothing``.
 
-    Haskell: ``bracketChainSyncClient`` (C:342-497), its ``CSJDisabled`` arm
-    of ``withCSJCallbacks`` (C:418-435). The ``rejectInvalidBlocks`` watcher
-    (``invalidBlockRejector``, C:2103-2163) is m7.7.13's.
+    Haskell: ``bracketChainSyncClient`` (C:342-497): ``withWatcher
+    "ChainSync.Client.rejectInvalidBlocks"`` (C:381-384) inside the
+    ``CSJDisabled`` arm of ``withCSJCallbacks`` (C:418-435), and
+    ``invalidBlockWatcher`` (C:463-469).
     """
+    from vibe.core.resource_registry import AsyncThrowTarget, with_watcher_async
     from vibe.core.stm import TVar
 
     state = TVar(initial_chain_sync_state())
-    task = asyncio.current_task()
-    killed: list[ChainSyncClientException] = []
+    target = AsyncThrowTarget()
 
     def gdd_kill() -> None:
-        killed.append(DensityTooLow())
-        if task is not None:
-            task.cancel()
+        """``throwTo tid DensityTooLow``: safe from any thread."""
+        target.throw_to(DensityTooLow())
 
     handle = ChainSyncClientHandle(
         csch_gdd_kill=gdd_kill,
@@ -958,14 +1032,26 @@ async def bracket_chain_sync_client(
         ),
         csv_lop_bucket=LoPBucket(),
     )
+    get_is_invalid_block = chain_db_view.get_is_invalid_block
+    if get_is_invalid_block is None:
+        raise ValueError("bracket_chain_sync_client needs the ChainDbView's getIsInvalidBlock")
+    watcher = invalid_block_rejector(
+        tracer,
+        version,
+        pipelining,
+        get_is_invalid_block,
+        lambda: atomically(lambda tx: tx.read(state).cs_candidate),
+    )
     atomically(lambda tx: var_handles.cschc_add_handle(tx, peer, handle))
     try:
-        yield view
-    except asyncio.CancelledError:
-        if killed:
-            raise killed[0] from None
-        raise
+        try:
+            async with with_watcher_async(REJECT_INVALID_BLOCKS_LABEL, watcher, target):
+                yield view
+        except asyncio.CancelledError:
+            target.reraise()
+            raise
     finally:
+        target.close()
         atomically(lambda tx: var_handles.cschc_remove_handle(tx, peer))
 
 
@@ -1240,12 +1326,19 @@ class _Client:
         """Process a header (C:1484-1530)."""
         checks = self.cfg.header_checks
         try:
-            arrival = checks.record_header_arrival(hdr)
+            arrival = await checks.record_header_arrival(hdr)
             arrival_time = time.monotonic()
             slot = block_slot(hdr)
             checks.check_known_invalid(hdr)
             self.dyn.set_latest_slot(slot)
-            r = await checks.check_time(kis, arrival, slot, self._intersects_with_current_chain)
+            # ``pauseBucket``: the LoP bucket is paused for all of ``checkTime`` (C:1726, 1886-1895).
+            self.dyn.lop_bucket.lb_pause()
+            try:
+                r = await checks.check_time(
+                    kis, arrival, slot, self._intersects_with_current_chain, self.trace
+                )
+            finally:
+                self.dyn.lop_bucket.lb_resume()
             if isinstance(r, NoLongerIntersects):
                 await self._drain_the_pipe()
                 return _FindIntersection(

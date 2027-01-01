@@ -629,17 +629,19 @@ class BlockFetchConsensusInterfaceImpl:
         """``fromRelativeTime (getSystemStart bcfg) . hwtSlotRelativeTime`` (CI:295-298).
 
         Raises:
-            ValueError: the header has no slot time. Until m7.7.13 the
-                stand-in header checks (``UnvalidatedHeaderChecks``) give
-                none, where Haskell always has one.
+            ValueError: the header has no slot time. The node's chain-sync
+                header checks give every header its slot onset (M7.7.13);
+                only the test stand-in ``UnvalidatedHeaderChecks``
+                (``vibe.cardano.testing.fakes``) gives none, where Haskell
+                always has one.
         """
         from vibe.cardano.consensus.blockchain_time import from_relative_time
 
         t = hwt.hwt_slot_relative_time
         if t is None:
             raise ValueError(
-                "headerForgeUTCTime: the header has no slot time (unvalidated chain-sync "
-                "header checks give none until m7.7.13)"
+                "headerForgeUTCTime: the header has no slot time (the test stand-in "
+                "UnvalidatedHeaderChecks gives none)"
             )
         return from_relative_time(self.system_start, t)
 

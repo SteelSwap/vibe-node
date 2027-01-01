@@ -86,6 +86,7 @@ from vibe.cardano.network.pipeline_decision import (
     pipeline_decision_low_high_mark,
     run_pipeline_decision,
 )
+from vibe.cardano.testing.fakes.chainsync_header_checks import UnvalidatedHeaderChecks
 from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.limits import (
     DecoderFailure,
@@ -182,6 +183,17 @@ class FakeDb:
             get_current_chain=lambda: fragment(self.chain, self.k),
             get_header_state_history=lambda: history(self.chain, self.k),
         )
+
+
+def cfg_env(**kw: Any) -> csc.ConfigEnv:
+    """A ``ConfigEnv`` with the test stand-in header checks unless ``header_checks`` is given.
+
+    These tests check the client's state machine over hand-made headers that no
+    ledger validates; the header checks are tested in
+    ``test_chainsync_header_checks.py`` and ``tests/conformance``.
+    """
+    kw.setdefault("header_checks", UnvalidatedHeaderChecks())
+    return csc.ConfigEnv(**kw)
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +362,7 @@ async def run_client(
     **cfg_kw: Any,
 ) -> tuple[Any, Channel]:
     ch = Channel()
-    cfg = csc.ConfigEnv(
+    cfg = cfg_env(
         security_param=k if k is not None else db.k,
         chain_db_view=db.view(),
         read_header=read_th,
@@ -590,7 +602,7 @@ async def test_rollback_within_candidate_then_forward() -> None:
     server = Server(c)
     rec = Recorder()
     ch = Channel()
-    cfg = csc.ConfigEnv(security_param=10, chain_db_view=db.view(), read_header=read_th)
+    cfg = cfg_env(security_param=10, chain_db_view=db.view(), read_header=read_th)
     srv = asyncio.create_task(server.run(ch))
     stop = asyncio.Event()
 
@@ -635,7 +647,7 @@ async def test_rollback_past_anchor_is_rolled_back_past_intersection() -> None:
     server = Server(c[:10])
     ch = Channel()
     rec = Recorder()
-    cfg = csc.ConfigEnv(security_param=4, chain_db_view=db.view(), read_header=read_th)
+    cfg = cfg_env(security_param=4, chain_db_view=db.view(), read_header=read_th)
     srv = asyncio.create_task(server.run(ch))
     task = asyncio.create_task(csc.chain_sync_client(cfg, rec.env(), ch))
     for _ in range(200):
@@ -662,7 +674,7 @@ async def test_most_recent_intersection_advances_and_moves_back() -> None:
     c = chain(10)
     db = FakeDb(c, k=6)
     ch = Channel()
-    cfg = csc.ConfigEnv(security_param=6, chain_db_view=db.view(), read_header=read_th)
+    cfg = cfg_env(security_param=6, chain_db_view=db.view(), read_header=read_th)
     client = csc._Client(cfg, Recorder().env(), None)  # type: ignore[arg-type]
     uis = csc.UnknownIntersectionState(fragment(c, 6), history(c, 6), 0)
     step = client._intersect_found(pt(c[5]), tip_of(c), uis)
@@ -696,7 +708,7 @@ async def test_our_chain_moving_trims_the_candidate() -> None:
     """``intersectsWithCurrentChain``: trim theirFrag to ourFrag's new anchor (C:959-993)."""
     c = chain(12)
     db = FakeDb(c[:8], k=4)
-    cfg = csc.ConfigEnv(security_param=4, chain_db_view=db.view(), read_header=read_th)
+    cfg = cfg_env(security_param=4, chain_db_view=db.view(), read_header=read_th)
     client = csc._Client(cfg, Recorder().env(), None)  # type: ignore[arg-type]
     uis = csc.UnknownIntersectionState(fragment(c[:8], 4), history(c[:8], 4), 0)
     kis = client._intersect_found(pt(c[7]), tip_of(c), uis).kis
@@ -723,11 +735,11 @@ async def test_no_longer_intersecting_restarts_find_intersection() -> None:
     server = Server(c)
     rec = Recorder()
 
-    class Switching(csc.UnvalidatedHeaderChecks):
-        async def check_time(self, kis, arrival, slot, iwcc):  # type: ignore[no-untyped-def]
+    class Switching(UnvalidatedHeaderChecks):
+        async def check_time(self, kis, arrival, slot, iwcc, tracer):  # type: ignore[no-untyped-def]
             if slot >= c[8].slot:
                 db.chain = chain(5, "x")  # our selection jumped to an unrelated chain
-            return await super().check_time(kis, arrival, slot, iwcc)
+            return await super().check_time(kis, arrival, slot, iwcc, tracer)
 
     result, ch = await run_client(db, server, rec, header_checks=Switching())
     assert result == csc.NoMoreIntersection(tip_of(db.chain), tip_of(c))
@@ -751,7 +763,7 @@ async def test_await_reply_sets_idling_and_roll_forward_clears_it() -> None:
     server = Server(c)
     rec = Recorder()
     ch = Channel()
-    cfg = csc.ConfigEnv(security_param=4, chain_db_view=db.view(), read_header=read_th)
+    cfg = cfg_env(security_param=4, chain_db_view=db.view(), read_header=read_th)
     srv = asyncio.create_task(server.run(ch))
     task = asyncio.create_task(csc.chain_sync_client(cfg, rec.env(), ch))
     for _ in range(200):
@@ -778,7 +790,7 @@ def test_check_lop_tracks_best_block_number() -> None:
     c = chain(6)
     traces: list[object] = []
     tokens: list[int] = []
-    cfg = csc.ConfigEnv(security_param=4, chain_db_view=FakeDb(c, 4).view(), tracer=traces.append)
+    cfg = cfg_env(security_param=4, chain_db_view=FakeDb(c, 4).view(), tracer=traces.append)
     dyn = csc.DynamicEnv(
         set_candidate=lambda _f: None,
         set_latest_slot=lambda _s: None,
@@ -855,7 +867,7 @@ async def test_pipelining_never_exceeds_the_high_mark() -> None:
     server = SlowServer(c)
     rec = Recorder(until_tip(server))
     ch = WireCount()
-    cfg = csc.ConfigEnv(security_param=10, chain_db_view=db.view(), read_header=read_th)
+    cfg = cfg_env(security_param=10, chain_db_view=db.view(), read_header=read_th)
     srv = asyncio.create_task(server.run(ch))
     result = await asyncio.wait_for(csc.chain_sync_client(cfg, rec.env(), ch), 60)
     srv.cancel()
@@ -893,7 +905,7 @@ async def test_collect_or_pipeline_collects_a_reply_already_queued() -> None:
         codec=csc.ChainSyncClientCodec(read_th),
         channel=ch,
     )
-    cfg = csc.ConfigEnv(security_param=4, chain_db_view=db.view(), read_header=read_th)
+    cfg = cfg_env(security_param=4, chain_db_view=db.view(), read_header=read_th)
     client = csc._Client(cfg, Recorder().env(), runner)
     try:
         await runner.send_message(CsMsgFindIntersect([pt(c[3])]))
@@ -949,7 +961,7 @@ def _drain_setup(
     # low 1, high 3: Pipeline, CollectOrPipeline, CollectOrPipeline (nothing is
     # queued: the peer has not answered), then Collect at 3 out
     # (PipelineDecision.hs:181-205).
-    cfg = csc.ConfigEnv(
+    cfg = cfg_env(
         security_param=4,
         chain_db_view=db.view(),
         read_header=read_th,
@@ -1137,9 +1149,31 @@ def test_our_tip_from_chain() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _bracket(handles: Any, peer: object) -> Any:
+    """``bracketChainSyncClient`` over a ChainDB with no invalid blocks, pipelining on."""
+    from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
+        DiffusionPipeliningSupport,
+    )
+    from vibe.cardano.network.blockfetch.consensus_interface import initial_with_fingerprint
+
+    view = csc.ChainDbView(
+        get_current_chain=lambda: fragment([], 4),
+        get_header_state_history=lambda: history([], 4),
+        get_is_invalid_block=lambda: initial_with_fingerprint(lambda _h: None),
+    )
+    return csc.bracket_chain_sync_client(
+        handles,
+        peer,
+        tracer=lambda _e: None,
+        chain_db_view=view,
+        version=None,
+        pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON,
+    )
+
+
 async def test_bracket_registers_and_removes_the_handle() -> None:
     handles = new_chain_sync_client_handle_collection()
-    async with csc.bracket_chain_sync_client(handles, "peer-a") as view:
+    async with _bracket(handles, "peer-a") as view:
         m = atomically(handles.cschc_map)
         h = m["peer-a"]
         st = h.csch_state.value
@@ -1162,7 +1196,7 @@ async def test_bracket_removes_the_handle_on_failure_and_gdd_kill_raises() -> No
     handles = new_chain_sync_client_handle_collection()
 
     async def body() -> None:
-        async with csc.bracket_chain_sync_client(handles, "p"):
+        async with _bracket(handles, "p"):
             atomically(handles.cschc_map)["p"].csch_gdd_kill()
             await asyncio.sleep(10)
 
@@ -1265,7 +1299,7 @@ async def test_malformed_header_tears_the_client_down(shelley_headers: None) -> 
     bad = golden[:at] + b"\x83" + golden[at + 1 :]  # a 3-item header: the era decoder fails
     ch = Channel()
     db = FakeDb([], k=4)
-    cfg = csc.ConfigEnv(security_param=4, chain_db_view=db.view())
+    cfg = cfg_env(security_param=4, chain_db_view=db.view())
 
     async def server() -> None:
         await ch.sent.get()
@@ -1293,7 +1327,7 @@ async def test_time_limits_argument_is_what_the_driver_enforces() -> None:
         return 0.2, rnd
 
     ch = Channel()
-    cfg = csc.ConfigEnv(security_param=4, chain_db_view=FakeDb([], k=4).view())
+    cfg = cfg_env(security_param=4, chain_db_view=FakeDb([], k=4).view())
     limits = ProtocolTimeLimitsWithRnd(time_limit_for_state_with_rnd=limit)
     with pytest.raises(ExceededTimeLimit):
         await asyncio.wait_for(

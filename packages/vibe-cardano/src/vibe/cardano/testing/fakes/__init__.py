@@ -26,6 +26,7 @@ Fake                                      Owner (contract PR)                   
 ``FakeClock``                             m7.3.0b-contracts-hfc                 ``clock.py``
 ``EnvelopeOnlyEraLedger`` (no rules)      m7.4.25-shelley-ledger-glue           ``era_ledger.py``
 ``FixedTipLedger``, stand-in instances   m7.8.9-mempool-cutover                ``mempool_ledger.py``
+``UnvalidatedHeaderChecks`` (no checks)   m7.7.13-chainsync-client-validation   ``chainsync_header_checks.py``
 ========================================  ====================================  =====================================
 
 Fakes import only contract modules (and the stdlib), so a consumer's unit
@@ -33,5 +34,8 @@ test never pulls in another system's implementation. One exception:
 ``era_ledger.py`` builds the Shelley ledger state values it returns, so it
 imports their types from ``vibe.cardano.consensus.shelley.ledger``. Likewise
 ``mempool_ledger.py`` builds a real ``MempoolImpl``, so it imports the
-mempool's ``LedgerInterface`` and the Cardano ``HasTxId``.
+mempool's ``LedgerInterface`` and the Cardano ``HasTxId``, and
+``chainsync_header_checks.py`` returns the ChainSync client's
+intersection-state values, so it imports them from
+``vibe.cardano.network.chainsync_client``.
 """

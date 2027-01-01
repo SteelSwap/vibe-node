@@ -83,19 +83,21 @@ def test_findings_per_session_match_plan():
     # BHFC-1 closes with m7.1.14 (S1, the network path) after m7.2.13 (S2)
     # closed its decode and storage half, 2026-12-25. RUN-19 (S3b, m7.3.19)
     # and NET-15 (S7, m7.7.18) moved from NEW to repair with Genesis mode,
-    # 2026-12-29.
+    # 2026-12-29. CPH-19 closes with m7.7.13 (S7, the ChainSync client's
+    # checkTime), not m7.3.17 (S3b), 2026-12-29; CDB-06, the same defect,
+    # follows it, 2026-12-30.
     expected = {
         "S0a": 2,
         "S0b": 12,
         "S1": 26,
         "S2": 25,
         "S3a": 28,
-        "S3b": 21,
+        "S3b": 19,
         "S4a": 23,
         "S4b": 20,
         "S5": 17,
         "S6": 36,
-        "S7": 28,
+        "S7": 30,
         "S8a": 26,
         "S8b": 29,
     }
@@ -119,7 +121,7 @@ def test_status_file_counts(status_dir: Path):
     )
     report = hook.load(status_dir)
     summary = hook.render_summary(report)
-    assert "| m7.0 Conformance | 1 / 32 | 1 | 1 / 14 |" in summary
+    assert "| m7.0 Conformance | 1 / 33 | 1 | 1 / 14 |" in summary
     table = hook.render_modules(report)
     assert "[#7](https://github.com/SteelSwap/vibe-node/pull/7)" in table
 

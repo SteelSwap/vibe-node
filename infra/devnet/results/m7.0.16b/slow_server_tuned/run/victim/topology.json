@@ -1,0 +1,24 @@
+{
+ "bootstrapPeers": null,
+ "localRoots": [
+  {
+   "accessPoints": [
+    {
+     "address": "127.0.0.1",
+     "port": 3101
+    },
+    {
+     "address": "127.0.0.1",
+     "port": 3102
+    }
+   ],
+   "advertise": false,
+   "trustable": true,
+   "hotValency": 2,
+   "warmValency": 2,
+   "valency": 2
+  }
+ ],
+ "publicRoots": [],
+ "useLedgerAfterSlot": -1
+}

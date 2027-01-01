@@ -965,7 +965,16 @@ async def validate_candidate(
 def _add_invalid_block(
     var_invalid: Var[WithFingerprint[InvalidBlocks]], e: Any, pt: RealPoint
 ) -> None:
-    """Haskell: ``addInvalidBlock`` in ``validateCandidate`` (CS:1365-1370)."""
+    """Haskell: ``addInvalidBlock`` in ``validateCandidate`` (CS:1365-1370).
+
+    ``cdbInvalid`` is a ``Var``, not a ``vibe.core.stm`` ``TVar``, so its
+    write wakes no transaction blocked in ``retry``. The chain-sync clients'
+    ``rejectInvalidBlocks`` watchers wait on its fingerprint in one
+    (``invalidBlockRejector``, ChainSync/Client.hs:2103-2163), as Haskell's
+    ``modifyTVar cdbInvalid`` wakes them, so the change wakes them here
+    (``vibe.core.stm.wake_retrying``) instead of at their 1 s re-check.
+    """
+    from vibe.core.stm import wake_retrying
 
     def add(w: WithFingerprint[InvalidBlocks]) -> WithFingerprint[InvalidBlocks]:
         invalid = dict(w.forget_fingerprint)
@@ -973,6 +982,7 @@ def _add_invalid_block(
         return WithFingerprint(invalid, Fingerprint(w.get_fingerprint + 1))
 
     var_invalid.modify(add)
+    wake_retrying()
 
 
 def is_pipelineable(cfg: ChainSelConfig, st: Any, diff: ChainDiff[Any]) -> tuple[Any, Any] | None:
