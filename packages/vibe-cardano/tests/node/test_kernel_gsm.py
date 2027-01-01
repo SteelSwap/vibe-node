@@ -570,3 +570,27 @@ def test_a_missing_marker_removed_on_leaving_caught_up_fails_the_gsm_thread(
     assert type(info.value.exception).__name__ == "FsError"
     assert g.names() == ["InitializedInCaughtUp"]
     assert g.state() is GsmState.CAUGHT_UP  # removeMarkerFile before writeGsmState (GSM:275-276)
+
+
+# ---------------------------------------------------------------------------
+# 4. The fetch mode's inputs (NK:511-517; cardano-node Run.hs:387, :430)
+# ---------------------------------------------------------------------------
+
+
+def test_get_use_bootstrap_peers_reads_the_topology() -> None:
+    """``useBootstrapVar <- newTVarIO extraConfig`` (Run.hs:387), read as
+    ``isBootstrapPeersEnabled`` (Bootstrap.hs:31-33): a topology listing bootstrap
+    peers enables them; ``bootstrapPeers: null`` or no topology does not.
+    """
+    from types import SimpleNamespace
+
+    from vibe.cardano.node import run as run_module
+    from vibe.cardano.node.topology import DontUseBootstrapPeers, UseBootstrapPeers
+
+    def read(topology: Any) -> bool:
+        get = run_module._use_bootstrap_peers(SimpleNamespace(topology=topology))  # type: ignore[arg-type]  # noqa: SLF001
+        return stm.atomically(get)  # type: ignore[no-any-return]
+
+    assert read(SimpleNamespace(extra_config=UseBootstrapPeers(()))) is True
+    assert read(SimpleNamespace(extra_config=DontUseBootstrapPeers())) is False
+    assert read(None) is False

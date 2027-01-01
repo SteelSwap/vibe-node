@@ -1332,6 +1332,32 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
         raise value
 
 
+def _use_bootstrap_peers(config: NodeConfig) -> Callable[[Any], bool]:
+    """``getUseBootstrapPeers``: whether the topology lists bootstrap peers, read in STM.
+
+    cardano-node keeps the topology's ``UseBootstrapPeers`` in
+    ``useBootstrapVar <- newTVarIO extraConfig`` (``Run.hs:387``) and hands
+    ``readTVar useBootstrapVar`` to the kernel (:430); the fetch mode reads
+    ``isBootstrapPeersEnabled`` of it (``requiresBootstrapPeers``,
+    ``Cardano/Network/PeerSelection/Bootstrap.hs:31-46``). vibe reads the
+    topology once (no ``SIGHUP`` reload), so the variable is never written.
+    No topology (the node dials only its configured peers) is
+    ``DontUseBootstrapPeers``.
+    """
+    from vibe.core.stm import TVar
+
+    from .topology import UseBootstrapPeers
+
+    extra = None if config.topology is None else config.topology.extra_config
+    use_bootstrap_var = TVar(isinstance(extra, UseBootstrapPeers))
+
+    def read(tx: Any) -> bool:
+        enabled: bool = tx.read(use_bootstrap_var)
+        return enabled
+
+    return read
+
+
 def _node_gsm_kernel_args(
     config: NodeConfig,
     chain_db: Any,
@@ -1479,6 +1505,8 @@ def _start_node_threads(
         get_current_slot=lambda _tx: _current_slot_or_none(btime.get_current_slot()),
         # initInternalState's varGsmState (NodeKernel.hs:488-496).
         gsm_args=gsm_args,
+        # getUseBootstrapPeers = readTVar useBootstrapVar (cardano-node Run.hs:387, :430).
+        get_use_bootstrap_peers=_use_bootstrap_peers(config),
     )
 
     # Mempool: initNodeKernel's ``openMempool registry (chainDBLedgerInterface

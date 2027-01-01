@@ -60,6 +60,7 @@ from vibe.cardano.network.node_to_node import (
     TX_SUBMISSION_MINI_PROTOCOL_NUM,
 )
 from vibe.cardano.node import n2n_apps
+from vibe.cardano.node.gsm import GsmState
 from vibe.cardano.node.kernel_fetch import CandidatePeerTip, max_candidate_head_block_no
 from vibe.cardano.node.n2n_connection import (
     MUX,
@@ -896,6 +897,7 @@ def test_chain_sync_rng_is_split_once_and_shared_by_every_peer(
         get_chain_db=None,
         header_checks=None,
         get_diffusion_pipelining_support=None,
+        get_gsm_state=lambda _tx: GsmState.PRE_SYNCING,
     )
     apps = n2n_apps.mk_initiator_apps(
         kernel, random.Random(7), mk_codecs=lambda _v: n2n_apps.N2NCodecs()
@@ -947,6 +949,7 @@ def test_chain_sync_client_runs_under_chain_sync_timeouts_of_the_peer_trustable(
         get_chain_db=None,
         header_checks=None,
         get_diffusion_pipelining_support=None,
+        get_gsm_state=lambda _tx: GsmState.PRE_SYNCING,
     )
     asked: list[bool] = []
 
