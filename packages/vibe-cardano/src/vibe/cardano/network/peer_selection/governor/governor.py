@@ -365,7 +365,7 @@ class PeerSelectionGovernor:
         When the peer is still established, it joins the active peers and
         its fail count is scheduled to clear ``policyClearFailCountDelay``
         (120 s) from now (``setClearFailCountTime``, which replaces an
-        earlier time; GAP:560-595, the insert at :573).
+        earlier time; GAP:560-595, the insert at :575).
         """
 
         def completion(st: PeerSelectionState, now: Time) -> PeerSelectionState:
