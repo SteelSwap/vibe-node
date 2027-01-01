@@ -316,18 +316,34 @@ def test_loe_vectors_are_the_built_scenarios(
         assert o.blocks_sha256 == loe_steps_sha256(o.scenario, blocks), o.scenario.sid
 
 
-@pytest.mark.parametrize("loe_kind", LOE_KINDS)
+#: Scenarios per test. One scenario replays in about 0.16 s on our runner (at most
+#: 1.4 s); measured, the slowest chunk of 40 took 8.7 s there, so about 17 s at
+#: twice that on CI's slower runner, well inside its 60 s pytest-timeout. One test
+#: per LoE kind (380 scenarios) took about 60 s on our runner and timed out on CI.
+LOE_CHUNK = 40
+#: The number of frozen LoE scenarios: one line each, counted at collection.
+LOE_COUNT = sum(1 for line in LOE_VECTORS.read_text().splitlines() if line)
+
+
+def test_loe_chunks_cover_every_scenario(loe_outcomes: list[LoEScenarioOutcome]) -> None:
+    """The chunks of :func:`test_vibe_loe_sink_against_haskell` replay every frozen scenario."""
+    assert len(loe_outcomes) == LOE_COUNT
+    chunks = range(0, LOE_COUNT, LOE_CHUNK)
+    assert sum(len(loe_outcomes[s : s + LOE_CHUNK]) for s in chunks) == LOE_COUNT
+
+
+@pytest.mark.parametrize("start", range(0, LOE_COUNT, LOE_CHUNK))
 def test_vibe_loe_sink_against_haskell(
     loe_outcomes: list[LoEScenarioOutcome],
     fixture: tuple[dict[str, ForkBlock], dict],
-    loe_kind: str,
+    start: int,
 ) -> None:
     """The node's ChainDB with ``cdbsLoE`` set agrees with Haskell's after every operation:
     the tip, the invalid set and the ``ChainSelectionLoEDebug`` events. Stops at the first
-    difference.
+    difference. Each test replays one chunk of :data:`LOE_CHUNK` scenarios, in file order.
     """
     blocks, _ = fixture
-    for o in (o for o in loe_outcomes if o.scenario.loe_kind == loe_kind):
+    for o in loe_outcomes[start : start + LOE_CHUNK]:
         sink = ChainSelLoESink(config=CONFIG)
         try:
             diff = run_vibe_loe(sink, o, blocks)
