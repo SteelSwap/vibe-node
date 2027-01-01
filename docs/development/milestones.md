@@ -426,7 +426,7 @@ registry row: the parent's status file is written when its last part lands.
 | M7.7.16a genesis-fetch-decision | S7 | VNODE-796 (In Progress) | `docs/status/m7.7.16.toml` | none |
 | M7.7.16b genesis-fetch-mode-wiring | S7 | VNODE-797 (Backlog) | parent's | C2 train, 19c |
 | M7.7.17a outbound-connections-state | S7 | VNODE-798 (In Progress) | `docs/status/m7.7.17.toml` | none |
-| M7.7.17b haa-producer | S7 | VNODE-799 (Backlog) | parent's | C2 train, 17a |
+| M7.7.17b haa-producer | S7 | VNODE-799 (In Progress: built on `m7.7.17b-haa-producer`; the governor keeps the kernel's `varOutboundConnectionsState` with its `updateWithState` hook after every decision, over the connector's events; big ledger peers empty until M7.7.18) | parent's (`docs/status/m7.7.17.toml`) | C2 train, 17a |
 | M7.7.18 big-ledger-peers (NET-15, the Genesis slice) | S7 | VNODE-800 (Backlog) | `docs/status/m7.7.18.toml` | C2 train, M7.7.17 |
 | M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 (In Progress) | `docs/status/m7.0.16.toml` | none |
 | M7.0.16b scheduled-injector (T10: fresh chains, scheduled peers, Haskell's answers frozen) | S0a | VNODE-802 (Done) | `docs/status/m7.0.16b.toml` | none |

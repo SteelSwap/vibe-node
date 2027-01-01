@@ -220,7 +220,9 @@ Two consequences for vibe:
   off the progress-making actions (CGT:170-171). vibe's static connector has no such governor
   (NET-15). If it establishes any other peer, such as a public root, a faithful GSM stays in
   PreSyncing, never writes the marker and never delays snapshots, while Haskell reaches CaughtUp.
-  17b and 19c must either connect only to the trusted set while `TooOld`, or record this as a gap.
+  17b computes the rule faithfully over what the connector establishes, and records the
+  difference as a gap ([networking](../specs/gaps/networking.md#networking-the-governor-stand-in-keeps-the-outbound-connections-state-from-the-connectors-events));
+  19c must either connect only to the trusted set while `TooOld`, or keep that gap.
 - An Unrestricted PraosMode node with no bootstrap peers is never trusted, so its GSM stays in
   PreSyncing for good: no marker, no snapshot delay, LSJ `TooOld` for ever. 19c must reproduce
   that too, not "fix" it.
@@ -441,7 +443,7 @@ no status file. The parent's status file is written when its last part lands.
 | **M7.7.14 chainsync-lop-historicity** (S7) | LB (whole module); CSC:342-497, :1269-1282, :1401-1411, :1455-1464, :1584-1591, :1726, :1891-1895, :1976-1994; HC:48-180 | new `consensus/util/leaky_bucket.py` (14a); `network/chainsync_client.py` (real `LoPBucket` handlers, `update_lop_bucket_config`, the pause around `check_time` that the train lacks, `mk_check` for historicity) (14b) | 14a: none. 14b: train, **M7.7.13**, 19c, M7.2.14 | M | T1(b) LeakyBucket under IOSim; T2/T7 LoP x8; **a measurement gate** on per-header validation cost against the 2 ms budget (Q4) |
 | **M7.7.15 chainsync-jumping** (S7) | ST:176-313; J:239-1103; CSC:412-462, :1153-1156, :1258-1384, :1502-1522, :1617-1640; CI:302-303 | `network/chainsync_client_state.py` (Dynamo/Objector/Jumper/JumpInfo); new `network/chainsync_jumping.py` (15a); `chainsync_client.py` jump path, `Restart`, `InvalidJumpResponse`, `update_jump_info` in the same transaction as `set_candidate`; `client_interface.py`'s `demote_chain_sync_jumping_dynamo` (15b) | 15a: none. 15b: train, **M7.7.13**, 14b, 19c | L | T2/T7 CSJ x4 (honest-header download bound), CSJ invariants watcher, narrow CSJ test; T11 |
 | **M7.7.16 genesis-blockfetch** (S7) | DG:157-619; BCS:795-804; BST:243-263; FM:19-32; NK:511-517, :534-537 | new `network/blockfetch_decision_genesis.py` and the `GenesisFetchMode` dispatch in `network/blockfetch_state.py` (16a); `node/kernel_fetch.py`, `kernel_api.to_consensus_mode` keyed on the LoE/GDD flag, `client_interface.read_fetch_mode_default` docstring (16b) | 16a: none. 16b: train, 19c; the `rotateDynamo` call is a no-op until 15b | M | T8: `fetchDecisionsGenesisM` vectors, the `fetch-genesis` family of the `genesis-traces` image (M7.0.16; built there rather than by extending `fetch-decision-traces`, so the frozen M7.7.10 image keeps its pin); network's Genesis BlockFetch test cases (`tests/lib/Test/Ouroboros/Network/BlockFetch.hs:78-87`) |
-| **M7.7.17 outbound-connections-state** (S7; part of NET-15) | CGT:59-118, :150-159, :184-203; NK:275, :324-329; NODE:621-625 | new `network/peer_selection/governor/outbound_state.py` (17a: pure `read_association_mode`, `outbound_connections_state`); `node/static_peers.py` writes the kernel TVar on change (17b), covering the LocalRootsOnly and bootstrap rows; the Genesis row counts active big ledger peers once M7.7.18 lands | 17a: none. 17b: train | S | T1(d) vectors of the pure function; a devnet LocalRootsOnly run |
+| **M7.7.17 outbound-connections-state** (S7; part of NET-15) | CGT:59-118, :150-159, :184-203; NK:275, :324-329; NODE:621-625 | new `network/peer_selection/governor/outbound_state.py` (17a: pure `read_association_mode`, `outbound_connections_state`); 17b: the governor's `updateWithState` hook (`network/peer_selection/governor/governor.py`, run after every decision, GOV:618-631) writes the kernel TVar on change, built in `node/run.py` (`new_node_peer_selection`, `outbound_connections_state_hook`) as the Cardano governor's (CGT:150-159); the governor gains the active set, the local roots' trustable flags and `bootstrapPeersFlag`, and `node/static_peers.py` reports hot-warm changes and the local-root configs. This covers the LocalRootsOnly and bootstrap rows; the Genesis row counts active big ledger peers once M7.7.18 lands | 17a: none. 17b: train | S | T1(d) vectors of the pure function; a devnet LocalRootsOnly run |
 | **M7.7.18 big-ledger-peers** (S7; the NET-15 slice Genesis needs) | LP:97-115, :403-445; LPU:27-28; GBL:34-158; RUN:742-790; CDC:55-64; TOP:90-108 | `network/peer_selection/ledger_peers/*` (stake map from the ledger and the snapshot file, `accumulateBigLedgerStake` with quota 0.9, `pickPeers`); the start-up snapshot checks (fatal in GenesisMode); enough of the target-driven governor to bring big ledger peers to the sync targets and keep the active count | train, M7.7.17 | L-XL | Big-ledger sets against Haskell's own `GetLedgerPeerSnapshot` answers (N2C) on preview/mainnet stake; a preview GenesisMode sync |
 | **M7.0.16 genesis-oracle** (S0a) | consensus-diffusion-test modules at the pin (`Test/Consensus/Genesis/*`, `PeerSimulator/*`, `PointSchedule*`, `GSM.hs`), LB tests | new `infra/ledger-oracle/genesis-traces/` exporter image on the pinned deps image (adds `quickcheck-dynamic`); frozen vectors under `tests/conformance/vectors/genesis/`. Built, pinned and frozen 2026-12-30 (T1(a)-(d), T2, T8, T9; not T1(e) or T3; T3 is M7.0.16c, VNODE-807, in the ledger oracle's e8 source, not this image): see [the consensus page](subsystems/consensus.md#genesis-evidence-the-genesis-traces-oracle-m7016) and the vectors README | image decision (Q6) | M-L | it *is* the evidence source |
 | **M7.2.14 deterministic-clock** (S2) | io-sim's role in `runSimStrictShutdown` | `vibe-core` `vibe/core/timer.py` and the `register_delay`/`timeout`/`monotonic` call sites the Genesis code uses: one injectable clock and a "run until quiescent, then advance" driver | none | M | existing IOSim-derived replays (e.g. `tests/network/test_blockfetch_logic.py`) run deterministically under it |
@@ -471,7 +473,7 @@ card, a child of VNODE-783:
 | M7.7.16a genesis-fetch-decision | S7 | VNODE-796 | In Progress |
 | M7.7.16b genesis-fetch-mode-wiring | S7 | VNODE-797 | Backlog |
 | M7.7.17a outbound-connections-state | S7 | VNODE-798 | In Progress |
-| M7.7.17b haa-producer | S7 | VNODE-799 | Backlog |
+| M7.7.17b haa-producer | S7 | VNODE-799 | In Progress (built on `m7.7.17b-haa-producer`) |
 | M7.7.18 big-ledger-peers | S7 | VNODE-800 | Backlog |
 | M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 | In Progress |
 | M7.0.16b scheduled-injector (T10, §5) | S0a | VNODE-802 | Done |
@@ -507,7 +509,8 @@ These change no live path. Each lands with frozen Haskell vectors:
 The train is `m7.3.17b`, `m7.8.9`, `m7.8.8b`, `m7.7.12c` and `m7.7.11b`, which make the ported
 chain-sync client, the handle collection, `kernel_fetch` and `StaticPeerConnector` live.
 
-1. 17b HAA producer over `StaticPeerConnector` (LocalRootsOnly and bootstrap rows).
+1. 17b HAA producer: the governor's `updateWithState` over `StaticPeerConnector`'s events
+   (LocalRootsOnly and bootstrap rows; built, `docs/status/m7.7.17.toml`).
 2. 19c GSM wiring. This makes **Praos mode** faithful:
    - real snapshot delays;
    - the marker file;
@@ -801,6 +804,9 @@ fork covers the density defence. The vibe side is T11, a follow-up on VNODE-783.
   rate, and `CSJJumpSize` each change the traced behaviour as configured.
 - **Whether a PraosMode vibe on the official preview topology reaches CaughtUp.** It depends on
   which peers the C2 train's `StaticPeerConnector` establishes while `TooOld` (17b, 19c).
+  17b settles the HAA half: that topology lists only the bootstrap peer, so the connector
+  establishes nothing else and the state is `TrustedStateWithExternalPeers` once that peer is hot
+  (`packages/vibe-cardano/tests/node/test_haa_producer.py`). Whether the GSM then reaches CaughtUp is 19c's question.
 - **Sizes not yet re-derived:** the ChainSel fork count for T3, the TestKey counts (LoP x8,
   CSJ x4, Uniform x6) and the line spans of the upstream test files.
 - **A fresh-`systemStart` devnet chain.** Settled (M7.0.16b): re-forging. Time-shifting cannot
