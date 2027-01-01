@@ -1,0 +1,81 @@
+{
+ "end": "2026-12-31T20:31:43.793Z",
+ "notes": [
+  "stale: every header it serves is below slot 3k/f = 300",
+  "stale: final tip 139990 s old (needs 133800 s)"
+ ],
+ "peers": {
+  "honest": {
+   "blocks_fetched": 11,
+   "connections": 1,
+   "connects": [
+    {
+     "conn": 1,
+     "rt": null
+    }
+   ],
+   "counts": {
+    "await": 0,
+    "backward": 0,
+    "find_intersect": 1,
+    "forward": 11,
+    "no_blocks": 0,
+    "request_next": 13,
+    "silent": 12
+   },
+   "disconnects": [],
+   "handshakes": 1,
+   "headers_sent": 11,
+   "refused": 0
+  },
+  "stale": {
+   "blocks_fetched": 0,
+   "connections": 1,
+   "connects": [
+    {
+     "conn": 1,
+     "rt": null
+    }
+   ],
+   "counts": {
+    "await": 1,
+    "backward": 0,
+    "find_intersect": 1,
+    "forward": 6,
+    "no_blocks": 0,
+    "request_next": 8,
+    "silent": 0
+   },
+   "disconnects": [
+    {
+     "at_stop": false,
+     "conn": 1,
+     "headers": 6,
+     "reason": "ConnectionResetError",
+     "rt": 0.011
+    }
+   ],
+   "handshakes": 1,
+   "headers_sent": 6,
+   "refused": 3
+  }
+ },
+ "ports": {
+  "honest": 3101,
+  "stale": 3102
+ },
+ "start": "2026-12-31T20:30:57.528Z",
+ "t0_wall": 1798749057.9460385,
+ "tip": {
+  "block": 10,
+  "epoch": 0,
+  "era": "Conway",
+  "hash": "9bb32c819a968555e48107a711ee820967b5e4e9a65142a1768388d56e840859",
+  "slot": 277,
+  "slotInEpoch": 277,
+  "slotsToEpochEnd": 223,
+  "syncProgress": "0.45"
+ },
+ "victim_exit": null,
+ "victim_port": 3103
+}

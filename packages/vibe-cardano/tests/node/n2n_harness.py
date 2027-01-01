@@ -11,9 +11,14 @@ each on its own thread through a
 :class:`~vibe.core.multiplexer.thread_channel.LoopChannel`. The other end of
 each connection, on a thread and loop of its own over an in-memory bearer
 that crosses the two loops, runs scheduled chain-sync, block-fetch and
-keep-alive servers and a tx-submission inbound. Each header's slot time is the library's
-:class:`~vibe.cardano.network.chainsync_slot_time.SlotTimeHeaderChecks`:
-``mkHeaderWithTime`` at the intersection's ledger state (``getPastLedger``).
+keep-alive servers and a tx-submission inbound. The chain-sync client runs the node's
+header checks (M7.7.13,
+:class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`) over the
+TestBlock's instances
+(:func:`~vibe.cardano.testing.chain_db_test_block.test_block_chain_sync_header_checks`):
+each header is validated against the header states of the ChainDB's LedgerDB, and its
+slot time is its onset under ``neverForksHardForkSummary``, with a clock far past every
+onset.
 
 The structure is the peer simulator's (ouroboros-consensus 88ae3dbc,
 ``ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/PeerSimulator/``):
@@ -80,10 +85,8 @@ from vibe.cardano.consensus.block.supports_diffusion_pipelining import (
 )
 from vibe.cardano.consensus.blockchain_time import RelativeTime, SystemStart
 from vibe.cardano.consensus.header_validation import (
-    AnnTip,
-    HeaderState,
     HeaderStateHistory,
-    HeaderStateWithTime,
+    mk_header_state_with_time_from_summary,
 )
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
     BlockFetchChainDbView,
@@ -93,7 +96,6 @@ from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
 from vibe.cardano.network.anchored_fragment import (
     AnchoredFragment,
     anchor_from_block,
-    anchor_is_genesis,
 )
 from vibe.cardano.network.block import (
     ORIGIN,
@@ -114,7 +116,6 @@ from vibe.cardano.network.blockfetch_client_state import (
     RejectedFetchBatch,
     TraceLabelPeer,
 )
-from vibe.cardano.network.chainsync_slot_time import SlotTimeHeaderChecks
 from vibe.cardano.network.keepalive_protocol import run_keep_alive_server
 from vibe.cardano.network.node_to_node import (
     BLOCK_FETCH_MINI_PROTOCOL_NUM,
@@ -140,6 +141,7 @@ from vibe.cardano.node.n2n_connection import (
     MiniProtocolOutcome,
     ProtocolTemperature,
 )
+from vibe.cardano.storage.chain_db import query
 from vibe.cardano.storage.chain_db.chain_sel import (
     add_block_async,
     chain_sel_sync,
@@ -168,7 +170,6 @@ from vibe.cardano.storage.volatile_db.impl import open_db as open_volatile_db
 from vibe.cardano.storage.volatile_db.types import mk_blocks_per_file
 from vibe.cardano.testing.chain_db_test_block import (
     _SIMPLE_CHAIN_ORDER,
-    SLOT_LENGTH_S,
     ImmTestBlockCodec,
     TestBlock,
     TestBlockConfig,
@@ -184,12 +185,14 @@ from vibe.cardano.testing.chain_db_test_block import (
     encode_test_header,
     first_block,
     hash_body,
-    mk_header_with_time,
     mk_next_block,
     select_view,
+    test_block_chain_sync_header_checks,
+    test_block_hard_fork_summary,
     test_block_is_valid,
     test_ext_genesis,
 )
+from vibe.cardano.testing.fakes.clock import FakeClock
 from vibe.cardano.testing.fakes.fs import SimHasFS
 from vibe.core.multiplexer import Multiplexer
 from vibe.core.resource_registry import AsyncCancelled, asyncio_run, with_registry
@@ -549,25 +552,6 @@ def _unnest(hdr: TestHeader) -> tuple[object, bytes]:
     return "CtxtTestBlock", encode_test_header(hdr)
 
 
-def _state_of(slot: int, block_no: int, h: bytes) -> HeaderStateWithTime[Any]:
-    return HeaderStateWithTime(
-        HeaderState(AnnTip(slot, block_no, h), None), RelativeTime(Fraction(slot * SLOT_LENGTH_S))
-    )
-
-
-def header_state_history(frag: AnchoredFragment[Any]) -> HeaderStateHistory[Any]:
-    """The header states of ``frag``'s headers (``getHeaderStateHistory`` of an unvalidated chain)."""
-    a = frag.anchor
-    anchor = (
-        HeaderStateWithTime(HeaderState(ORIGIN, None), RelativeTime(Fraction(0)))
-        if anchor_is_genesis(a)
-        else _state_of(a.slot, a.block_no, a.hash)
-    )
-    return HeaderStateHistory(
-        anchor, tuple(_state_of(h.slot, h.block_no, h.hash) for h in frag.to_oldest_first())
-    )
-
-
 class ChainDb:
     """The real ChainSel over the TestBlock, with its add-block runner and its views."""
 
@@ -608,8 +592,6 @@ class ChainDb:
         #: that read the chain is retried (the ChainDB's state is not in TVars).
         self.version = TVar(0)
         self._per_thread = threading.local()
-        # chain-sync's ChainDbView (``getIsInvalidBlock`` is unused there)
-        self.get_is_invalid_block = None
 
     def _open_ledger_db(self) -> Any:
         lcfg = LedgerDbCfg(
@@ -704,11 +686,40 @@ class ChainDb:
         return frag
 
     def get_header_state_history(self) -> HeaderStateHistory[Any]:
-        """The header states of the chain this thread read last, so that the two agree, as
-        Haskell's are read in one transaction.
+        """``getHeaderStateHistory`` (Query.hs:187-190): the LedgerDB's header states."""
+        return self.get_current_chain_and_header_state_history()[1]
+
+    def get_current_chain_and_header_state_history(self) -> tuple[Any, Any]:
+        """The chain and its header states of one selection (``findIntersection``, C:1050-1056).
+
+        The header states are the LedgerDB's, at the anchor and every header of the
+        chain, read under the ``cdbChain`` lock as
+        :func:`~vibe.cardano.storage.chain_db.query.get_current_chain_and_header_state_history`
+        reads them; each with its slot time under ``neverForksHardForkSummary``
+        (``implGetHeaderStateHistory``, V2.hs:286-308, over the TestBlock's summary; the
+        library builds the times from the hard fork block's summary only).
         """
-        frag = getattr(self._per_thread, "frag", None)
-        return header_state_history(frag if frag is not None else get_current_chain(self.cdb))
+        with self.cdb.cdb_chain.lock:
+            frag = get_current_chain(self.cdb)
+            points = [frag.anchor_point()] + [block_point(h) for h in frag.to_oldest_first()]
+            states = [self.ldb.get_past_ledger_state(p) for p in points]
+        summary = test_block_hard_fork_summary(self.tb_cfg)
+        with_time = [
+            mk_header_state_with_time_from_summary(summary, st.header_state) for st in states
+        ]
+        self._per_thread.frag = frag
+        return frag, HeaderStateHistory(with_time[0], tuple(with_time[1:]))
+
+    def get_is_invalid_block(self) -> Any:
+        """``getIsInvalidBlock`` (Query.hs:258-264): ``cdbInvalid``'s reasons by hash."""
+        return query.get_is_invalid_block(self.cdb)
+
+    def get_current_chain_tx(self, tx: Transaction) -> AnchoredFragment[Any]:
+        """``getCurrentChain`` inside ``tx``: a block processed bumps :attr:`version`, so a
+        transaction blocked on the chain (``readLedgerState``'s ``retry``) wakes.
+        """
+        tx.read(self.version)
+        return get_current_chain(self.cdb)
 
     # -- block fetch's ChainDbView (CI:63-72) -------------------------------
 
@@ -1225,7 +1236,14 @@ class Node:
             get_current_slot=lambda _tx: None,
             pipelining=pipelining,
             block_fetch_chain_db_view=self.db.block_fetch_view(),
-            header_checks=SlotTimeHeaderChecks(self.db.get_past_ledger, mk_header_with_time),
+            header_checks=test_block_chain_sync_header_checks(
+                tb_cfg,
+                FakeClock(RelativeTime(Fraction(10**12))),
+                get_past_ledger=self.db.get_past_ledger,
+                get_is_invalid_block=self.db.get_is_invalid_block,
+                get_current_chain=self.db.get_current_chain_tx,
+                pipelining=pipelining,
+            ),
             header_matches_block=lambda h, b: hash_body(b.body) == h.body_hash,
             get_header=lambda b: b.header,
         )

@@ -127,7 +127,9 @@ def _run_child(base: Path, chain_file: Path, err: Path, kill_after: int | None) 
     Returns the hashes (hex) it reported as added.
     """
     with err.open("ab") as fh:
-        proc = _child(base, chain_file, "run", fh)
+        # The child that runs to the end waits for the copy and the GC before its
+        # close (``finish``); the one to be killed runs as before.
+        proc = _child(base, chain_file, "run" if kill_after is not None else "finish", fh)
         assert proc.stdout is not None
         reported: list[str] = []
         for raw in proc.stdout:
@@ -148,10 +150,20 @@ def _collect_volatile(db: Path) -> None:
     ChainDB's background GC does after a copy.
 
     The child runs with ``cdbsGcDelay`` 0, so the collection is scheduled right
-    after each copy, but it is a background thread: on a loaded runner the
-    child's ``closeDB`` can stop it before it ran (every adopted block still
-    in ``volatile/``, none collected), and the tests that need blocks gone
-    from the VolatileDB lose their premise. This runs the same collection,
+    after each copy, and the child that runs to the end (``finish``) waits for
+    the copy and the GC before its ``closeDB``
+    (``chain_db_sigkill_child.wait_for_copy_and_gc``). That follows the
+    discipline of Haskell's ChainDB tests, which copy and collect as explicit
+    commands with no background threads (``openDBInternal args False`` and
+    ``persistBlks``, Test/Ouroboros/Storage/ChainDB/StateMachine.hs:448,
+    553-559), so that the close never cancels the GC runner inside
+    ``garbageCollect``: that poisons the VolatileDB's lock
+    (Storage/VolatileDB/Impl/State.hs:160-197) and ``closeDBImpl`` then throws
+    ``ClosedDBError`` (Storage/VolatileDB/Impl.hs:245-257), as in Haskell; it
+    is not a node bug the wait hides. One GC the wait cannot see: when the
+    snapshot runner copied the last blocks it scheduled none
+    (``void $ copyToImmutableDB``, Storage/ChainDB/Impl/Background.hs:380), and
+    the VolatileDB keeps blocks below the tip slot. This runs the same collection,
     ``garbageCollect`` with the slot of the newest copied block
     (``garbageCollectImpl``, VolatileDB/Impl.hs:453-516; scheduled with that
     slot by ``copyToImmutableDBRunner``, Storage/ChainDB/Impl/Background.hs:258-295),

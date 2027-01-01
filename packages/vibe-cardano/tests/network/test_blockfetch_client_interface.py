@@ -594,6 +594,7 @@ def test_kernel_read_fetch_mode_is_read_fetch_mode_default() -> None:
     when the slot is unknown or farther behind.
     """
     from vibe.cardano.node.kernel_fetch import init_block_fetch_kernel
+    from vibe.cardano.testing.fakes.chainsync_header_checks import UnvalidatedHeaderChecks
 
     view = View()
     slot = TVar(None)
@@ -606,6 +607,7 @@ def test_kernel_read_fetch_mode_is_read_fetch_mode_default() -> None:
         chain_comparison=Comparison(),
         system_start=SYSTEM_START,
         get_current_slot=lambda tx: tx.read(slot),
+        header_checks=UnvalidatedHeaderChecks(),
         block_fetch_chain_db_view=view.record(),
     )
     read = kernel.block_fetch_interface.read_fetch_mode

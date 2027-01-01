@@ -1,0 +1,313 @@
+{
+ "expect": {
+  "csj": null,
+  "peers": {
+   "honest": {
+    "by_s": null,
+    "disconnect": false,
+    "protocol": null,
+    "reasons": [],
+    "role": "honest",
+    "state": null
+   },
+   "slow": {
+    "by_s": 16.0,
+    "disconnect": true,
+    "protocol": null,
+    "reasons": [
+     "EmptyBucket"
+    ],
+    "role": "adversary",
+    "state": null
+   }
+  },
+  "tip": "honest:tip"
+ },
+ "findings": [
+  "VNODE-802"
+ ],
+ "genesis": {
+  "BucketCapacity": 40,
+  "BucketRate": 5,
+  "EnableCSJ": false
+ },
+ "haskell": "Node/Genesis.hs:174-175, :186-188; cardano-node Orphans.hs:49-59 BucketCapacity/BucketRate; ChainSync/Client.hs:489 EmptyBucket",
+ "module": "M7.0.16b",
+ "observed": {
+  "checks": {
+   "tip": {
+    "got": "377c21aa170a03e1754a86e58e533a92d8f358cc4d69131c71e16ee1d9572816",
+    "verdict": "pass",
+    "want": {
+     "block_no": 100,
+     "hash": "377c21aa170a03e1754a86e58e533a92d8f358cc4d69131c71e16ee1d9572816",
+     "slot": 1989
+    }
+   }
+  },
+  "dbf_rotations": 0,
+  "gdd_disconnected": [],
+  "genesis": {
+   "at_drop": {
+    "slow": {
+     "gsm": "Syncing",
+     "needs": [
+      "Syncing"
+     ],
+     "rt": 8.004
+    }
+   },
+   "caught_up_rts": [
+    16.006
+   ],
+   "first_syncing_rt": -0.002,
+   "loe_disabled_lines": 0,
+   "loe_enabled_lines": 105
+  },
+  "gsm": [
+   {
+    "event": "InitializedInPreSyncing",
+    "rt": -0.002
+   },
+   {
+    "event": "PreSyncingToSyncing",
+    "rt": -0.002
+   },
+   {
+    "event": "EnterCaughtUp",
+    "rt": 16.006
+   }
+  ],
+  "loe_debug_lines": 105,
+  "loe_last": {
+   "anchor": {
+    "headerHash": "bca0d02e7d795f1d84326162c54a9dd32907278d37d965eed334e203cb5ca5f3",
+    "kind": "BlockPoint",
+    "slot": 1882
+   },
+   "head": {
+    "headerHash": "70698014ddf04d79ceba747838e45e56d2e83fc68cc92a0d1c5a0768ce59dfe8",
+    "kind": "BlockPoint",
+    "slot": 1894
+   }
+  },
+  "namespaces": {
+   "BlockFetch.Client.AcknowledgedFetchRequest": 37,
+   "BlockFetch.Client.AddedFetchRequest": 37,
+   "BlockFetch.Client.CompletedBlockFetch": 16,
+   "BlockFetch.Client.CompletedFetchBatch": 37,
+   "BlockFetch.Client.SendFetchRequest": 37,
+   "BlockFetch.Client.StartedFetchBatch": 37,
+   "BlockchainTime.CurrentSlotUnknown": 1,
+   "ChainDB.AddBlockEvent.AddBlockValidation.ValidCandidate": 15,
+   "ChainDB.AddBlockEvent.AddedToCurrentChain": 15,
+   "ChainDB.AddBlockEvent.ChainSelectionLoEDebug": 105,
+   "ChainDB.AddBlockEvent.TrySwitchToAFork": 53,
+   "ChainDB.ImmDbEvent.DBClosed": 1,
+   "ChainDB.ImmDbEvent.NoValidLastLocation": 1,
+   "ChainDB.InitChainSelEvent.InitialChainSelected": 1,
+   "ChainDB.InitChainSelEvent.StartedInitChainSelection": 1,
+   "ChainDB.LastShutdownUnclean": 1,
+   "ChainDB.LedgerEvent.Replay.ReplayStart.ReplayFromGenesis": 1,
+   "ChainDB.LedgerEvent.Snapshot.ImplausibleSnapshotPolicy": 1,
+   "ChainDB.OpenEvent.ClosedDB": 1,
+   "ChainDB.OpenEvent.OpenedDB": 1,
+   "ChainDB.OpenEvent.OpenedImmutableDB": 1,
+   "ChainDB.OpenEvent.OpenedLgrDB": 1,
+   "ChainDB.OpenEvent.OpenedVolatileDB": 1,
+   "ChainDB.OpenEvent.StartedOpeningDB": 1,
+   "ChainDB.OpenEvent.StartedOpeningImmutableDB": 1,
+   "ChainDB.OpenEvent.StartedOpeningLgrDB": 1,
+   "ChainDB.OpenEvent.StartedOpeningVolatileDB": 1,
+   "ChainSync.Client.AccessingForecastHorizon": 8,
+   "ChainSync.Client.DownloadedHeader": 102,
+   "ChainSync.Client.FoundIntersection": 2,
+   "ChainSync.Client.GaveLoPToken": 102,
+   "ChainSync.Client.JumpingInstructionIs": 106,
+   "ChainSync.Client.JumpingWaitingForNextInstruction": 106,
+   "ChainSync.Client.RolledBack": 2,
+   "ChainSync.Client.ValidatedHeader": 102,
+   "ChainSync.Client.WaitingBeyondForecastHorizon": 8,
+   "Consensus.GDD.TraceGDDEvent": 10,
+   "Consensus.GSM.EnterCaughtUp": 1,
+   "Consensus.GSM.InitializedInPreSyncing": 1,
+   "Consensus.GSM.PreSyncingToSyncing": 1,
+   "Net.ConnectionManager.Remote.ConnectionHandler.Error": 3,
+   "Net.ConnectionManager.Remote.ConnectionHandler.HandshakeSuccess": 2,
+   "Net.ConnectionManager.Remote.ConnectionManagerCounters": 16,
+   "Net.ConnectionManager.Remote.MutableConnStateId": 4,
+   "Net.ConnectionManager.Remote.Shutdown": 1,
+   "Net.Mux.Local.Bearer.TraceEmitDeltaQ": 2,
+   "Net.Mux.Local.CleanExit": 2,
+   "Net.Mux.Remote.Bearer.TraceEmitDeltaQ": 1,
+   "Net.Mux.Remote.ExceptionExit": 1,
+   "Net.Mux.Remote.State": 4,
+   "Net.PeerSelection.Actions.PeerHotDuration": 1,
+   "Net.PeerSelection.Actions.StatusChangeFailure": 2,
+   "Net.PeerSelection.Actions.StatusChanged": 6,
+   "Net.PeerSelection.Selection.BigLedgerPeersRequest": 4,
+   "Net.PeerSelection.Selection.BigLedgerPeersResults": 4,
+   "Net.PeerSelection.Selection.ChurnWait": 1,
+   "Net.PeerSelection.Selection.DemoteLocalAsynchronous": 2,
+   "Net.PeerSelection.Selection.GovernorWakeup": 5,
+   "Net.PeerSelection.Selection.LedgerStateJudgementChanged": 1,
+   "Net.PeerSelection.Selection.LocalRootPeersChanged": 1,
+   "Net.PeerSelection.Selection.PromoteColdDone": 2,
+   "Net.PeerSelection.Selection.PromoteColdFailed": 2,
+   "Net.PeerSelection.Selection.PromoteColdLocalPeers": 3,
+   "Net.PeerSelection.Selection.PromoteWarmDone": 2,
+   "Net.PeerSelection.Selection.PromoteWarmLocalPeers": 2,
+   "Net.PeerSelection.Selection.PublicRootsRequest": 4,
+   "Net.PeerSelection.Selection.PublicRootsResults": 4,
+   "Net.PeerSelection.Selection.TargetsChanged": 2,
+   "Net.Peers.Ledger.TraceUseLedgerPeers": 8,
+   "Net.Server.Local.Started": 1,
+   "Net.Server.Local.Stopped": 1,
+   "Net.Server.Remote.Started": 1,
+   "Net.Server.Remote.Stopped": 1,
+   "Reflection.TracerInfo": 1,
+   "Reflection.TracerInfoConfig": 1,
+   "Startup.DiffusionInit.ConfiguredLocalSocket": 1,
+   "Startup.DiffusionInit.ConfiguringLocalSocket": 1,
+   "Startup.DiffusionInit.ConfiguringServerSocket": 1,
+   "Startup.DiffusionInit.CreateSystemdSocketForSnocketPath": 1,
+   "Startup.DiffusionInit.CreatedLocalSocket": 1,
+   "Startup.DiffusionInit.CreatingServerSocket": 1,
+   "Startup.DiffusionInit.DiffusionErrored": 1,
+   "Startup.DiffusionInit.InsecureLocalSocket.Permissions": 1,
+   "Startup.DiffusionInit.ListeningLocalSocket": 1,
+   "Startup.DiffusionInit.ListeningServerSocket": 1,
+   "Startup.DiffusionInit.LocalSocketUp": 1,
+   "Startup.DiffusionInit.RunLocalServer": 1,
+   "Startup.DiffusionInit.RunServer": 1,
+   "Startup.DiffusionInit.ServerSocketUp": 1,
+   "Startup.NetworkConfigUpdateWarning": 1,
+   "Startup.WarningDevelopmentNodeToNodeVersions": 1
+  },
+  "options": {
+   "EnableCSJ": {
+    "contradicted": false,
+    "csj_only_lines": 0,
+    "on": false
+   },
+   "EnableLoEAndGDD": {
+    "contradicted": false,
+    "gdd_lines": 10,
+    "loe_disabled_lines": 0,
+    "loe_enabled_lines": 105,
+    "on": true
+   },
+   "EnableLoP": {
+    "contradicted": false,
+    "empty_bucket_lines": 2,
+    "note": "no LoP-only trace but EmptyBucket: GaveLoPToken is traced either way (ChainSync/Client.hs:1986-1994)",
+    "on": true
+   },
+   "configured": {
+    "BucketCapacity": 40,
+    "BucketRate": 5,
+    "EnableCSJ": false
+   }
+  },
+  "peers": {
+   "honest": {
+    "expect": {
+     "by_s": null,
+     "disconnect": false,
+     "protocol": null,
+     "reasons": [],
+     "state": null
+    },
+    "observed": {
+     "blocks_fetched": 101,
+     "chain_sync_requests": 104,
+     "connections": 1,
+     "counts": {
+      "await": 1,
+      "backward": 0,
+      "find_intersect": 1,
+      "forward": 101,
+      "no_blocks": 0,
+      "request_next": 103,
+      "silent": 70
+     },
+     "disconnects": 0,
+     "first_disconnect_rt": null,
+     "first_drop_exception_rt": null,
+     "first_drop_reasons": [],
+     "gdd_disconnected": 0,
+     "handshakes": 1,
+     "headers_sent": 101,
+     "reason_namespaces": [],
+     "reasons": []
+    },
+    "reason": "kept for the whole run",
+    "role": "honest",
+    "verdict": "pass"
+   },
+   "slow": {
+    "expect": {
+     "by_s": 16.0,
+     "disconnect": true,
+     "protocol": null,
+     "reasons": [
+      "EmptyBucket"
+     ],
+     "state": null
+    },
+    "observed": {
+     "blocks_fetched": 0,
+     "chain_sync_requests": 4,
+     "connections": 1,
+     "counts": {
+      "await": 0,
+      "backward": 0,
+      "find_intersect": 1,
+      "forward": 1,
+      "no_blocks": 0,
+      "request_next": 3,
+      "silent": 2
+     },
+     "disconnects": 1,
+     "first_disconnect_rt": 8.009,
+     "first_drop_exception_rt": 8.004,
+     "first_drop_reasons": [
+      "EmptyBucket"
+     ],
+     "gdd_disconnected": 0,
+     "handshakes": 1,
+     "headers_sent": 1,
+     "reason_namespaces": [
+      "Net.Mux.Remote.ExceptionExit"
+     ],
+     "reasons": [
+      "EmptyBucket"
+     ]
+    },
+    "reason": "dropped at 8.009 s over EmptyBucket (Net.Mux.Remote.ExceptionExit)",
+    "role": "adversary",
+    "verdict": "pass"
+   }
+  },
+  "tip": "377c21aa170a03e1754a86e58e533a92d8f358cc4d69131c71e16ee1d9572816",
+  "trace_lines": 1071
+ },
+ "reason": "every peer and check passed",
+ "run": {
+  "end": "2026-12-31T20:32:34.147Z",
+  "notes": [
+   "oldest idle tip: honest #100, 79 s old at the run's end (cutoff 133200 s)"
+  ],
+  "ports": {
+   "honest": 3101,
+   "slow": 3102
+  },
+  "start": "2026-12-31T20:31:47.927Z",
+  "t0_wall": 1798749108.3326786,
+  "victim_port": 3103
+ },
+ "scenario": "slow_server_tuned",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "a peer serving one header every 6 s against a 40-token bucket leaking 5/s: EmptyBucket about 8 s into Syncing, the honest chain selected"
+}

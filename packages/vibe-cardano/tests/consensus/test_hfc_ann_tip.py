@@ -131,6 +131,38 @@ def test_wrong_era_header() -> None:
     assert err.mismatch == MismatchEraInfo(6, SingleEraInfo("Conway"), 5, SingleEraInfo("Babbage"))
 
 
+def _byron_ebb_after(prev: HardForkHeader) -> HardForkHeader:
+    """A Byron boundary header whose block number, slot and previous hash follow ``prev``."""
+    from vibe.cardano.consensus.byron.serialisation import ByronHeader
+    from vibe.cardano.ledger.eras.byron.chain.block.header import ABoundaryHeader
+
+    f = prev.get_header_fields()
+    raw = ABoundaryHeader(f.hash, False, 0, f.block_no + 1, b"")
+    return HardForkHeader(CardanoEra.BYRON, ByronHeader(raw, f.slot + 1, b"\x09" * 32, 0))
+
+
+def test_a_byron_header_after_a_conway_tip_is_the_wrong_era() -> None:
+    """A Byron header after a Conway tip: ``getTipInfo`` is Byron's ``TipInfoIsEBB``
+    (Byron/Ledger/HeaderValidation.hs:29-32), the HFC expects ``succ`` across eras
+    (Block.hs:246-278), and with the block number, slot and previous hash right the
+    Conway view rejects it as ``HardForkEnvelopeErrWrongEra`` (Ledger.hs:395-405),
+    Byron first. Before the fix ``getTipInfo`` was an ``AttributeError``.
+    """
+    _, prev = _conway_headers(2)
+    hdr = _byron_ebb_after(prev)
+    assert hdr.get_tip_info() == OneEraTipInfo(0, hv.TipInfoIsEBB(b"\x09" * 32, True))
+    assert hv.ann_tip_hash(hv.get_ann_tip(hdr)) == b"\x09" * 32
+    with pytest.raises(hv.OtherHeaderEnvelopeError) as e:
+        hv.validate_envelope(CFG, _view(CardanoEra.CONWAY), hv.get_ann_tip(prev), hdr)
+    err = e.value.error
+    assert isinstance(err, HardForkEnvelopeErrWrongEra)
+    assert err.mismatch == MismatchEraInfo(0, SingleEraInfo("Byron"), 6, SingleEraInfo("Conway"))
+    # A wrong block number is caught first, as for any header.
+    tip = replace(hv.get_ann_tip(prev), ann_tip_block_no=0)
+    with pytest.raises(hv.UnexpectedBlockNo):
+        hv.validate_envelope(CFG, _view(CardanoEra.CONWAY), tip, hdr)
+
+
 def test_generic_checks_run_before_the_era_check() -> None:
     prev, hdr = _conway_headers(2)
     tip = replace(hv.get_ann_tip(prev), ann_tip_block_no=0)
