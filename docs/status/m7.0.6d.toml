@@ -1,0 +1,13 @@
+module = "m7.0.6d"
+vnode = "VNODE-809"
+state = "merged"
+closes = []
+summary = "The stall-rate soak of the Haskell-only devnet and the P2 profile. scripts/stall_soak.sh with vibe.tools.devnet.stall records every halt and stall of the two Haskell producers from their own traces (StartLeadershipCheck, NodeIsLeader, NoLedgerView, CurrentSlotUnknown) against the halt rule of the pins: the ledger view is forecast 3k/f slots past the tip (ledgerViewForecastAt, Shelley/Ledger/SupportsProtocol.hs:100-127) and a later slot is skipped with TraceNoLedgerView (getLedgerView, NodeKernel/Forge.hs:327-356). init_env.py --security-param K sets k in both the Shelley and the Byron genesis and recomputes both hashes (ByronGenesisHash over the canonical JSON, Data.hs:165-181, reproducing create-env's own hash). The approved profile P2, conway-k10 (k = 10, f = 0.1, 500-slot epochs of 0.1 s), is selected like conway (devnet-run --profile); conway's genesis and configuration files are byte for byte unchanged (devnet.json gains only byron_security_param), and the k = 5 batteries (smoke, n1, m789-submit: requires security_param = 5), chaindb_capture.sh and the fixture generators (init_env.require_env) refuse conway-k10. Measured on the devnet host at d48239d3, 5.66 devnet hours each: conway p = 0.0345, halt rate 3.29e-2/h at the measured p (model 4.2e-2/h); conway-k10 p = 0.0685, halt rate 1.40e-6/h (model 1.7e-6/h); leader-gap counts follow the model on both, and the pause check recovered at D <= 3k/f and halted past it. Test infrastructure with no Haskell counterpart; the devnets are Haskell 11.2.4 nodes. The VNODE-806 baseline re-measure on conway-k10 is a separate follow-up of the ops lane."
+
+[[evidence]]
+label = "Soak and pause-check records, conway against conway-k10 (infra/devnet/results/m7.0.6d/)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/infra/devnet/results/m7.0.6d"
+
+[[evidence]]
+label = "Profile, hash and refusal tests (packages/vibe-tools/tests/devnet/test_init_env_profiles.py, test_init_env_security_param.py, test_stall.py)"
+url = "https://github.com/SteelSwap/vibe-node/tree/main/packages/vibe-tools/tests/devnet"

@@ -663,6 +663,23 @@ def test_devnet_run_keeps_the_host_name_off_the_console(tmp_path: Path):
         assert "LogLevel=ERROR" in argv and argv[argv.index("LogLevel=ERROR") - 1] == "-o", argv
 
 
+@pytest.mark.parametrize("profile", ["conway-k10", "conway-k5"])
+def test_devnet_run_profiles(tmp_path: Path, profile: str):
+    """M7.0.6d: ``conway-k10`` (k = 10, f = 0.1) is a named profile like
+    ``conway``; it reaches the host as host-run.sh's PROFILE argument. A name
+    init_env.py does not know is refused before anything is shipped.
+    """
+    rc, out, calls = devnet_run(
+        tmp_path, REPO / "infra/devnet/devnet-run",
+        "--purpose", "p2", "--duration", "5m", "--profile", profile,
+    )  # fmt: skip
+    if profile == "conway-k10":
+        assert rc == 0, out
+        assert len(calls) == 2 and f" {profile} " in calls[1]["argv"][-1], calls
+    else:
+        assert rc == 2 and f"bad --profile {profile}" in out and calls == [], out
+
+
 @pytest.mark.parametrize("slot", ["long", "short"])
 def test_the_log_path_is_printed_under_the_lock_dir_setting(host: Host, slot: str):
     """The teardown names the log as ``$VIBE_DEVNET_DIR/...``, never the expanded

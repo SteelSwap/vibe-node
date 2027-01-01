@@ -16,7 +16,7 @@ directory inside the compose network with:
   ``query protocol-state`` and ``query era-history``, keeping a sample only
   when both tips name the same block;
 * ``VIBE_DEVNET_PROFILE``: the environment profile (``conway``,
-  ``conway-experimental`` or ``testnet-default``).
+  ``conway-experimental``, ``testnet-default`` or ``conway-k10``).
 
 Without ``VIBE_DEVNET_N2N`` (or, for the tests that read them, without the
 environment and the dump) every test here is skipped, and with

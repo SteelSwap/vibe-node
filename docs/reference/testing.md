@@ -827,7 +827,7 @@ The tests in `tests/integration/devnet/` get the node's address and the
 network magic from the `devnet` fixture (`VIBE_DEVNET_N2N`,
 `VIBE_DEVNET_MAGIC`). Without them they skip, so in CI they skip, and under
 `--require-oracles` a skip is a failure. The profiles (`conway`,
-`conway-experimental`, `testnet-default`), the lock protocol and the claim run
+`conway-experimental`, `testnet-default`, and M7.0.6d's `conway-k10`), the lock protocol and the claim run
 instructions are in `infra/devnet/README.md`; the memory methodology is in
 [Memory Measurement](../development/preview-sync-benchmark.md).
 

@@ -4,7 +4,7 @@ vibe reads the devnet's own ``/env/configuration.yaml`` with
 ``read_cardano_protocol_params`` (``mkSomeConsensusProtocolCardano``), and the
 ``cardano_protocol_version`` it declares must be the ``protocolVersion`` in
 every header haskell-node-1 serves over node-to-node chain-sync: 11.6 on the
-``conway`` profile and 12.0 on ``conway-experimental``
+``conway`` and ``conway-k10`` profiles and 12.0 on ``conway-experimental``
 (``ExperimentalHardForksEnabled``, a Conway ledger). The headers come from the
 Haskell nodes only (pools 1 and 2; vibe-node is not running).
 
@@ -26,7 +26,12 @@ from vibe.cardano.node.cardano_config import build_node_configuration
 pytestmark = pytest.mark.devnet
 
 #: The header protocol version each profile's Haskell nodes write (infra/devnet).
-EXPECTED = {"conway": (11, 6), "conway-experimental": (12, 0), "testnet-default": (12, 0)}
+EXPECTED = {
+    "conway": (11, 6),
+    "conway-experimental": (12, 0),
+    "testnet-default": (12, 0),
+    "conway-k10": (11, 6),
+}
 
 #: Headers to see at least (a minute of chain at the default f = 0.05).
 MIN_HEADERS = 20

@@ -1,0 +1,72 @@
+{
+ "note": "M7.0.6d step 0: kept compose logs of past devnet runs on the first devnet host, analysed with vibe.tools.devnet.stall analyze (k5 f0.05, epoch 500, producers haskell-node-1/2). The C2 relay-restart incident log was not found on either devnet host.",
+ "m7.0.7b_run1_2026-12-28": {
+  "tip_slot": 8745,
+  "tip_block_no": 262,
+  "epoch": 17,
+  "age_s": 874.5,
+  "horizon_B": 9500,
+  "noview_per_producer": {
+   "first": 9046,
+   "last": 9499,
+   "count": 454
+  },
+  "predicted_noview_max": 454,
+  "csu_per_producer": 9,
+  "checks_in_window_per_producer": 300,
+  "producer_tips_equal": true,
+  "leader_slots": {
+   "haskell-node-1": 129,
+   "haskell-node-2": 135,
+   "union": 263
+  },
+  "expected_union_leader_slots_nominal": 304,
+  "orphans": 1,
+  "coverage": 1.0
+ },
+ "block268_halt_2026-12-30": {
+  "tip_slot": 8618,
+  "tip_block_no": 268,
+  "epoch": 17,
+  "age_s": 861.8,
+  "horizon_B": 9000,
+  "noview_per_producer": {
+   "first": 8919,
+   "last": 8999,
+   "count": 81
+  },
+  "predicted_noview_max": 81,
+  "csu_per_producer": 2,
+  "checks_in_window_per_producer": 300,
+  "producer_tips_equal": true,
+  "leader_slots": {
+   "haskell-node-1": 144,
+   "haskell-node-2": 127,
+   "union": 269
+  },
+  "expected_union_leader_slots_nominal": 300,
+  "orphans": 2,
+  "coverage": 1.0
+ },
+ "m7.0.7_partition_run_2026-12-23": {
+  "kind": "partition: both sides halted separately (permanent divergence)",
+  "haskell-node-1": {
+   "tip_slot": 4476,
+   "noview": [
+    4777,
+    4999,
+    223
+   ],
+   "B": 5000
+  },
+  "haskell-node-2": {
+   "tip_slot": 5250,
+   "noview": [
+    5551,
+    5999,
+    449
+   ],
+   "B": 6000
+  }
+ }
+}

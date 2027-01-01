@@ -38,7 +38,7 @@
 #               short runs: use only the repo-built images of the shipped
 #               commit (<repo>:<commit12>, which a long run of that commit
 #               tags), and refuse at once if they are not on the host
-#   --profile   conway (default), conway-experimental or testnet-default
+#   --profile   conway (default), conway-experimental, testnet-default or conway-k10
 #   --ref       git ref whose committed tree is shipped (default HEAD)
 #   --no-wait   give up (exit 75) instead of queueing when the lock is held
 #   COMMAND     run on the host from the shipped tree's root, with PROJECT,
@@ -92,7 +92,7 @@ done
 [ -n "${VIBE_DEVNET_HOST:-}" ] || die "VIBE_DEVNET_HOST is not set (environment or $CONFIG)"
 [ -n "$purpose" ] || die "--purpose is required"
 [ -n "$duration" ] || die "--duration is required (e.g. 30m, 6h)"
-case "$profile" in conway|conway-experimental|testnet-default) ;; *) die "bad --profile $profile" ;; esac
+case "$profile" in conway|conway-experimental|testnet-default|conway-k10) ;; *) die "bad --profile $profile" ;; esac
 case "$slot" in long|short) ;; *) die "bad --slot $slot (long or short)" ;; esac
 [ "$slot" = long ] || [ "$exclusive" = 0 ] || die "--exclusive takes both slots from the long slot; drop --slot short"
 [ -z "$require" ] || [ "$slot" = short ] \

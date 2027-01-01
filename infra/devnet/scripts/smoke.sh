@@ -9,7 +9,7 @@
 #  3. the slot/epoch the nodes report agree with the generated genesis
 #     (slot - slotInEpoch = epoch * epochLength) and the era is Conway;
 #  4. the protocol version in the nodes' block headers matches the profile
-#     (11.6 for conway, 12.0 for conway-experimental), read over N2N by
+#     (11.6 for conway and conway-k10, 12.0 for conway-experimental), read over N2N by
 #     scripts/probe_header_pv.py.
 # testnet-default is informational: checks 3 and 4 are reported, not enforced.
 # The result is labelled "run": "haskell-control" (no vibe-node takes part).

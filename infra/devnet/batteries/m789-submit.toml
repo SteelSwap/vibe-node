@@ -18,7 +18,9 @@
 [battery]
 name = "m789-submit"
 compose_files = ["infra/devnet/docker-compose.yml"]
-requires = { profile = "conway", f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
+# Built for the conway profile (k = 5, f = 0.05): on conway-k10, or conway with
+# another --security-param, every step is void ("env mismatch: ...").
+requires = { profile = "conway", security_param = 5, f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
 build = ["vibe-relay"]
 
 [[step]]

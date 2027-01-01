@@ -31,8 +31,19 @@ patch that output (rework plan §2.4, decision D1):
   test hard-fork epoch, Dijkstra starts only on a protocol-version-12 update.
 * ``testnet-default``: cardano-testnet's output unpatched (informational only;
   expected to fail until the upgrade track).
+* ``conway-k10`` (the M7.0.6d profile P2, VNODE-809): the ``conway`` patches
+  on an environment made with k = 10 and f = 0.1. create-env gets
+  ``--epoch-length 500 --slot-length 0.1 --active-slots-coeff 0.1`` (500 and
+  0.1 are its own defaults, given so the profile does not move with them,
+  Testnet/Start/Types.hs:303-309), and the security parameter below sets k =
+  10 in both genesis files and recomputes both hashes. 3k/f and 4k/f stay 300
+  and 400 slots and an epoch stays 50 s, as on ``conway``, while the measured
+  halt rate of the two-producer devnet falls from about 0.03 an hour to about
+  1.4e-6 (infra/devnet/README.md, "Profiles"). The ``conway`` profile and its
+  frozen vectors are unchanged. The profile's values are fixed:
+  ``DEVNET_INIT_ARGS`` may repeat them but not change them.
 
-All three profiles rewrite the topologies from cardano-testnet's 127.0.0.1
+Every profile rewrites the topologies from cardano-testnet's 127.0.0.1
 ports to the compose service names, and restrict key file permissions.
 
 Two KES knobs (M7.3.10, for the CPH-14/FORGE-5 devnet run) set the Shelley
@@ -63,6 +74,34 @@ The opcerts cardano-testnet issues start at KES period 0 whatever the period
 length (measured: the opcerts of the devnet fixture
 tests/conformance/vectors/block/devnet-resign-chain/keys encode KES period 0),
 so nothing else in the environment depends on the two knobs.
+
+Security parameter (``--security-param K``, M7.0.6d, VNODE-809). cardano-testnet
+11.2.4 hard-codes k = 5 in the Shelley genesis (``securityParam``,
+Testnet/Components/Configuration.hs:138-142) and writes the same 5 as the
+Byron genesis ``protocolConsts.k``; create-env has no flag for either. The
+Cardano protocol takes consensus k from the Byron genesis and only
+``assert``s that it equals the Shelley one (``k = assert (kByron == kShelley)
+kByron``, ouroboros-consensus-cardano Ouroboros/Consensus/Cardano/Node.hs:
+790-791), while the ledger globals, the stability window 3k/f (the forecast
+horizon and the HFC safe zone) and the randomness window 4k/f use the Shelley
+value (``mkShelleyGlobals``, Shelley/Genesis.hs:768-789; Node.hs:561, 632).
+So the knob patches both files together and recomputes both hashes:
+``ShelleyGenesisHash`` is Blake2b-256 of the file bytes, ``ByronGenesisHash``
+is Blake2b-256 of the canonical JSON rendering of the parsed file
+(``readGenesisData``, cardano-ledger eras/byron/ledger/impl/src/Cardano/Chain/
+Genesis/Data.hs:165-181; ``canonical_json`` below). Byron k is a ``BlockCount``
+read as an Int54 (Data.hs:100), Shelley k a ``NonZero Word64`` (Genesis.hs:312),
+so 0 is refused. Byron k also sets the ImmutableDB chunk size (10k slots, the
+Byron ``kEpochSlots`` the HFC's first era gives the chunk info), so a run with
+another k has other chunk boundaries (100 slots on ``conway-k10``, 50 at k =
+5). It is a measurement knob for candidate profiles (the stall-rate soak,
+``scripts/stall_soak.sh``); ``conway-k10`` sets it to 10 and the other
+committed profiles keep k = 5.
+
+Scripts and batteries built for k = 5 and f = 0.05 refuse another
+environment: the batteries through ``requires`` (``security_param``, ``f``,
+``profile``), the fixture scripts that call this one with ``--profile conway``
+through :func:`require_env`.
 
 Era triggers (``--era-trigger ERA=EPOCH``, repeatable; M7.3.12, M7.3.15,
 M7.8.13). cardano-testnet forks every era at epoch 0
@@ -118,7 +157,20 @@ import subprocess
 import sys
 from pathlib import Path
 
-PROFILES = ("conway", "conway-experimental", "testnet-default")
+PROFILES = ("conway", "conway-experimental", "testnet-default", "conway-k10")
+#: The patch set of a profile that reuses another's (``apply_profile``).
+PROFILE_PATCHES = {"conway-k10": "conway"}
+#: The parameters a named profile fixes, by ``init_env.py`` option (argparse
+#: dest). ``conway-k10`` is the M7.0.6d profile P2 (Elder's decision of
+#: 2026-12-30): k = 10, f = 0.1, 500-slot epochs of 0.1 s.
+PROFILE_PARAMS: dict[str, dict[str, float | int]] = {
+    "conway-k10": {
+        "epoch_length": 500,
+        "slot_length": 0.1,
+        "active_slots_coeff": 0.1,
+        "security_param": 10,
+    },
+}
 NODE_PORT = 3001
 # Pool i of cardano-testnet runs as this compose service. Pool 3 is vibe-node.
 SERVICES = {1: "haskell-node-1", 2: "haskell-node-2", 3: "vibe-node"}
@@ -127,6 +179,7 @@ EXPECTED_HEADER_PV = {
     "conway": [11, 6],
     "conway-experimental": [12, 0],
     "testnet-default": [12, 0],
+    "conway-k10": [11, 6],
 }
 
 
@@ -248,6 +301,7 @@ def create_env(out: Path, args: argparse.Namespace) -> None:
 
 def apply_profile(out: Path, profile: str) -> None:
     """Patch cardano-testnet's output into ``profile``."""
+    profile = PROFILE_PATCHES.get(profile, profile)
     cfg_path = out / "configuration.yaml"  # JSON content, v2 schema
     cfg = json.loads(cfg_path.read_text())
     if profile != "testnet-default":
@@ -316,6 +370,105 @@ def apply_kes_knobs(out: Path, slots_per_period: int | None, max_evolutions: int
     cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
 
 
+def security_param(text: str) -> int:
+    """``--security-param``: a positive k both genesis files can carry."""
+    value = int(text)
+    # Shelley: NonZero Word64 (Genesis.hs:312); Byron: an Int54 BlockCount (Data.hs:100).
+    if not 0 < value < 2**53:
+        raise argparse.ArgumentTypeError(f"{value}: k must be positive and fit the Byron Int54")
+    return value
+
+
+def _canonical_string(text: str) -> bytes:
+    # Text.JSON.Canonical escapes only the quote and the backslash.
+    return b'"' + text.replace("\\", "\\\\").replace('"', '\\"').encode() + b'"'
+
+
+def canonical_json(value: object) -> bytes:
+    """``renderCanonicalJSON``: no whitespace, keys sorted bytewise, integers only."""
+    if isinstance(value, dict):
+        items = sorted(value.items(), key=lambda kv: kv[0].encode())
+        body = b",".join(_canonical_string(k) + b":" + canonical_json(v) for k, v in items)
+        return b"{" + body + b"}"
+    if isinstance(value, list):
+        return b"[" + b",".join(canonical_json(v) for v in value) + b"]"
+    if isinstance(value, bool):
+        return b"true" if value else b"false"
+    if value is None:
+        return b"null"
+    if isinstance(value, int):
+        return str(value).encode()
+    if isinstance(value, str):
+        return _canonical_string(value)
+    raise TypeError(f"canonical JSON has no {type(value).__name__}: {value!r}")
+
+
+def byron_genesis_hash(path: Path) -> str:
+    """``ByronGenesisHash``: Blake2b-256 of the canonical rendering (Data.hs:179)."""
+    return hashlib.blake2b(
+        canonical_json(json.loads(path.read_text())), digest_size=32
+    ).hexdigest()
+
+
+def apply_security_param(out: Path, k: int | None) -> None:
+    """Set k in the Shelley and the Byron genesis and rehash both.
+
+    No knob leaves both files byte for byte what create-env and the profile wrote.
+    """
+    if k is None:
+        return
+    sg_path = out / "shelley-genesis.json"
+    sg = json.loads(sg_path.read_text())
+    sg["securityParam"] = k
+    sg_path.write_text(json.dumps(sg, indent=4) + "\n")
+    bg_path = out / "byron-genesis.json"
+    bg = json.loads(bg_path.read_text())
+    bg["protocolConsts"]["k"] = k
+    bg_path.write_text(json.dumps(bg, indent=4, ensure_ascii=False) + "\n")
+    cfg_path = out / "configuration.yaml"  # JSON content, v2 schema
+    cfg = json.loads(cfg_path.read_text())
+    proto = cfg["Configuration"]["Protocol"]
+    proto["ShelleyGenesisHash"] = blake2b_256(sg_path)
+    proto["ByronGenesisHash"] = byron_genesis_hash(bg_path)
+    cfg_path.write_text(json.dumps(cfg, indent=4) + "\n")
+
+
+def apply_profile_params(args: argparse.Namespace) -> str | None:
+    """Fill in the parameters ``args.profile`` fixes; the refusal text if an option changes one."""
+    for dest, value in PROFILE_PARAMS.get(args.profile, {}).items():
+        given = getattr(args, dest)
+        if given is not None and float(given) != float(value):
+            flag = "--" + dest.replace("_", "-")
+            return (
+                f"--profile {args.profile} fixes {flag} {value}, not {given} "
+                "(use --profile conway with the knob for another value)"
+            )
+        setattr(args, dest, value)
+    return None
+
+
+def require_env(out: Path, want: dict[str, object], who: str) -> None:
+    """Refuse (SystemExit) an environment whose ``devnet.json`` differs from ``want``.
+
+    For the scripts whose constants assume one profile's values (k = 5 and
+    f = 0.05 of ``conway``): they call it after generating their environment,
+    so a changed profile stops them before they run, never silently.
+    """
+    meta = json.loads((out / "devnet.json").read_text())
+    bad = [
+        f"{key} wants {value}, the environment has {meta.get(key, 'none')}"
+        for key, value in want.items()
+        if meta.get(key) is None
+        or (
+            float(meta[key]) != float(value)  # type: ignore[arg-type]
+            if isinstance(value, int | float)
+            else meta[key] != value
+        )
+    ]
+    if bad:
+        raise SystemExit(f"{who}: refused, built for {want}: " + "; ".join(bad))
+
+
 def rewrite_topologies(out: Path) -> None:
     """Point each node's local roots at the other pools' compose services."""
     for i, _service in SERVICES.items():
@@ -350,6 +503,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--slots-per-kes-period", type=slots_per_kes_period)
     p.add_argument("--max-kes-evolutions", type=max_kes_evolutions)
     p.add_argument(
+        "--security-param",
+        type=security_param,
+        metavar="K",
+        help="k in both the Shelley and the Byron genesis (measurement profiles only)",
+    )
+    p.add_argument(
         "--era-trigger",
         type=parse_era_trigger,
         action="append",
@@ -358,8 +517,11 @@ def main(argv: list[str] | None = None) -> int:
         help="fork into ERA at EPOCH (repeatable; eras not named fork at epoch 0)",
     )
     args = p.parse_args(argv)
+    refusal = apply_profile_params(args)
+    if refusal:
+        p.error(refusal)
     if args.era_trigger and args.profile == "testnet-default":
-        p.error("--era-trigger needs the conway or conway-experimental profile")
+        p.error("--era-trigger needs the conway, conway-experimental or conway-k10 profile")
     try:
         schedule = era_schedule(args.era_trigger)
     except ValueError as exc:
@@ -375,6 +537,7 @@ def main(argv: list[str] | None = None) -> int:
     create_env(staging, args)
     apply_profile(staging, args.profile)
     apply_kes_knobs(staging, args.slots_per_kes_period, args.max_kes_evolutions)
+    apply_security_param(staging, args.security_param)
     if args.profile != "testnet-default":
         apply_era_triggers(staging, schedule)
     rewrite_topologies(staging)
@@ -392,6 +555,9 @@ def main(argv: list[str] | None = None) -> int:
         "active_slots_coeff": sg["activeSlotsCoeff"],
         "system_start": sg["systemStart"],
         "security_param": sg["securityParam"],
+        "byron_security_param": json.loads((out / "byron-genesis.json").read_text())[
+            "protocolConsts"
+        ]["k"],
         "slots_per_kes_period": sg["slotsPerKESPeriod"],
         "max_kes_evolutions": sg["maxKESEvolutions"],
         "genesis_protocol_version": sg["protocolParams"]["protocolVersion"],
