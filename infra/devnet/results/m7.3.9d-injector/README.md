@@ -50,8 +50,8 @@ The field order is the constructor's at the ouroboros-consensus pin 88ae3dbc:
 current period, opcert start period, maximum evolutions (Praos.hs:360-363,
 raised at Praos.hs:637). The two victims agree on the verdict, the class and
 the tip. They differ on the connection: Haskell's ChainSync client validates
-the header and drops the peer, and vibe has no ChainSync header validation
-until M7.7.13 (VNODE-574). The judge records that difference as
+the header and drops the peer, and this run's vibe had no ChainSync header
+validation: M7.7.13 (VNODE-574) merged after it, in #360. The judge records that difference as
 expected-pending. Re-judged here with `--landed M7.7.13`, the same records
 fail on the connection alone. M7.3.9g re-judges this case on M7.7.13's
 acceptance run.

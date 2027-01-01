@@ -40,7 +40,8 @@ env = { INJECTOR_LIVE = "1", INJECTOR_TIMEOUT = "300" }
 # kes_period_past_max: Haskell must log KESAfterEndOCERT (KESPeriod 4)
 # (KESPeriod 0) 4, drop the injector's connection and keep the parent. The
 # C2 train has landed, so vibe's adoption would be a fail (INJECTOR_AFTER_C2);
-# vibe keeping the connection is pending M7.7.13 (DISCONNECT_MODULE).
+# vibe keeping the connection is expected-pending (DISCONNECT_MODULE, M7.7.13)
+# unless INJECTOR_LANDED names M7.7.13 (M7.3.9g's re-run).
 name = "injector-live-kes-after-end"
 run = "infra/devnet/scripts/battery_steps/injector.sh"
 kind = "passive"

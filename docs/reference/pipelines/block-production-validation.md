@@ -415,10 +415,14 @@ the `ExtLedgerState` apply, `consensus/ledger/extended.py`, as
 runs them too, before the fetch (`network/chainsync_header_checks.py`,
 `ChainSyncHeaderChecks`, replacing M7.7.12d's slot-time stand-in). Before
 M7.7.13, a bad header's block was fetched and rejected in ChainDB, where
-Haskell refuses the header and drops the peer in chain-sync. In every live
-run of the crafted headers so far, all before M7.7.13 (the M7.3.9d run, on
-an image with the M7.7.12c cutover, included), vibe kept the peer after that
-rejection; M7.3.9g re-runs them on M7.7.13. Keeping the peer after the fetch
+Haskell refuses the header and drops the peer in chain-sync. On a vibe
+without M7.7.13, every live run of the crafted headers that recorded the
+connection (M7.3.8h's record runs, and the M7.3.9d run on an image with the
+M7.7.12c cutover) shows vibe keeping the peer after that rejection. At
+M7.7.13's pre-merge head 73bc1465, vibe refused `kes_sig_bitflip` and
+`leader_value_too_big` before the fetch and dropped the peer, as Haskell did
+(`infra/devnet/results/m7.3.8h-8i-injector/`); M7.3.9g re-runs every case on
+M7.7.13 as merged. Keeping the peer after the fetch
 alone does not show a divergence: with diffusion pipelining on,
 Haskell's block-fetch punishment forgives an invalid block itself when it is
 better than the peer's previous invalid block, and disconnects only on an
