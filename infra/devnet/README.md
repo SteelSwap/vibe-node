@@ -2715,7 +2715,8 @@ battery would halt on the stall, so the battery starts no devnet node: `up`
 names only `devnet-init`, which finds the env generated and exits. Neither
 step uses the devnet's nodes. The step judges with `INJECTOR_AFTER_C2=1`: the
 C2 train has landed, so a vibe adoption is a fail; vibe keeping the
-connection Haskell drops is `expected-pending` until M7.7.13 lands.
+connection Haskell drops is `expected-pending` until the step is judged with
+M7.7.13 landed (`INJECTOR_LANDED=M7.7.13`, M7.3.9g).
 
 ### Fresh chains and forks (M7.0.16b)
 
@@ -2931,8 +2932,8 @@ summary for the tie and fork cases.
 in KES period 0), is the live `kes_period_past_max` (above):
 `results/m7.3.9d-injector/` has Haskell's `KESAfterEndOCERT (KESPeriod 4)
 (KESPeriod 0) 4`, the connection dropped and the tip kept, and vibe's same
-constructor and tip from ChainDB after the fetch, with the peer kept
-(expected-pending until M7.7.13).
+constructor and tip from ChainDB after the fetch, with the peer kept, on a vibe without M7.7.13 (expected-pending until M7.3.9g
+judges it with M7.7.13 landed).
 
 ## Scheduled injector peers (M7.0.16b)
 

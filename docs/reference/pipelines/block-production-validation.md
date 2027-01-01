@@ -411,13 +411,15 @@ headers: the 7,000 samples Haskell's generator drew (the constructor) and
 `tests/conformance/consensus/test_genheader_vectors.py`). The checks are
 live on the ChainDB/LedgerDB apply path since M7.6.9d (`validate_header` in
 the `ExtLedgerState` apply, `consensus/ledger/extended.py`, as
-`Ledger/Extended.hs` does); the chain-sync client runs them from M7.7.13
-(until then its `HeaderChecks` are M7.7.12d's slot-time stand-in,
-`cardano_slot_time_header_checks`, which validates nothing, so a bad header's
-block is fetched and rejected in ChainDB, where Haskell refuses the header
-and drops the peer in chain-sync. In every live run so far, the M7.3.9d run on
-an image with the M7.7.12c cutover included, vibe kept the peer after that
-rejection. That alone does not show a divergence: with diffusion pipelining on,
+`Ledger/Extended.hs` does), and since M7.7.13 (#360) the chain-sync client
+runs them too, before the fetch (`network/chainsync_header_checks.py`,
+`ChainSyncHeaderChecks`, replacing M7.7.12d's slot-time stand-in). Before
+M7.7.13, a bad header's block was fetched and rejected in ChainDB, where
+Haskell refuses the header and drops the peer in chain-sync. In every live
+run of the crafted headers so far, all before M7.7.13 (the M7.3.9d run, on
+an image with the M7.7.12c cutover, included), vibe kept the peer after that
+rejection; M7.3.9g re-runs them on M7.7.13. Keeping the peer after the fetch
+alone does not show a divergence: with diffusion pipelining on,
 Haskell's block-fetch punishment forgives an invalid block itself when it is
 better than the peer's previous invalid block, and disconnects only on an
 invalid prefix or when pipelining is off (`MiniProtocol/BlockFetch/ClientInterface.hs:218-226 at ouroboros-consensus 88ae3dbc`). Shelley to
