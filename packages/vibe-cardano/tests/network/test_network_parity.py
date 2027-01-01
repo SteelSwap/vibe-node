@@ -112,6 +112,7 @@ from vibe.cardano.network.txsubmission.codec import (
     TxSubmissionProtocol,
     TxSubmissionState,
 )
+from vibe.cardano.testing.fakes.chainsync_header_checks import UnvalidatedHeaderChecks
 from vibe.core.protocols import Agency
 from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.runner import ProtocolRunner
@@ -579,7 +580,10 @@ async def _direct(ours: list[_PairHdr], theirs: list[_PairHdr], k: int, stop_at:
         return csc.ControlMessage.CONTINUE
 
     cfg = csc.ConfigEnv(
-        security_param=k, chain_db_view=_pair_view(ours, k), read_header=_read_pair_hdr
+        security_param=k,
+        chain_db_view=_pair_view(ours, k),
+        header_checks=UnvalidatedHeaderChecks(),
+        read_header=_read_pair_hdr,
     )
     dyn = csc.DynamicEnv(
         set_candidate=candidates.append,

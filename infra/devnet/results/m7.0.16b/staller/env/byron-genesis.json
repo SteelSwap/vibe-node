@@ -1,0 +1,67 @@
+{ "bootStakeholders":
+    { "538ed7617fdf065c81e14575e04f3060d9fdb5a86fb9b8d296c4a31e": 1
+    , "690ec2e1123dde8b9c0beaad9a7b688acd128b3452b331209147e255": 1
+    , "92018b9e52dfbc1d93d7ec4aeb65de857c9ffc9df0136209796d07f0": 1
+    }
+, "heavyDelegation":
+    { "538ed7617fdf065c81e14575e04f3060d9fdb5a86fb9b8d296c4a31e":
+        { "omega": 0
+        , "issuerPk":
+            "80fU9+R7FY2aqZ2hGFHwB2jHm+hSRjRn29X9MjdI7bsPITUkx/88NC58vaEBVFaIqNdb60TQaEYx5KCVB9K7bA=="
+        , "delegatePk":
+            "U04dQnAnNNkBXvMgzYaGeui3DGfBhtAes+IrejWZSdmb/h5tWip30P3qdcGaO5Hx5aETekkoDAEQUFWTOd35yQ=="
+        , "cert":
+            "029a753a79163fee7a5e6fd01d6aec5410e41506d477df55ee3b482cfc0c93b044fec70b927790948fc6658b9cbe4944f5e7eac1a0417f7fbcb725803d4fa80b"
+        }
+    , "690ec2e1123dde8b9c0beaad9a7b688acd128b3452b331209147e255":
+        { "omega": 0
+        , "issuerPk":
+            "cLAeyqk5EAC57fsw9XJ4kBnXl/Jpr+aEYfaEZ/kv5yOVU8tBhFYcVZJtbfl4BsIXA3IOJ+knTF2zHWMPSmilrA=="
+        , "delegatePk":
+            "Y7SzGRaYI0feaEQrNwRWT4dV8ytO/yXFr+dGRScbm+cZ1V3mZmuH+xLNqVBf7j9p93f9XLvsNsyOXvfSjD14uA=="
+        , "cert":
+            "9bc204ea8c64a2f94fa1c9473d12ffd94f146bca25f98c96169fda2789c69860feda923b1211c0f98defb2915b3e45a8834edfb1a01b38d568914fd3c4bf700c"
+        }
+    , "92018b9e52dfbc1d93d7ec4aeb65de857c9ffc9df0136209796d07f0":
+        { "omega": 0
+        , "issuerPk":
+            "3j+4EOCe+Ey3u08GRNfhJhW7ekf3nqHK24C3tY7PMnY3k7tr9odk+NE8KUaV6UA5gNy9fuKFrjvZHCAljtoZ/Q=="
+        , "delegatePk":
+            "F2ZC8k6RlREv/JxbgTU1joB/ds89iQJKSpcHuzVUrYsvx+DPMIq3dOJ4sG3F0Dq6eR+gd8uOUo+3ED0nKkIBWw=="
+        , "cert":
+            "2f3a4c0043541caaaab0543d2f9119b52b85028be90b53b58e3449d8c38eb84f7ccf93fbfdbda95f9300071b19abe30f90a2f4629d23e4210980d56f278e130b"
+        }
+    }
+, "startTime": 1798748674
+, "nonAvvmBalances":
+    { "2657WMsDfac6ZE7Jpbe8gBxouqNwBug3BFRTUc7LVdMGeurtjjKZosd4fqVdD6cwi":
+        "3000000000"
+    , "2657WMsDfac7HbKLVzrtSbdRspd3EFdB3aKeEJKZgu6Q96RYG2o36xbSf13QuxCHB":
+        "3000000000"
+    , "2657WMsDfac7R2ADUZejfDGaGgUJSUvBh987xevEZtNnjBioj66kx3yMHk8Q9JdSR":
+        "3000000000"
+    }
+, "blockVersionData":
+    { "scriptVersion": 0
+    , "slotDuration": "1000"
+    , "maxBlockSize": "2000000"
+    , "maxHeaderSize": "2000000"
+    , "maxTxSize": "4096"
+    , "maxProposalSize": "700"
+    , "mpcThd": "20000000000000"
+    , "heavyDelThd": "300000000000"
+    , "updateVoteThd": "1000000000000"
+    , "updateProposalThd": "100000000000000"
+    , "updateImplicit": "10000"
+    , "softforkRule":
+        { "initThd": "900000000000000"
+        , "minThd": "600000000000000"
+        , "thdDecrement": "50000000000000"
+        }
+    , "txFeePolicy":
+        { "summand": "155381000000000" , "multiplier": "43946000000" }
+    , "unlockStakeEpoch": "18446744073709551615"
+    }
+, "protocolConsts": { "k": 5 , "protocolMagic": 42 }
+, "avvmDistr": {}
+}

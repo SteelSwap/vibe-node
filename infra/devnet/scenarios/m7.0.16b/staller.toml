@@ -1,0 +1,72 @@
+# M7.0.16b (VNODE-802) scenario (a): a leashing staller under the Limit on Eagerness.
+#
+# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode):
+#   block_chain.py --out <out> --slots 2000 --fork branch:1000:1:1000 --end-margin 30
+# "honest" is every pool's chain over slots 0..1999 (about 100 blocks: devnet
+# f = 0.05); "branch" leaves it near slot 1000 and is forged by pool 1 alone.
+# Run (the toolbox image, the coordinating session):
+#   python3 -m vibe.tools.devnet.injector run-scenario --chains <out> \
+#       --scenario infra/devnet/scenarios/m7.0.16b/staller.toml --out <runs>
+#
+# The model is upstream's LoE delay test (ouroboros-consensus 88ae3dbc,
+# ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/Genesis/Tests/LoE.hs:127-164):
+# the adversary advertises its branch's tip and serves headers only up to the
+# intersection (LoE.hs:153-160), so the LoE holds the victim's selection at
+# the fork point (the common prefix of all candidates) while the honest peer's
+# chain waits. It then says nothing in StNext CanAwait, whose limit is
+# shortWait = 10 s (ouroboros-network f4bf3dd0
+# ouroboros-network/api/lib/Ouroboros/Network/Protocol/Limits.hs:111-112;
+# cardano-diffusion/protocols/lib/Cardano/Network/Protocol/ChainSync/Codec/TimeLimits.hs:64):
+# the victim drops it with ExceededTimeLimit (Limits.hs:50-56, :69-78) and
+# the LoE moves on to the honest chain. The GDD does not kill it first: its
+# latest slot is the intersection's (csLatestSlot is set from the headers it
+# sent, ChainSync/Client.hs:1503), so it has no block after the window and is
+# not idling (Genesis/Governor.hs:377-500).
+#
+# Victim: LoE and GDD on, LoP off (LoE.hs:96-100), CSJ off (the scheduler's
+# default, PeerSimulator/Run.hs defaultSchedulerConfig).
+
+name = "staller"
+module = "M7.0.16b"
+findings = ["VNODE-802"]
+what = "an adversary that advertises a fork's tip, serves headers to the fork point and stalls: dropped after the 10 s CanAwait limit, the honest chain selected"
+haskell = "Test/Consensus/Genesis/Tests/LoE.hs:127-164; Protocol/Limits.hs:111-112 shortWait; ChainSync/Codec/TimeLimits.hs:64 StNext CanAwait"
+# The victim drops the staller 10 s after its last header (~1 s into the
+# run): judged by 25 s, with margin for the victim's boot and connection order.
+judge_by_s = 25
+# Long enough for the honest ramp (ends at 40 s) and the victim to adopt its tip.
+min_end_s = 75
+
+[victim.genesis]
+EnableLoP = false
+EnableCSJ = false
+
+[expect]
+tip = "honest:tip"
+
+[[peer]]
+name = "honest"
+chain = "honest"
+role = "honest"
+schedule = [
+  # Advertise the tip, serve up to the fork point at once (LoE.hs:139-146)...
+  { t = 0, tip = "tip", header = "branch:fork:0", block = "branch:fork:0" },
+  # ...then the rest at an even pace, never silent near 10 s and not caught
+  # up (MsgAwaitReply) before the staller is judged (GSM.hs:377-405).
+  { ramp = { t0 = 0.5, t1 = 40, from = "branch:fork:0", to = "tip", fields = ["header", "block"] } },
+]
+
+[[peer]]
+name = "staller"
+chain = "branch"
+role = "adversary"
+# Upstream's killed peers stay gone (PeerSimulator/Run.hs:416-417).
+reconnect = false
+schedule = [
+  # LoE.hs:153-160: the branch's tip advertised, headers and blocks to the intersection.
+  { t = 0, tip = "tip", header = "fork:0", block = "fork:0" },
+]
+# Only the CanAwait limit is the staller's: a time limit hit in another
+# protocol or state (block-fetch, StIntersect) is another reason
+# (TimeLimits.hs:63-64; the show form, Limits.hs:58-78).
+expect = { disconnect = true, reasons = ["ExceededTimeLimit"], protocol = "ChainSync", state = "SingNext SingCanAwait", by_s = 25 }

@@ -160,7 +160,10 @@ class _RealHeaderInFutureCheck:
 
 
 def real_header_in_future_check(
-    skew: ClockSkew, system_time: SystemTime
+    skew: ClockSkew,
+    system_time: SystemTime,
+    *,
+    hard_fork_summary: Callable[[Any, Any], Any] | None = None,
 ) -> HeaderInFutureCheck[Any, Any]:
     """The real check: onset from the ledger's ``hardForkSummary``, delay or reject.
 
@@ -177,9 +180,11 @@ def real_header_in_future_check(
       until the onset (``onset - now``; no sleep if the onset has passed) and
       returns the onset.
 
-    ``hardForkSummary`` is the hard fork block's
-    (``vibe.cardano.consensus.hardfork.combinator.ledger.hard_fork_summary``),
-    the one ``HasHardForkHistory`` instance vibe has (Cardano blocks). The
+    ``hardForkSummary`` is the block's ``HasHardForkHistory`` method, a
+    dictionary here: ``None`` is the hard fork block's
+    (``vibe.cardano.consensus.hardfork.combinator.ledger.hard_fork_summary``,
+    Cardano blocks), the node's; a test block passes its own (Haskell's
+    ``TestBlock`` uses ``neverForksHardForkSummary``). The
     delay is ``asyncio.sleep``, the Python ``threadDelay``; only its length is
     a float, the judgement is exact.
 
@@ -196,12 +201,17 @@ def real_header_in_future_check(
     def judge_header_arrival(
         lcfg: LedgerConfig, lst: LedgerState, arrival: tuple[RealPoint, RelativeTime]
     ) -> tuple[RealPoint, RelativeTime, RelativeTime]:
-        from vibe.cardano.consensus.hardfork.combinator.ledger import hard_fork_summary
         from vibe.cardano.consensus.hardfork.history.qry import run_query, slot_to_wallclock
+
+        summary_of = hard_fork_summary
+        if summary_of is None:
+            from vibe.cardano.consensus.hardfork.combinator.ledger import (
+                hard_fork_summary as summary_of,
+            )
 
         p, arrival_time = arrival
         onset, _slot_length = run_query(
-            slot_to_wallclock(real_point_slot(p)), hard_fork_summary(lcfg, lst)
+            slot_to_wallclock(real_point_slot(p)), summary_of(lcfg, lst)
         )
         return p, arrival_time, onset
 

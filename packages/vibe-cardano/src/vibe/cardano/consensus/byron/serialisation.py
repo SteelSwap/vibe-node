@@ -60,6 +60,7 @@ from vibe.cardano.binary.decoding import (
     DecoderErrorLeftover,
     DecoderErrorUnknownTag,
 )
+from vibe.cardano.consensus.header_validation import TipInfoIsEBB
 from vibe.cardano.ledger.eras.byron.binary import BYRON_PROT_VER
 from vibe.cardano.ledger.eras.byron.chain.block.block import (
     ABlock,
@@ -186,6 +187,17 @@ class ByronHeader:
     def prev_hash(self) -> ChainHash:
         """``headerPrevHash`` (BB:240-246)."""
         return _prev_hash(self.raw)
+
+    def get_tip_info(self) -> TipInfoIsEBB:
+        """``getTipInfo b = TipInfoIsEBB (blockHash b) (byronHeaderIsEBB b)``.
+
+        Haskell: ``HasAnnTip ByronBlock`` (ouroboros-consensus-cardano
+        ``src/byron/Ouroboros/Consensus/Byron/Ledger/HeaderValidation.hs:29-32``).
+        A Byron header that reaches ``validateEnvelope`` after a tip of another
+        era then gets the hard fork block's ``succ`` checks and the wrong-era
+        check, as Haskell's does.
+        """
+        return TipInfoIsEBB(self.hash, self.is_ebb)
 
 
 @dataclass(frozen=True, slots=True)
