@@ -414,9 +414,13 @@ the `ExtLedgerState` apply, `consensus/ledger/extended.py`, as
 `Ledger/Extended.hs` does); the chain-sync client runs them from M7.7.13
 (until then its `HeaderChecks` are M7.7.12d's slot-time stand-in,
 `cardano_slot_time_header_checks`, which validates nothing, so a bad header's
-block is fetched and rejected in ChainDB, and since M7.7.12c ChainSel's
-invalid-block punishment drops the peer after the fetch, where Haskell drops it
-at the header). Shelley to
+block is fetched and rejected in ChainDB, where Haskell refuses the header
+and drops the peer in chain-sync. In every live run so far, the M7.3.9d run on
+an image with the M7.7.12c cutover included, vibe kept the peer after that
+rejection. That alone does not show a divergence: with diffusion pipelining on,
+Haskell's block-fetch punishment forgives an invalid block itself when it is
+better than the peer's previous invalid block, and disconnects only on an
+invalid prefix or when pipelining is off (`MiniProtocol/BlockFetch/ClientInterface.hs:218-226 at ouroboros-consensus 88ae3dbc`). Shelley to
 Alonzo headers use TPraos (`Cardano.Protocol.TPraos.Rules.Prtcl`), plan
 module 3.18.
 
