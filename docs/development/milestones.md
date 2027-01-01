@@ -428,8 +428,8 @@ registry row: the parent's status file is written when its last part lands.
 | M7.7.17b haa-producer | S7 | VNODE-799 (Backlog) | parent's | C2 train, 17a |
 | M7.7.18 big-ledger-peers (NET-15, the Genesis slice) | S7 | VNODE-800 (Backlog) | `docs/status/m7.7.18.toml` | C2 train, M7.7.17 |
 | M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 (In Progress) | `docs/status/m7.0.16.toml` | none |
-| M7.0.16b scheduled-injector (T10: fresh chains, scheduled peers, Haskell's answers frozen) | S0a | VNODE-802 (In Progress) | `docs/status/m7.0.16b.toml` | none |
-| M7.0.16c genesis-oracle-csj-loe (T1(e) CSJ governor, T3 LoE ChainDB session) | S0a | VNODE-807 (In Progress) | `docs/status/m7.0.16c.toml` | none |
+| M7.0.16b scheduled-injector (T10: fresh chains, scheduled peers, Haskell's answers frozen) | S0a | VNODE-802 (Done) | `docs/status/m7.0.16b.toml` | none |
+| M7.0.16c genesis-oracle-csj-loe (T1(e) CSJ governor, T3 LoE ChainDB session) | S0a | VNODE-807 (Done) | `docs/status/m7.0.16c.toml` | none |
 | M7.2.14 deterministic-clock | S2 | VNODE-803 (In Progress) | `docs/status/m7.2.14.toml` | none |
 
 **Genesis vectors frozen (M7.0.16, 2026-12-30).** The `genesis-traces` image is built, pinned
