@@ -54,6 +54,9 @@ def _fake_create_env(out: Path, _args: argparse.Namespace) -> None:
         "maxKESEvolutions": 60,
     }
     (out / "shelley-genesis.json").write_text(json.dumps(sg))
+    # init_env records the Byron k beside the Shelley one (M7.0.6d's
+    # byron_security_param), so the stub writes the field it reads.
+    (out / "byron-genesis.json").write_text(json.dumps({"protocolConsts": {"k": 5}}))
 
 
 @pytest.fixture
