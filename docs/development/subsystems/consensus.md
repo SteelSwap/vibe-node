@@ -567,10 +567,9 @@ The GSM decides whether the node counts as caught up. That answer feeds the
 ledger-state judgement the peer governor and block-fetch read, the snapshot
 delay, and (in Genesis mode) the Limit on Eagerness. M7.3.19b ports Haskell's
 `Ouroboros.Consensus.Node.GSM` (ouroboros-consensus `88ae3dbc`, GSM.hs:86-605)
-into `vibe.cardano.node.gsm` as a library. No kernel thread runs it yet: the
-node still records `PreSyncing` once at boot, and wiring is M7.3.19c, after the
-C2 train merges. The design and the rest of Genesis mode are in
-[Genesis mode](../genesis-mode.md#23-gsm-gsm181-437).
+into `vibe.cardano.node.gsm` as a library. M7.3.19c runs it in the node
+([The GSM in the node](#the-gsm-in-the-node-m7319c)). The design and the rest
+of Genesis mode are in [Genesis mode](../genesis-mode.md#23-gsm-gsm181-437).
 
 ```mermaid
 stateDiagram-v2
@@ -619,6 +618,81 @@ state and marker after each of the 2239 actions, what each read returned, the
 clock, the final state, and the whole event log (5779 entries). The log holds
 each `TraceGsmEvent` as Haskell's `show`, with its time and its place between
 the rig's begin and end markers.
+
+## The GSM in the node (M7.3.19c)
+
+M7.3.19c (VNODE-786) runs the GSM library in the node as Haskell's Praos-mode
+node runs it: `initNodeKernel`'s `GsmView` and its `NodeKernel.GSM` thread
+(`NodeKernel.hs:270-334`, ouroboros-consensus `88ae3dbc`), the initial state
+(:488-496) and `runWith`'s arguments (`Node.hs:514`, :565-574, :896-907,
+:987, :1142). The code is `vibe.cardano.node.kernel_gsm`.
+
+```mermaid
+flowchart LR
+  M["gsm/CaughtUpMarker<br/>+ ledger tip age (20 min)"] --> I["init_gsm_state<br/>(initializationGsmState)"]
+  I --> V["varGsmState"]
+  V --> T["NodeKernel.GSM thread<br/>(realGsmEntryPoints)"]
+  O["varOutboundConnectionsState<br/>(UntrustedState until M7.7.17b)"] -->|isHaaSatisfied| T
+  H["chain-sync handles<br/>(csCandidate, csIdling)"] --> T
+  S["ChainDB selection<br/>(headers + ledger, under cdbChain lock)"] --> T
+  T -->|writeGsmState: one transaction| V
+  T --> HB["HasBeenCaughtUp<br/>(snapshot delay)"]
+  T --> CB["each handle's<br/>cschOnGsmStateChanged"]
+  V -->|gsmStateToLedgerJudgement| F["fetch mode<br/>(readFetchModeDefault)"]
+  V -->|getGsmState at handle insert| B["bracketChainSyncClient"]
+```
+
+| Haskell | vibe | Notes |
+|---|---|---|
+| `GsmNodeKernelArgs` of `runWith` (`Node.hs:565-574`, :982-989, :1142) | `node_gsm_kernel_args`; `run._node_gsm_kernel_args` | 20 min `maxCaughtUpAge`, the marker on the ChainDB's `gsm` mount, the split generator's anti-thundering-herd part |
+| `varGsmState` (`NodeKernel.hs:488-496`) | `init_gsm_state`, `BlockFetchKernel.var_gsm_state` | the initial state is recorded in `HasBeenCaughtUp`, so the snapshot runner stops waiting |
+| the `GsmView` (:284-330) | `node_gsm_view` | the candidate comparison is the weight-free `preferAnchoredCandidate` after an explicit intersection check |
+| `writeGsmState` (:318-323) | `mk_write_gsm_state` | one `atomicallyWithMonotonicTime`: the write, the record and every handle's callback, with one time |
+| `getCurrentSelection` (:310-313) | `chain_db_current_selection` | read under the `cdbChain` lock (below) |
+| the tracer's `Tip` (:279-282) and `LogFormatting (Tip blk)` (`Tracing/Consensus.hs:2336-2350`) | `selection_tip`, `gsm.tip_for_machine`, `gsm_tracer` | `Consensus.GSM.<event>` with the `forMachine` JSON |
+| `forkLinkedThread registry "NodeKernel.GSM"` (:331-334) | `fork_gsm`, `start_cardano_gsm` | forked after the mempool and before the block-fetch logic |
+| `varOutboundConnectionsState` (:275), `getOutboundConnectionsState` (:407) | `BlockFetchKernel.get_outbound_connections_state` | `UntrustedState`; nothing writes it before M7.7.17b |
+| `readFetchMode` (:511-517), `getFetchMode` (:400), `toConsensusMode` (:534-537) | `init_block_fetch_kernel`, `BlockFetchKernel.get_fetch_mode`, `kernel_api.to_consensus_mode` | the judgement is read from `varGsmState`; `getUseBootstrapPeers` from the topology (cardano-node `Run.hs:387`) |
+| `insertHandle` (`ChainSync/Client.hs:430-433`) | `bracket_chain_sync_client(get_gsm_state=...)` | the LoP update is a no-op while the bucket is disabled (C:495) |
+
+**The selection is read under the chain lock.** Haskell reads the current
+chain and the current ledger in one `STM` transaction. vibe's
+`getCurrentLedger` is not an `STM` read, and a selection change publishes
+the LedgerDB before it writes `cdbChain`, so a reader without the lock could
+pair the new ledger with the old headers. `switchTo` holds the `cdbChain`
+lock across both writes, so the GSM reads both under it, the headers through
+its transaction: a selection change wakes a GSM waiting in `retry`, as the
+`TVar` read does in Haskell.
+
+**Waits a shutdown can interrupt.** GHC's `threadDelay` is interruptible.
+Python's `time.sleep` is not interrupted by the registry's cancel, so the
+GSM's clock (`InterruptibleClock`) waits its delays (the 20 min
+`minCaughtUpDuration` hold, the age timeout) as a `registerDelay` variable in
+an STM `retry`, which the cancel wakes.
+
+**What stays open.** The trusted-state signal (`isHaaSatisfied`) comes from
+peer selection, which takes the kernel's variable only in M7.7.17b
+(`run._kernel_peer_selection` is the hand-off). Until then a node started
+without a young marker stays in `PreSyncing`: right for an Unrestricted
+topology without bootstrap peers, as Haskell's node stays there too; a gap for
+a trusted one (gap entry "The GSM cannot reach CaughtUp before the
+trusted-state signal"). With bootstrap peers listed, that keeps the fetch mode
+in bulk sync.
+
+**Evidence.** `packages/vibe-cardano/tests/node/test_kernel_gsm.py` covers the
+initial state with no marker, a young one and a stale one (removed), the atomic
+write (every handle sees one state and time; a failing callback rolls it all
+back), the selection read, the tracer, a shutdown during the 20 min hold on
+the simulated clock, the stay in `PreSyncing` without a writer, and a missing
+marker failing the linked thread as in Haskell.
+`tests/network/test_blockfetch_client_interface.py` checks that the judgement
+reaches the fetch mode. `tests/node/test_chain_db_open.py` checks that the
+first snapshot delay is 0 before `CaughtUp` and drawn from the range after.
+`tests/network/test_chainsync_client.py` checks that the bracket reads the GSM
+state once, in the insert transaction. The GSM library's Haskell vectors
+(`tests/conformance/genesis/test_gsm_vectors.py`) still pass unchanged. The
+live check, the order of vibe's `Consensus.GSM` events next to a Haskell
+node's on the devnet, is for when M7.7.17b makes the state move.
 
 ## The Genesis density disconnector, pure part (M7.3.20a, VNODE-790)
 

@@ -27,14 +27,13 @@ Haskell (GSM.hs)                        here
 ``HasBeenCaughtUp`` (:575-605)          :class:`HasBeenCaughtUp` and its functions
 ======================================  =============================================
 
-What is not here: the NodeKernel's ``GsmView`` instance and its
+What is not here: the NodeKernel's ``GsmView`` instance, its
 ``"NodeKernel.GSM"`` thread (``NodeKernel.hs:277-334``) and the initial state
-at kernel start (``NodeKernel.hs:488-496``). Those are M7.3.19c, which wires
-this library into the running node once the C2 train has merged. Until then
-the boot records the fixed initial state ``PreSyncing`` once (``node/run.py``),
-the state :func:`initialization_gsm_state` gives without a marker file
-(GSM:195-197), and nothing records a later one (docs/specs/gaps/consensus.md,
-"The ChainDB never delays its snapshots: no GSM records CaughtUp").
+at kernel start (``NodeKernel.hs:488-496``). M7.3.19c wires those into the
+running node in :mod:`vibe.cardano.node.kernel_gsm`. The HAA signal they wait
+for is written by peer selection once M7.7.17b lands; until then a node
+without a young marker stays in ``PreSyncing`` (docs/specs/gaps/consensus.md,
+"The GSM cannot reach CaughtUp before the trusted-state signal").
 
 How the Haskell shapes map onto Python:
 

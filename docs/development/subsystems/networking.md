@@ -274,7 +274,8 @@ Details that are easy to get wrong:
   (`TopologyP2P.hs:104-108`).
 - **An Unrestricted Praos node with no bootstrap peers is never trusted**
   (`Governor/Types.hs:107-108`), so its GSM never leaves PreSyncing. M7.3.19c must
-  reproduce that, not fix it.
+  reproduce that, not fix it, and does: the GSM waits for the kernel's outbound
+  connections state, which stays `UntrustedState` until M7.7.17b writes it.
 
 Evidence: `packages/vibe-cardano/tests/network/peer_selection/test_outbound_state.py`,
 hand-traced from the lines above (not Haskell answers). The Haskell answers are
