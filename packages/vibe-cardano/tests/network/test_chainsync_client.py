@@ -86,6 +86,7 @@ from vibe.cardano.network.pipeline_decision import (
     pipeline_decision_low_high_mark,
     run_pipeline_decision,
 )
+from vibe.cardano.node.gsm import GsmState
 from vibe.cardano.testing.fakes.chainsync_header_checks import UnvalidatedHeaderChecks
 from vibe.core.protocols.agency import PeerRole
 from vibe.core.protocols.limits import (
@@ -1149,7 +1150,7 @@ def test_our_tip_from_chain() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _bracket(handles: Any, peer: object) -> Any:
+def _bracket(handles: Any, peer: object, get_gsm_state: Any = None) -> Any:
     """``bracketChainSyncClient`` over a ChainDB with no invalid blocks, pipelining on."""
     from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
         DiffusionPipeliningSupport,
@@ -1166,6 +1167,9 @@ def _bracket(handles: Any, peer: object) -> Any:
         peer,
         tracer=lambda _e: None,
         chain_db_view=view,
+        get_gsm_state=(lambda _tx: GsmState.PRE_SYNCING)
+        if get_gsm_state is None
+        else get_gsm_state,
         version=None,
         pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON,
     )
@@ -1190,6 +1194,32 @@ async def test_bracket_registers_and_removes_the_handle() -> None:
         assert st.cs_latest_slot == 5 and st.cs_idling
     assert atomically(handles.cschc_map) == {}
     assert atomically(handles.cschc_seq) == ()
+
+
+async def test_bracket_reads_the_gsm_state_in_the_insert_transaction() -> None:
+    """``insertHandle = atomicallyWithMonotonicTime $ \\time -> do gsmState <- getGsmState; ...``
+    (C:430-433): the kernel's ``getGsmState`` is read once, in the transaction that adds the
+    handle. The handle's ``cschOnGsmStateChanged`` is ``updateLopBucketConfig lopBucket``
+    (C:425), which takes a ``GsmState`` and a ``Time`` and, with the LoP bucket disabled
+    (``dummyConfig``, C:495), changes nothing.
+    """
+    handles = new_chain_sync_client_handle_collection()
+    var = TVar(GsmState.CAUGHT_UP)
+    reads: list[tuple[GsmState, bool]] = []
+
+    def get_gsm_state(tx: Any) -> GsmState:
+        state: GsmState = tx.read(var)
+        reads.append((state, "peer-g" in handles.cschc_map(tx)))
+        return state
+
+    async with _bracket(handles, "peer-g", get_gsm_state):
+        assert reads == [(GsmState.CAUGHT_UP, False)]
+        h = atomically(handles.cschc_map)["peer-g"]
+        before = h.csch_state.value
+        for st in GsmState:
+            atomically(lambda tx, st=st: h.csch_on_gsm_state_changed(tx, st, 123))
+        assert h.csch_state.value is before
+    assert reads == [(GsmState.CAUGHT_UP, False)]  # only at startup (C:356-357)
 
 
 async def test_bracket_removes_the_handle_on_failure_and_gdd_kill_raises() -> None:

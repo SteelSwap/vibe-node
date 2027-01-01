@@ -71,6 +71,7 @@ from vibe.cardano.network.chainsync import (
     encode_intersect_found,
 )
 from vibe.cardano.network.chainsync_client_state import new_chain_sync_client_handle_collection
+from vibe.cardano.node.gsm import GsmState
 from vibe.cardano.testing.chain_db_test_block import (
     TestBlock,
     TestBlockConfig,
@@ -556,6 +557,7 @@ async def _bracketed(r: Run, *, pipelining: Any = ON) -> tuple[asyncio.Task[Any]
                 "peer",
                 tracer=r.traces.append,
                 chain_db_view=r.node.view(),
+                get_gsm_state=lambda _tx: GsmState.PRE_SYNCING,
                 version=None,
                 pipelining=pipelining,
             ) as view:

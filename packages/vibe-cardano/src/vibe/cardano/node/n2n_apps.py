@@ -271,7 +271,7 @@ class N2NInitiatorApps:
         ``bracketSyncWithFetchClient`` is outside ``bracketChainSyncClient``,
         so that every candidate chain has a fetch client to fetch it with
         (NTN:813-818); ``bracketChainSyncClient`` gets the client's tracer,
-        ``defaultChainDbView``, the version and
+        ``defaultChainDbView``, the kernel's ``getGsmState`` (NTN:827), the version and
         ``getDiffusionPipeliningSupport`` for its ``rejectInvalidBlocks``
         watcher (NTN:821-831), and the client the kernel's header checks
         (``chainSyncFutureCheck`` and ``cfg``, M7.7.13). The client runs under ``byteLimitsChainSync`` and
@@ -299,6 +299,7 @@ class N2NInitiatorApps:
                 them,
                 tracer=cs_tracer,
                 chain_db_view=chain_db_view,
+                get_gsm_state=kernel.get_gsm_state,
                 version=version,
                 pipelining=kernel.get_diffusion_pipelining_support,
             ) as cs_state:
