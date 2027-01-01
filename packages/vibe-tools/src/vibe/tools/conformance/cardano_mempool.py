@@ -67,6 +67,7 @@ __all__ = [
     "mempool_verdict",
     "n2c_submit_rows",
     "open_n2c_submit_chain_db",
+    "sim_mempool_clock",
     "snapshot_telescope",
     "thread",
 ]
@@ -332,6 +333,33 @@ class CardanoMempoolHarness:
         from vibe.core.stm import atomically
 
         return atomically(self.mempool.get_snapshot)
+
+
+def sim_mempool_clock() -> Any:
+    """A ``MempoolClock`` over a fresh simulated clock (``SimClock``): validation takes no time.
+
+    For the tests that open the node's mempool (``open_node_mempool``) to check its
+    wiring, its verdicts or its revalidation, not its timeouts. ``doAddTx`` times
+    ``pureTryAddTx`` with ``getMonotonicTime`` under ``timeout (mempoolTimeoutHard
+    toCfg)`` (ouroboros-consensus 88ae3dbc Mempool/Update.hs:240-266). Past the hard
+    limit a local client's tx (``Intervene``) is rejected with ``MempoolTxTooSlow`` and
+    any other add raises ``MkExnMempoolTimeout`` (:285-292); a tx that finishes but took
+    longer than ``mempoolTimeoutSoft`` is rejected with ``MempoolTxTooSlow`` whoever
+    submitted it (:293-297); both rejections need an era with that error (Conway on,
+    :278-284). The measured durations also add up against ``mempoolTimeoutCapacity``
+    (:426-429). On the wall clock an overloaded machine trips those limits for corpus
+    transactions Haskell accepts, so these tests keep the node's default timeouts on
+    and run them on this clock, where they never fire (as in :class:`CardanoMempoolHarness`).
+    The timeouts themselves are driven on a ``SimClock``, by ``TestingAddTx`` durations
+    or an ``applyTx`` that advances the clock, in
+    ``packages/vibe-cardano/tests/mempool/test_mempool_impl.py``,
+    ``test_mempool_reader_writer.py`` and ``tests/conformance/test_mempool_traces.py``.
+    """
+    from vibe.cardano.mempool.internal_state import MempoolClock
+    from vibe.cardano.testing.mock_ledger import SimClock
+
+    clock = SimClock()
+    return MempoolClock(clock.get_monotonic_time, clock.thread_delay)
 
 
 def conway_gentx(cbor: bytes) -> Any:

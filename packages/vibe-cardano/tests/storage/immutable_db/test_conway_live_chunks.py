@@ -188,7 +188,33 @@ def _cases_by_group() -> Iterator[tuple[str, list[tuple[str, Mutation | None]]]]
     yield from sorted(groups.items())
 
 
-CASE_GROUPS = list(_cases_by_group())
+def _parts(
+    groups: Iterator[tuple[str, list[tuple[str, Mutation | None]]]],
+) -> Iterator[tuple[str, list[tuple[str, Mutation | None]]]]:
+    """Each group's cases in parts of at most :data:`MAX_GROUP` (ids ``...-partK``),
+    as ``test_byron_chunks.py`` does.
+    """
+    for group, cases in groups:
+        if len(cases) <= MAX_GROUP:
+            yield group, cases
+        else:
+            for k, j in enumerate(range(0, len(cases), MAX_GROUP)):
+                yield f"{group}-part{k}", cases[j : j + MAX_GROUP]
+
+
+#: The most cases one parametrized test runs. Each case writes a copy of the 96
+#: files and opens it with ``ValidateAllChunks``: about 25 ms alone on the local
+#: machine, most of it file-system work (writing the copy, mapping its freshly
+#: written chunk files, deleting the chunks the repair drops), which other test
+#: workers doing the same slow down about eightfold or more. Chunk 3's block 0,
+#: the block swept byte by byte, has 1,165 cases: as one test it took 26 to 37 s
+#: alone and 92 to 100 s with eight xdist workers, past the suite's 60 s timeout
+#: (VNODE-810). In parts of 30 (every other group has at most 26 cases and stays
+#: whole) a part takes at most about 2 s alone and 18 s with eight workers. Every
+#: case still runs.
+MAX_GROUP = 30
+
+CASE_GROUPS = list(_parts(_cases_by_group()))
 
 
 def test_every_vector_is_a_corpus_case() -> None:
@@ -233,11 +259,16 @@ def _no_chunk_assertions(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _replay(
-    tmp_path: Path, base: dict[str, bytes], case_id: str, mutation: Mutation | None
+    tmp_path: Path,
+    base: dict[str, bytes],
+    base_digests: dict[str, str],
+    case_id: str,
+    mutation: Mutation | None,
 ) -> None:
-    """One copy, opened with ``ValidateAllChunks``, against db-analyser's answer."""
+    """One copy, opened with ``ValidateAllChunks``, against db-analyser's answer
+    (``base_digests`` is ``digests(base)``).
+    """
     want = vectors()[case_id]
-    base_digests = digests(base)
     d = tmp_path / case_id
     _write(d, base if mutation is None else mutation.apply(base))
     events: list[object] = []
@@ -284,10 +315,11 @@ def test_validate_all_repairs_as_db_analyser(
     _no_chunk_assertions(monkeypatch)
     _, cases = group
     base = fixture_files()
+    base_digests = digests(base)
     tags = set(ERA_TAG_BUMPS)
     for case_id, mutation in cases:
         if case_id not in tags:
-            _replay(tmp_path, base, case_id, mutation)
+            _replay(tmp_path, base, base_digests, case_id, mutation)
 
 
 def test_era_tag_bumps_to_dijkstra_as_db_analyser(
@@ -306,9 +338,10 @@ def test_era_tag_bumps_to_dijkstra_as_db_analyser(
     """
     _no_chunk_assertions(monkeypatch)
     base = fixture_files()
+    base_digests = digests(base)
     by_id = {m.id: m for m in mutations()}
     for case_id in ERA_TAG_BUMPS:
-        _replay(tmp_path, base, case_id, by_id[case_id])
+        _replay(tmp_path, base, base_digests, case_id, by_id[case_id])
 
 
 def test_untouched_open_changes_nothing() -> None:

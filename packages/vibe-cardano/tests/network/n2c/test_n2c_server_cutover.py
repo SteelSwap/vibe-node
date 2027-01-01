@@ -531,12 +531,17 @@ async def n2c_socket_live_mempool() -> AsyncIterator[str]:
     :func:`vibe.tools.conformance.cardano_mempool.open_n2c_submit_chain_db` (the
     LedgerDB anchored at the ``1358_db-analyser`` state the live node held) and
     ``open_node_mempool(registry, chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES,
-    chain_db), configLedger)``, as ``run.py`` opens them (NodeKernel.hs:499-506).
+    chain_db), configLedger)``, as ``run.py`` opens them (NodeKernel.hs:499-506), on a
+    simulated clock (``sim_mempool_clock``): the tests check the answers, not the timeouts,
+    which the wall clock of a loaded machine trips (VNODE-814).
     """
     from vibe.cardano.mempool.internal_state import chain_db_ledger_interface
     from vibe.cardano.mempool.node_ledger import CARDANO_MEMPOOL_INSTANCES, open_node_mempool
     from vibe.core.resource_registry import with_registry
-    from vibe.tools.conformance.cardano_mempool import open_n2c_submit_chain_db
+    from vibe.tools.conformance.cardano_mempool import (
+        open_n2c_submit_chain_db,
+        sim_mempool_clock,
+    )
 
     tmp = tempfile.mkdtemp(prefix="vn-n2c-")
     path = os.path.join(tmp, "node.socket")
@@ -547,6 +552,7 @@ async def n2c_socket_live_mempool() -> AsyncIterator[str]:
             reg,
             chain_db_ledger_interface(CARDANO_MEMPOOL_INSTANCES, chain_db),
             pinfo.pinfo_config.ledger,
+            clock=sim_mempool_clock(),
         )
         task = asyncio.create_task(
             run_n2c_server(
