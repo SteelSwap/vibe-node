@@ -594,3 +594,69 @@ def test_get_use_bootstrap_peers_reads_the_topology() -> None:
     assert read(SimpleNamespace(extra_config=UseBootstrapPeers(()))) is True
     assert read(SimpleNamespace(extra_config=DontUseBootstrapPeers())) is False
     assert read(None) is False
+
+
+# ---------------------------------------------------------------------------
+# 5. The outbound connections state: the kernel's variable is the GSM's HAA (NK:275, :324-330)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.golden
+def test_the_node_gsm_waits_on_the_kernels_outbound_connections_state(tmp_path: Path) -> None:
+    """The node's GSM (``start_cardano_gsm``) over the Cardano kernel and the devnet ChainDB.
+
+    Without a marker it starts in ``PreSyncing`` (NK:488-496, :331-334) and waits: the kernel's
+    ``getOutboundConnectionsState`` is ``UntrustedState`` (NK:275). That variable is the one the
+    GSM reads (``isHaaSatisfied``, NK:324-330), so once it says ``TrustedStateWithExternalPeers``
+    (what M7.7.17b's governor will write through ``updateOutboundConnectionsState``,
+    Node.hs:621-625) the GSM writes ``Syncing`` and the judgement stays ``TooOld``.
+    Closing the registry ends the thread.
+    """
+    import threading
+
+    from vibe.cardano.consensus.blockchain_time import SystemStart
+    from vibe.cardano.network.blockfetch.consensus_interface import LedgerStateJudgement
+    from vibe.cardano.network.peer_selection.governor.outbound_state import (
+        OutboundConnectionsState,
+    )
+    from vibe.cardano.node.kernel_fetch import init_cardano_block_fetch_kernel
+    from vibe.cardano.node.kernel_gsm import GSM_THREAD, start_cardano_gsm
+    from vibe.core.resource_registry import with_registry
+
+    def body(cfg: Any, chain_db: Any) -> None:
+        node = _Node(cfg, chain_db)
+        tlc = cfg.protocol_info.pinfo_config
+        with SimClock(start_wall_ns=node.at_age(Fraction(10))) as sim:
+            gsm_args = node.args(node.at_age(Fraction(10)), new_has_been_caught_up())
+            k = init_cardano_block_fetch_kernel(
+                chain_db,
+                tlc,
+                system_start=SystemStart(cfg.system_start),
+                system_time=None,
+                get_current_slot=lambda _tx: None,
+                gsm_args=gsm_args,
+            )
+            ocs = k.get_outbound_connections_state
+            assert (
+                stm.atomically(lambda tx: tx.read(ocs)) is OutboundConnectionsState.UNTRUSTED_STATE
+            )
+            events: list[Any] = []
+            ended = threading.Event()
+            with with_registry() as reg:
+                t = start_cardano_gsm(reg, k, gsm_args, tlc.block, tracer=events.append, clock=sim)
+                t.add_done_callback(ended.set)
+                assert t.thread_label == GSM_THREAD
+                _wait(lambda: len(events) == 1)
+                assert type(events[0]).__name__ == "GsmEventInitializedInPreSyncing"
+                assert stm.atomically(k.get_gsm_state) is GsmState.PRE_SYNCING
+                stm.atomically(
+                    lambda tx: tx.write(
+                        ocs, OutboundConnectionsState.TRUSTED_STATE_WITH_EXTERNAL_PEERS
+                    )
+                )
+                _wait(lambda: stm.atomically(k.get_gsm_state) is GsmState.SYNCING)
+                judgement = stm.atomically(k.get_ledger_state_judgement)
+                assert judgement is LedgerStateJudgement.TOO_OLD
+            assert ended.wait(5)
+
+    with_devnet_chain_db(tmp_path, body)

@@ -1332,6 +1332,30 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
         raise value
 
 
+def _kernel_peer_selection(config: NodeConfig, kernel: Any) -> NodePeerSelection:
+    """The node's peer selection over its kernel: the GSM's hand-off point to diffusion.
+
+    Haskell's diffusion gets, in its ``LedgerPeersConsensusInterface``,
+    ``getLedgerStateJudgement = GSM.gsmStateToLedgerJudgement <$> getGsmState
+    nodeKernel`` (``Node.hs:620``), which peer selection reads, and
+    ``updateOutboundConnectionsState``, which writes the kernel's
+    ``getOutboundConnectionsState`` when the state changes
+    (``Node.hs:621-625``). The GSM reads that variable as its HAA signal
+    (``isHaaSatisfied``, ``NodeKernel.hs:324-330``).
+
+    HAND-OFF (M7.7.17b): ``new_node_peer_selection`` takes no kernel state
+    yet. When M7.7.17b lands its
+    ``new_node_peer_selection(config, *, var_outbound_connections_state=None)``,
+    pass ``var_outbound_connections_state=kernel.get_outbound_connections_state``
+    here (and the kernel's ``get_ledger_state_judgement``). Until then
+    nothing writes the variable: it stays ``UntrustedState``, and a node
+    that starts in ``PreSyncing`` stays there (the GSM's ``enterPreSyncing``
+    waits for the HAA).
+    """
+    del kernel  # read by the governor once M7.7.17b merges
+    return new_node_peer_selection(config)
+
+
 def _use_bootstrap_peers(config: NodeConfig) -> Callable[[Any], bool]:
     """``getUseBootstrapPeers``: whether the topology lists bootstrap peers, read in STM.
 
@@ -1562,7 +1586,7 @@ def _start_node_threads(
     # to the receive thread's outbound connections and the serve thread's
     # inbound ones alike; the governor publishes the share set on its own
     # thread (Haskell's "Peer selection governor").
-    peer_selection = new_node_peer_selection(config)
+    peer_selection = _kernel_peer_selection(config, kernel)
     threads.fork_linked_thread(
         "Peer selection governor", lambda: peer_selection.governor.run(shutdown)
     )
