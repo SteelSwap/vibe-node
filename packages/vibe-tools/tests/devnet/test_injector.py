@@ -1963,3 +1963,254 @@ def test_live_tips_compare_by_their_role(tmp_path: Path) -> None:
     v = _waited(False, "bb")
     v["outcome"]["tip_role"] = "target"
     assert I.compare(w, v, True, False, "M7.7.13", {"M7.7.13"})[0] == "pass"
+
+
+# ---------------------------------------------------------------------------
+# The KES-end case (M7.3.9d, VNODE-683): kes_period_past_max on a chain forged
+# with short KES knobs
+# ---------------------------------------------------------------------------
+
+#: The frozen chain's last block is at slot 1956 and its opcerts start at KES
+#: period 0: with 500 slots a period and 4 evolutions, period 4 starts at slot
+#: 2000, the chain's ``chain_slots``, the shape of the live run's 20/4/80.
+KES_SPKP, KES_EVO = 500, 4
+
+
+def _kes_chain(
+    tmp_path: Path, spkp: int = KES_SPKP, evo: int = KES_EVO, chain_slots: int = 2000
+) -> Path:
+    """The frozen chain as block_chain.py's ``--out`` with its KES knobs patched."""
+    import shutil
+
+    d = tmp_path / "chain"
+    shutil.copytree(CHAIN_DIR / "immutable", d / "immutable")
+    shutil.copytree(CHAIN_DIR / "env", d / "env")
+    sg_path = d / "env" / "shelley-genesis.json"
+    sg = json.loads(sg_path.read_text())
+    sg.update(slotsPerKESPeriod=spkp, maxKESEvolutions=evo)
+    sg_path.write_text(json.dumps(sg))
+    (d / "chain.json").write_text(json.dumps({"chain_slots": chain_slots}))
+    return d
+
+
+def _chain_blocks() -> list[I.Block]:
+    return [
+        b
+        for chunk in sorted((CHAIN_DIR / "immutable").glob("*.chunk"))
+        for b in I.chunk_blocks(chunk.read_bytes())
+    ]
+
+
+def test_the_kes_end_case_copies_the_last_header_into_the_first_expired_period(
+    tmp_path: Path,
+) -> None:
+    doc = I.live_case_file(_kes_chain(tmp_path))
+    names = [c["name"] for c in doc["cases"]]
+    assert names == ["far_future_header", "near_future_header", "kes_period_past_max"]
+    row = doc["cases"][-1]
+    blocks = _chain_blocks()
+    last = blocks[-1]
+    assert row["prefix"] == len(blocks) == len(doc["chain"])
+    (rec,) = row["blocks"]
+    crafted = I.Block.of_json(rec)  # the hash is the new header's
+    assert crafted.slot == KES_SPKP * KES_EVO == 2000 and crafted.block_no == last.block_no + 1
+    assert rec["valid"] is False
+    new, old = I.cbor_decode(crafted.header)[0], I.cbor_decode(last.header)[0]
+    assert new[0][:3] == [last.block_no + 1, 2000, last.hash]
+    assert new[0][3:] == old[0][3:]  # issuer, VRF, body size and hash, opcert, version
+    assert new[1] == old[1]  # the KES signature, stale on purpose
+    # The disk envelope and the body are the last block's own.
+    assert crafted.raw[: crafted.header_offset] == last.raw[: last.header_offset]
+    body = crafted.raw[crafted.header_offset + crafted.header_size :]
+    assert body == last.raw[last.header_offset + last.header_size :]
+    assert row["expect"] == {
+        "verdict": "reject",
+        "stage": "header",
+        "needles": ["KESAfterEndOCERT"],
+    }
+    assert "pending" not in row and "disconnect" not in row["expect"]
+    assert "Praos.hs:637" in row["haskell"]
+    assert "KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4" in row["haskell"]
+    assert row["not_before"] == doc["live"]["system_start"] + 2000 * 0.1 + 1.0
+
+
+def test_the_kes_end_case_loads_as_a_plain_reject_case(tmp_path: Path) -> None:
+    out = tmp_path / "live.json"
+    assert I.main(["live-cases", "--chain", str(_kes_chain(tmp_path)), "--out", str(out)]) == 0
+    cf = I.CaseFile.load(out)
+    case = cf.cases["kes_period_past_max"]
+    n = len(case.blocks)
+    assert case.live is None and case.phases == (tuple(range(n)),)
+    assert case.first_invalid == n - 1 and case.tip_index == n - 2
+    assert case.holds == frozenset({(0, n - 1)})  # held until its parent is fetched
+    assert I._trigger(case) == case.blocks[-1].hash  # nothing is served on top of it
+    assert case.not_before == json.loads(out.read_text())["cases"][-1]["not_before"]
+    assert "KESAfterEndOCERT" in cf.rejection_needles()
+    assert cf.cases["far_future_header"].not_before is None
+
+
+@pytest.mark.parametrize(
+    ("spkp", "evo", "chain_slots"),
+    [
+        (129600, 60, 2000),  # the default knobs: the KES end is days past the chain
+        (KES_SPKP, KES_EVO, 1999),  # a chain forged short of its KES end
+    ],
+)
+def test_a_chain_not_forged_to_its_kes_end_has_no_kes_end_case(
+    tmp_path: Path, spkp: int, evo: int, chain_slots: int
+) -> None:
+    doc = I.live_case_file(_kes_chain(tmp_path, spkp, evo, chain_slots))
+    assert [c["name"] for c in doc["cases"]] == ["far_future_header", "near_future_header"]
+
+
+def test_the_frozen_chain_without_chain_slots_has_no_kes_end_case(tmp_path: Path) -> None:
+    d = _kes_chain(tmp_path)
+    (d / "chain.json").write_text("{}")
+    assert len(I.live_case_file(d)["cases"]) == 2
+
+
+def test_a_chain_forged_past_its_kes_end_is_refused(tmp_path: Path) -> None:
+    # 400 slots a period: period 4 starts at slot 1600, before the last block.
+    with pytest.raises(ValueError, match="forged past its KES end"):
+        I.live_case_file(_kes_chain(tmp_path, 400, KES_EVO, 2000))
+
+
+def test_not_before_needs_a_live_chain(tmp_path: Path) -> None:
+    doc = json.loads(CASES.read_text())
+    doc["cases"] = [dict(doc["cases"][0], not_before=1.0)]
+    p = tmp_path / "cases.json"
+    p.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="not_before needs the file's live chain"):
+        I.CaseFile.load(p)
+
+
+async def test_a_case_that_may_not_go_out_within_the_run_is_void(tmp_path: Path) -> None:
+    import time
+
+    out = tmp_path / "live.json"
+    out.write_text(json.dumps(I.live_case_file(_kes_chain(tmp_path))))
+    cf = I.CaseFile.load(out)
+    cf.cases["kes_period_past_max"] = replace(
+        cf.cases["kes_period_past_max"], not_before=time.time() + 10_000
+    )
+    rc = I.RunConfig(env_dir=tmp_path / "chain" / "env", timeout_s=150.0)
+    r = await I.run_case(cf, "kes_period_past_max", tmp_path / "cases", rc)
+    assert r["verdict"] == "void" and "past the run's 120 s" in r["reason"]
+
+
+def test_the_live_step_passes_its_chain_args(tmp_path: Path) -> None:
+    extra = {
+        "INJECTOR_LIVE": "1",
+        "INJECTOR_LIVE_SLOTS": "80",
+        "INJECTOR_LIVE_CHAIN_ARGS": "--slots-per-kes-period 20 --max-kes-evolutions 4 "
+        "--active-slots-coeff 0.5",
+    }
+    code, calls = _run_step(tmp_path, PINNED, extra)
+    assert code == 0, calls
+    forge = next(c for c in calls if "block_chain.py" in c)
+    assert forge.endswith(
+        "--out /live --no-snapshots --slots 80 --slots-per-kes-period 20 "
+        "--max-kes-evolutions 4 --active-slots-coeff 0.5"
+    )
+
+
+def test_the_live_battery_runs_the_kes_end_case_in_its_own_step() -> None:
+    """injector-live.toml (M7.3.9d): the KES step forges its chain with the
+    knobs its env names and requires, and the battery's env carries them; in
+    another env the step is void. No devnet node runs: none would forge past
+    slot 80 and the battery would halt on the stall.
+    """
+    from vibe.tools.devnet.battery import env_mismatch, load_manifest
+
+    plan = load_manifest((ROOT / "infra/devnet/batteries/injector-live.toml").read_text(), ROOT)
+    live, kes = plan["steps"]
+    assert live["requires"] == {} and "INJECTOR_CASES" not in live["env"]
+    want = {"slots_per_kes_period": 20, "max_kes_evolutions": 4}
+    assert kes["requires"] == want
+    assert kes["env"]["INJECTOR_CASES"] == "kes_period_past_max"
+    assert kes["env"]["INJECTOR_LIVE"] == "1" and kes["env"]["INJECTOR_LIVE_SLOTS"] == "80"
+    knobs = "--slots-per-kes-period 20 --max-kes-evolutions 4"
+    assert kes["env"]["INJECTOR_LIVE_CHAIN_ARGS"] == knobs + " --active-slots-coeff 0.5"
+    assert " ".join(plan["init_args"]) == knobs
+    assert kes["env"]["INJECTOR_AFTER_C2"] == "1" and "INJECTOR_LANDED" not in kes["env"]
+    assert not {"haskell-node-1", "haskell-node-2", "vibe-node"} & set(plan["up"])
+    assert (
+        env_mismatch(kes["requires"], {}, {"slotsPerKESPeriod": 20, "maxKESEvolutions": 4}) is None
+    )
+    default = {"slotsPerKESPeriod": 129600, "maxKESEvolutions": 60}
+    assert "slots_per_kes_period wants 20" in env_mismatch(kes["requires"], {}, default)
+
+
+def _kes_res(victim_dropped: bool, vibe_needle: bool = True) -> tuple[dict, dict]:
+    """Haskell's and vibe's results of kes_period_past_max, as run_case writes them."""
+
+    def res(dropped: bool, needle: bool) -> dict[str, Any]:
+        r = _drop(_res("pass", "rejected", "parent"), after=dropped)
+        r["case"] = "kes_period_past_max"
+        r["expect"].update(needles=["KESAfterEndOCERT"])
+        r["observed"] = {"needles": {"KESAfterEndOCERT": 1} if needle else {}}
+        return r
+
+    return res(True, True), res(victim_dropped, vibe_needle)
+
+
+@pytest.mark.parametrize(
+    ("dropped", "needle", "landed", "status"),
+    [
+        # vibe's ChainDB refuses it with Haskell's constructor and keeps the
+        # peer: pending M7.7.13, the chain-sync client's header validation ...
+        (False, True, (), "expected-pending"),
+        # ... a fail once M7.7.13 has landed ...
+        (False, True, ("M7.7.13",), "fail"),
+        # ... and a pass when vibe drops the peer too.
+        (True, True, ("M7.7.13",), "pass"),
+        # Another class (or none named) is not Haskell's answer.
+        (True, False, ("M7.7.13",), "tip-only"),
+    ],
+)
+def test_the_kes_end_case_is_judged_on_class_tip_and_connection(
+    dropped: bool, needle: bool, landed: tuple[str, ...], status: str
+) -> None:
+    h, v = _kes_res(dropped, needle)
+    got, reason = I.compare(h, v, True, False, "", set(landed))
+    assert got == status, reason
+
+
+KES_RUN = ROOT / "infra/devnet/results/m7.3.9d-injector/kes-after-end"
+
+
+@pytest.mark.parametrize(
+    ("landed", "code", "status"),
+    [((), 0, "expected-pending"), (("M7.7.13",), 1, "fail")],
+)
+def test_the_recorded_kes_end_run_rejudged(
+    tmp_path: Path, landed: tuple[str, ...], code: int, status: str
+) -> None:
+    """The 2026-12-31 live run (M7.3.9d): Haskell 11.2.4 refused the header in
+    its ChainSync client with ``KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4``
+    and dropped the peer, the block unfetched; vibe (the C2 train, before
+    M7.7.13) refused it in ChainDB with the same constructor and fields after
+    the fetch and kept the peer. Same tip. Pending M7.7.13 on the connection
+    alone; with M7.7.13 named as landed, the same records fail.
+    """
+    for p in sorted((KES_RUN / "cases").glob("*/*.json")):
+        d = tmp_path / p.parent.name / "cases" / p.stem
+        d.mkdir(parents=True)
+        (d / "result.json").write_bytes(p.read_bytes())
+    got, doc = I.judge(tmp_path, ["kes_period_past_max"], ["haskell", "vibe"], False, list(landed))
+    assert got == code
+    row = doc["detail"]["kes_period_past_max"]
+    assert row["status"] == status
+    h, v = row["haskell"], row["vibe"]
+    assert h["verdict"] == "pass" and h["outcome"]["disconnected"] is True
+    assert h["observed"]["invalid_block_fetched"] is False
+    assert v["outcome"]["disconnected"] is False and v["observed"]["invalid_block_fetched"]
+    assert h["outcome"]["tip"] == v["outcome"]["tip"] == row["expect"]["tip"]
+    assert (
+        "KESAfterEndOCERT(current_period=4, ocert_start_period=0, max_kes_evolutions=4)"
+        in (v["outcome"]["reason"])
+    )
+    if not landed:
+        assert doc == json.loads((KES_RUN / "summary.json").read_text())
+    log = (KES_RUN / "haskell-kes-after-end.log").read_text()
+    assert "KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4" in log

@@ -63,10 +63,15 @@ Praos.hs:576-606):
   (``KESBeforeStartOCERT``), ``rs_issuer_unregistered``
   (``NoCounterForKeyHashOCERT``), ``rs_slot_stale_vrf`` (``VRFKeyBadProof``),
   ``rs_vrf_vk_other`` (``VRFKeyWrongVRFKey``).
-* Not constructible here: a KES period past ``maxKESEvolutions``
-  (``KESAfterEndOCERT``). The chain's every slot is in KES period 0
+* A KES period past ``maxKESEvolutions`` (``KESAfterEndOCERT``) is not
+  constructible on this chain: its every slot is in KES period 0
   (``slotsPerKESPeriod`` 129,600, the chain ends near slot 2,000) and an
   opcert's start period is at least 0, so ``kp < c0 + 60`` always holds.
+  M7.3.9d builds it live instead, as ``kes_period_past_max``
+  (:func:`vibe.tools.devnet.injector.kes_after_end_case`): on a chain forged
+  at the battery step's start with 20 slots a KES period and 4 evolutions
+  (``infra/devnet/batteries/injector-live.toml``), its last header copied into
+  slot 80, KES period 4.
 
 M7.3.8c (VNODE-645), prepared chains of several phases (``phases``: whole
 chains from genesis, over the case's pool of blocks; the injector rolls a
@@ -304,19 +309,9 @@ HFC_BLOCK = (
     "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HardFork/Combinator/Block.hs"
 )
 
-NOT_CONSTRUCTIBLE = [
-    {
-        "name": "kes_period_past_max",
-        "module": "M7.3.9",
-        "aims_at": "KESAfterEndOCERT",
-        "reason": (
-            "every slot of the chain is in KES period 0 (slotsPerKESPeriod 129600, "
-            "maxKESEvolutions 60) and an opcert's start period is at least 0, so "
-            "kp < c0 + maxKESEvo always holds (Praos.hs doValidateKESSignature); it "
-            "needs a chain at least 60 KES periods past an opcert's start"
-        ),
-    }
-]
+#: The cases this chain cannot carry. ``kes_period_past_max`` (M7.3.9) left
+#: the list in M7.3.9d: it is a live case now (see the module docstring).
+NOT_CONSTRUCTIBLE: list[dict[str, str]] = []
 
 
 # ---------------------------------------------------------------------------

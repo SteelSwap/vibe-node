@@ -39,6 +39,10 @@
 # slot a pool leads; no keys are kept), then the injector's live-cases writes
 # its case file, and both victims run on that chain's genesis. All of it is
 # in $DEVNET_LOG_DIR/live (env/, immutable/, chain.json, cases.json).
+# INJECTOR_LIVE_CHAIN_ARGS (words) go to block_chain.py as well: M7.3.9d's
+# step gives the KES knobs and f, "--slots-per-kes-period 20
+# --max-kes-evolutions 4 --active-slots-coeff 0.5", with INJECTOR_LIVE_SLOTS=80,
+# and live-cases then adds kes_period_past_max.
 set -euo pipefail
 : "${DEVNET_LOG_DIR:?run as a battery step (DEVNET_LOG_DIR)}" "${COMPOSE_FILE:?run as a battery step (COMPOSE_FILE)}"
 # The battery runner exports the pinned set as absolute paths (battery.py
@@ -61,11 +65,13 @@ live_mount=()
 if [ "${INJECTOR_LIVE:-0}" = 1 ]; then
     live="$DEVNET_LOG_DIR/live"
     mkdir -p "$live"
+    read -r -a chain_args <<<"${INJECTOR_LIVE_CHAIN_ARGS:-}"
     if ! docker compose --profile injector run --rm --no-deps -T \
         --user "$(id -u):$(id -g)" -e HOME=/tmp --entrypoint python3 \
         -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$live:/live" \
         injector /scripts/block_chain.py --out /live --no-snapshots \
-        --slots "${INJECTOR_LIVE_SLOTS:-36000}" >>"$DEVNET_LOG_DIR/run.log" 2>&1 \
+        --slots "${INJECTOR_LIVE_SLOTS:-36000}" ${chain_args[@]+"${chain_args[@]}"} \
+        >>"$DEVNET_LOG_DIR/run.log" 2>&1 \
         || ! docker compose --profile injector run --rm --no-deps -T \
         --user "$(id -u):$(id -g)" -v "$live:/live" \
         injector live-cases --chain /live --out /live/cases.json >>"$DEVNET_LOG_DIR/run.log" 2>&1; then

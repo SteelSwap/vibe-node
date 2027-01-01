@@ -1,0 +1,39 @@
+[
+ {
+  "dir": null,
+  "project": "vibe-devnet-<session>-20261231t211507-7154",
+  "injector_commit": "883669823b45",
+  "vibe_commit": "8be551d18a25",
+  "vibe_image": "vibe-devnet-vibe-node:local sha256:2c725fb70675b9ed5c58a0ebb18b8eb87ab9d424cb448994b97858870c724b27 (revision 8be551d18a25, contains the C2 train head 0b492999; no build)",
+  "init_image": "vibe-devnet-init:11.2.4 sha256:a7d8d3ec3bdee020dab6c6d16961e45d9e23c55a4be687f4459282f968c9fd8a (revision 102886665cc1)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "chain_args": "--slots 80 --slots-per-kes-period 20 --max-kes-evolutions 4",
+  "judge_args": [],
+  "verdict": "void",
+  "reason": "the live chain was not forged: db-analyser listed no blocks (ImmutableDB tip Origin). At f = 0.05 the 80 slots held a few blocks, all in the VolatileDB (k = 5), which block_chain.py does not keep. create-env, init_env.py's KES knobs and db-synthesizer accepted the genesis (slotsPerKESPeriod 20, maxKESEvolutions 4); no victim ran"
+ },
+ {
+  "dir": "kes-after-end",
+  "project": "vibe-devnet-<session>-20261231t212034-04cb",
+  "injector_commit": "54603ece7d53",
+  "vibe_commit": "8be551d18a25",
+  "vibe_image": "vibe-devnet-vibe-node:local sha256:2c725fb70675b9ed5c58a0ebb18b8eb87ab9d424cb448994b97858870c724b27 (revision 8be551d18a25, contains the C2 train head 0b492999; no build)",
+  "init_image": "vibe-devnet-init:11.2.4 sha256:a7d8d3ec3bdee020dab6c6d16961e45d9e23c55a4be687f4459282f968c9fd8a (revision 102886665cc1)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "chain_args": "--slots 80 --slots-per-kes-period 20 --max-kes-evolutions 4 --active-slots-coeff 0.5",
+  "judge_args": [
+   "--after-c2"
+  ],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 1,
+   "fail": 0,
+   "pass": 0,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "kes_period_past_max"
+  ]
+ }
+]
