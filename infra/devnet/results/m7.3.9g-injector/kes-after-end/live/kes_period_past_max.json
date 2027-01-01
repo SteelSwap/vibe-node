@@ -1,0 +1,29 @@
+{
+ "name": "kes_period_past_max",
+ "module": "M7.3.9d",
+ "findings": [
+  "VNODE-683"
+ ],
+ "what": "block 41's header copied as block 42 at slot 80, the first slot of KES period 4 (opcert start 0, maxKESEvolutions 4, 20 slots a period), its own body kept and its signatures left stale: the period window is checked first",
+ "prefix": 42,
+ "blocks": [
+  {
+   "raw": "820785828a182a18505820f75ad4928a2fa94b4a7f925cf4e5c61bfeaa30f302be4025fb927cf9960006c7582056c71e12b480a16fab3c47e70bddb7f3e706c37e6df6fb75cba6eaf7c07d06f5582016ab6a6f0d7f2253e7945045b865dcfe83b356c4690ec519f1c4e5e5d3c700ec825840dbc92b3b657267a62303da19a0b0e4a3f6a34ec9f1e97f58832b0c31e6033381813b5e94134c72958a639ca6297d5c11c7fade8b3f2ea1fdd7ff40c741215b975850cbc98e6913122d5a320d7a652e7cb24c445fa32775600a58197dad3ee7a3b3d3f5e8e99075f252576410ca40ea9a92582fe69292914c7a733db2297c897bf2bd431c0bb0ef5be5253e866fb9f78fcb0004582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf184582068848623e7dfc0f13335fc6887e08fa84fd344b7756bfa4059af61b3c7f1a4be000058408f559fcb65e2c62933ec54d27cf6b940815e60bf621f27bc7711f336ee07088f54d5b1032fc1920bb085e558463eb7c85d72177fae79ae2ca33aacb5fb20620b820b005901c038bc07e008402905c57688157b9ea540dc4963676e1ba6425bf6e42ff06dfcac43279d18adb4e23b483e182bee66f4a9dc1158cff7d3ac9a95253f060997450ab19106c92fd8a8a7f35dfce70770362896761ad9cef4e5942adf9f4623f4e361354d23ce1e7fc51deaaea079eba418057ab1dfa6d7d7c82d642667e7ce55ebbdc6664737613940559f967cbe855515cb1874e3eb3b080b4a9ab5c1c55e40c90d27f2bb026280b415261512b41e873ddcb65eabeb84eaafdee30b7d56867ba2bb6d4d14bd1f041af1556cf08a05cf155a38a3589b66f26a9ed2258e25e123afdda29dfdb9831d09a279f8e493e8231bbcdf065fb50706115c164df9a3b0165bec21429ea27ebeaa36b684eb4e79e0fea55cb0717f50d3fb23e5d57b174a097b0223dff29668ff462c3517b2528e4c77e40eeb955efd172ae18aa7aa8d64fc99384eb85ad3b80aad79233b7cd85705814cc21d8fa4cd2c1df52a893c3177fd248f0f8c5db08f6775d8887eee73b1bb84c1554ebf1ecea35ffac6af1d26d01a374f060e6693ec062ca1af65f7963d2e8a3be77f69cb422ce3c85650ba0e4f416aace70b3ddd66424eb6d9f0443b07b60448ea2746e4bf78f6c7996f618c6529063d8080a080",
+   "header_offset": 3,
+   "header_size": 849,
+   "hash": "f2726a297167acaff9930f785e20c35f6c538be5bbcf371f4b73e70280685a57",
+   "block_no": 42,
+   "slot": 80,
+   "valid": false
+  }
+ ],
+ "expect": {
+  "verdict": "reject",
+  "stage": "header",
+  "needles": [
+   "KESAfterEndOCERT"
+  ]
+ },
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:637 doValidateKESSignature: KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4 (the constructor, Praos.hs:360-363)",
+ "not_before": 1798843016.0
+}

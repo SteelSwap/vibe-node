@@ -1,0 +1,131 @@
+{
+ "before_c2": false,
+ "counts": {
+  "expected-before-C2": 0,
+  "expected-pending": 0,
+  "fail": 0,
+  "pass": 1,
+  "tip-only": 0,
+  "void": 0
+ },
+ "detail": {
+  "kes_period_past_max": {
+   "expect": {
+    "disconnect": null,
+    "needles": [
+     "KESAfterEndOCERT"
+    ],
+    "pending": null,
+    "phases": 1,
+    "served_tip": "f2726a297167acaff9930f785e20c35f6c538be5bbcf371f4b73e70280685a57",
+    "stage": "header",
+    "tip": "f75ad4928a2fa94b4a7f925cf4e5c61bfeaa30f302be4025fb927cf9960006c7",
+    "tip_block_no": 41,
+    "verdict": "reject",
+    "wait": null
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2027-01-01T22:37:02.279Z",
+    "observed": {
+     "connections": 1,
+     "drops": 1,
+     "early_drops": 0,
+     "equivalents": {},
+     "headers_sent": 43,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "live": null,
+     "needles": {
+      "KESAfterEndOCERT": 3
+     },
+     "not_before": 1798843016.0,
+     "other_drops": 0,
+     "phase": 0,
+     "tip": {
+      "block": 41,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "f75ad4928a2fa94b4a7f925cf4e5c61bfeaa30f302be4025fb927cf9960006c7",
+      "slot": 68,
+      "slotInEpoch": 68,
+      "slotsToEpochEnd": 432,
+      "syncProgress": "100.00"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "disconnected": true,
+     "dropped_early": false,
+     "dropped_other": false,
+     "early_fetch": null,
+     "exited": false,
+     "reason": "KESAfterEndOCERT",
+     "tip": "f75ad4928a2fa94b4a7f925cf4e5c61bfeaa30f302be4025fb927cf9960006c7",
+     "tip_name": "pool[41] #41",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with KESAfterEndOCERT; tip stays at f75ad4928a2fa94b",
+    "start": "2027-01-01T22:36:35.957Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9d",
+   "pass": true,
+   "pending": null,
+   "reason": "haskell rejected at pool[41] #41, vibe rejected at pool[41] #41; haskell dropped the connection after the trigger header, vibe dropped the connection after the trigger header",
+   "status": "pass",
+   "vibe": {
+    "end": "2027-01-01T22:37:12.703Z",
+    "observed": {
+     "connections": 1,
+     "drops": 1,
+     "early_drops": 0,
+     "equivalents": {},
+     "headers_sent": 43,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "live": null,
+     "needles": {
+      "KESAfterEndOCERT": 2
+     },
+     "not_before": 1798843016.0,
+     "other_drops": 0,
+     "phase": 0,
+     "tip": {
+      "block": 41,
+      "hash": "f75ad4928a2fa94b4a7f925cf4e5c61bfeaa30f302be4025fb927cf9960006c7",
+      "slot": 68
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "disconnected": true,
+     "dropped_early": false,
+     "dropped_other": false,
+     "early_fetch": null,
+     "exited": false,
+     "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:43680-127.0.0.1:3001\",\"exception\":\"HeaderError(Point(slot=80, hash=f2726a297167acaf...), HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: KESAfterEndOCERT(current_period=4, ocert_start_period=0, max_kes_evolutions=4)')), Tip(point=Point(slot=68, hash=f75ad4928a2fa94b...), block_number=41), Tip(point=P; WARNING Peer 127.0.0.1:3001: connection ended: HeaderError: (Point(slot=80, hash=f2726a297167acaf...), HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: KESAfterEndOCERT(current_period=4, ocert_start_period=0, max_kes_evolutions=4)')), Tip(point=Point(slot=68, hash=f75ad4928a2fa94b...), block_number=41), Tip(point=Point(slot=80, hash=f2726a297167acaf...),",
+     "tip": "f75ad4928a2fa94b4a7f925cf4e5c61bfeaa30f302be4025fb927cf9960006c7",
+     "tip_name": "pool[41] #41",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with KESAfterEndOCERT; tip stays at f75ad4928a2fa94b",
+    "start": "2027-01-01T22:37:03.068Z",
+    "verdict": "pass"
+   },
+   "what": "block 41's header copied as block 42 at slot 80, the first slot of KES period 4 (opcert start 0, maxKESEvolutions 4, 20 slots a period), its own body kept and its signatures left stale: the period window is checked first"
+  }
+ },
+ "landed": [
+  "M7.7.13"
+ ],
+ "oracle": "haskell",
+ "reason": "1 pass, 0 tip-only, 0 expected-before-C2, 0 expected-pending, 0 void, 0 fail",
+ "verdict": "pass",
+ "victims": [
+  "haskell",
+  "vibe"
+ ]
+}
