@@ -1,0 +1,37 @@
+{
+ "case": {
+  "blocks": [
+   {
+    "block_no": 36,
+    "hash": "38db494427a80934c3826f2cbc644da2f78683d6db358a97d6eaa29e510d50d7",
+    "header_offset": 3,
+    "header_size": 849,
+    "raw": "820785828a182418505820a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde058535820fe37662e021b731ac74e03ecf990ca6f8687e978a2531ba372de156504f191a75820373d3d86cfa1b6d459652664394cdadb0fa8bd9404341b4c6fe4658f50f69e6f8258403c49b25765980b2d8fc4701c157941632604c5411ea313b8c4d4f44883a39e43d2712de73434e979a0c15da0354d03595aa0acadd96d67fe5f790a83d7747c10585021da24cedf9b940004a78934441b722c5f0697fc3a395c986dfdcfc94751d89a2b26a79d31cfe770dbccac21812c5ade13fb17af7852f0068dc5a41b677d117feaf6c1d6557f9e00f1a0c1cfbfcaf10c04582029571d16f081709b3c48651860077bebf9340abb3fc7133443c54f1f5a5edcf18458203ad56e294bacb480e540962f21c6a85cefda2d5e1d02faa9fc25faaa079b5233000058403e9a679ba2d6db7b3b6e9573bc79c7d72a0483baead476f54a4f2730338fcffad8f1dfe9b96aabf467661c033cd4fa78aa7be5f8ba44cdd430b062a857d78f09820b005901c0e9883d56c58169b2262cad4d6312b332dbdaf87b41df011c622bcfbd8126b92b8a30aeaa37e446c89ac8032e024fa9234f4f35c9d43274756e9de33be9f8250cc6c4a1285022cff7cd8d01e45314d50577ca1d1791f0ad2ef4aefaef68c223c1f2a1a84f239656ee0d84ca4dd9fad47aafbac79c0f1d19c3b69faa570654c06967f4e3e09a9dafc0dbce1f1ed42c16043b07892ab44ca1546858a5c2d0eadb953d87c5e392930ef9b70c4aa7b052bb1118ef74a4e0f9a01b3d2b6ce7ae55f66137ba852118132f28524b7ab8281416058e6f1c0ebfbb0f523776357f9de524bf1d85868979def9b056cbf92f7046faf7f9f34e66614013d851e3b34777b2026f8f2f36c32d337cdce6a1a9b56822c9f5101339d289ef022bc74f5ed4994993e53a9c0797279bfc3318f838eab0f4fcab2558445f1339cb9764350289336eb79c27485b9f654f0efeb1e823caf586dd7448f8da9e5a1cc0f835c92ac67bd2cc8fa2282433f1a4990d3e6d79b9277bdb6dbd467ec6023e022ae931fb5fadee88bdb7f502e4b33915c8e4a6839d327d0d5fd5a778cdc41052250eff99950de146f8f925db89a5f9294c6bb482a2c5976e3717eb7c03fbea9774d498f1e0e4e402618080a080",
+    "slot": 80,
+    "valid": false
+   }
+  ],
+  "expect": {
+   "needles": [
+    "KESAfterEndOCERT"
+   ],
+   "stage": "header",
+   "verdict": "reject"
+  },
+  "findings": [
+   "VNODE-683"
+  ],
+  "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:637 doValidateKESSignature: KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4 (the constructor, Praos.hs:360-363)",
+  "module": "M7.3.9d",
+  "name": "kes_period_past_max",
+  "not_before": 1798752079.0,
+  "prefix": 36,
+  "what": "block 35's header copied as block 36 at slot 80, the first slot of KES period 4 (opcert start 0, maxKESEvolutions 4, 20 slots a period), its own body kept and its signatures left stale: the period window is checked first"
+ },
+ "live": {
+  "slot_length": 0.1,
+  "system_start": 1798752070.0
+ },
+ "network_magic": 42,
+ "what": "the kes_period_past_max row of the step's live case file (live/cases.json): the crafted block, its expectation and not_before; the file's chain is the 36 genuine blocks chain.json lists"
+}

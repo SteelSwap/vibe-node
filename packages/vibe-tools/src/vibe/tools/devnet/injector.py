@@ -129,6 +129,16 @@ only peer. Each victim picks its own target, so the two victims' tips compare
 by role (:func:`tip_role`), not by hash; a run whose target went out short of
 its lead (a victim still catching up asks late) is void (:func:`short_lead`).
 
+**The KES-end case** (M7.3.9d, VNODE-683). A chain forged with short KES
+knobs (``block_chain.py --slots-per-kes-period 20 --max-kes-evolutions 4
+--slots 80``: db-synthesizer forges slots 0-79, KES periods 0-3, and never
+past the opcerts' end) carries one more case in its live case file,
+``kes_period_past_max`` (:func:`kes_after_end_case`): the last block's
+header copied into the first slot of KES period 4. Haskell's
+``doValidateKESSignature`` refuses it with ``KESAfterEndOCERT (KESPeriod 4)
+(KESPeriod 0) 4`` (Praos.hs:637). It is a plain case served at once, but no
+sooner than ``not_before``, a second after the crafted slot's onset.
+
 Standard library only (Python 3.10 or later): it runs in the toolbox image
 (``vibe-devnet-init``: the pinned Haskell image plus python3), in the
 vibe-node image, and on the devnet host's own python3 for the judge.
@@ -400,6 +410,10 @@ class Case:
     #: Resolved live cases: the target's pool index and when each position goes out.
     target: int | None = None
     release: frozenset[tuple[int, int, float]] = frozenset()
+    #: A plain case of a live case file (``kes_period_past_max``, M7.3.9d): no
+    #: header goes out before this time (epoch seconds), so the crafted slot
+    #: is not from the future when the victim meets it.
+    not_before: float | None = None
 
     def onset(self, i: int) -> float:
         """Block ``i``'s slot onset, in epoch seconds (a live case's chain)."""
@@ -510,6 +524,9 @@ class CaseFile:
                 raise ValueError(
                     f"{name}: disconnect {disconnect!r} needs a reject case and one of its needles"
                 )
+            not_before = c.get("not_before")
+            if not_before is not None and not doc.get("live"):
+                raise ValueError(f"{name}: not_before needs the file's live chain (system_start)")
             cases[name] = Case(
                 name,
                 c["module"],
@@ -525,6 +542,7 @@ class CaseFile:
                 tip,
                 pending,
                 disconnect,
+                not_before=None if not_before is None else float(not_before),
             )
         return cls(int(doc["network_magic"]), cases)
 
@@ -734,8 +752,92 @@ LIVE_CASES: tuple[dict[str, Any], ...] = (
 )
 
 
+_PRAOS = (
+    "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/"
+    "Ouroboros/Consensus/Protocol/Praos.hs"
+)
+#: How long after the crafted slot's onset ``kes_period_past_max`` goes out
+#: (``not_before``): by then the header is not from the future at all, so
+#: ``InFutureCheck`` lets it through to the Praos checks.
+KES_AFTER_END_MARGIN_S = 1.0
+
+
+def kes_after_end_case(
+    blocks: list[Block], sg: dict[str, Any], system_start: float
+) -> dict[str, Any]:
+    """``kes_period_past_max`` (M7.3.9d, VNODE-683): a header in the first KES
+    period past its opcert's last one, on the chain it was forged with.
+
+    The chain's last block is copied: its slot becomes the first slot of KES
+    period ``c0 + maxKESEvolutions`` (``c0`` the copy's opcert start period),
+    its block number and previous hash follow that block, and the body stays
+    its own, so ``validateEnvelope`` (HeaderValidation.hs:368-387) and the
+    block-fetch body check both hold. The signatures are left stale on
+    purpose: ``doValidateKESSignature`` (Praos.hs:634-671), which
+    ``updateChainDepState`` runs before the VRF checks (Praos.hs:489-492),
+    checks the period window first, ``kp < c0 + maxKESEvo`` (Praos.hs:637),
+    and fails with ``KESAfterEndOCERT kp c0 maxKESEvo`` before any signature
+    is looked at. A plain case (not a timed live one): it goes out
+    ``KES_AFTER_END_MARGIN_S`` after the crafted slot's onset (``not_before``).
+    """
+    last = blocks[-1]
+    body, end = cbor_decode(last.header)
+    if end != len(last.header) or cbor_encode(body) != last.header:
+        raise ValueError(f"block {last.hash.hex()[:16]}: its header does not re-encode as is")
+    hb = body[0]
+    spkp, max_evo = int(sg["slotsPerKESPeriod"]), int(sg["maxKESEvolutions"])
+    c0 = int(hb[8][2])  # the opcert [vk_hot, n, c0, sigma]
+    slot = spkp * (c0 + max_evo)
+    if slot <= last.slot:
+        raise ValueError(
+            f"the chain forged past its KES end: block at slot {last.slot}, "
+            f"KES period {c0 + max_evo} starts at slot {slot}"
+        )
+    hb = [last.block_no + 1, slot, last.hash, *hb[3:]]
+    header = cbor_encode([hb, body[1]])
+    raw = (
+        last.raw[: last.header_offset] + header + last.raw[last.header_offset + last.header_size :]
+    )
+    kp = slot // spkp
+    return {
+        "name": "kes_period_past_max",
+        "module": "M7.3.9d",
+        "findings": ["VNODE-683"],
+        "what": (
+            f"block {last.block_no}'s header copied as block {last.block_no + 1} at slot {slot}, "
+            f"the first slot of KES period {kp} (opcert start {c0}, maxKESEvolutions "
+            f"{max_evo}, {spkp} slots a period), its own body kept and its signatures left "
+            "stale: the period window is checked first"
+        ),
+        "prefix": len(blocks),
+        "blocks": [
+            {
+                "raw": raw.hex(),
+                "header_offset": last.header_offset,
+                "header_size": len(header),
+                "hash": hashlib.blake2b(header, digest_size=32).hexdigest(),
+                "block_no": last.block_no + 1,
+                "slot": slot,
+                "valid": False,
+            }
+        ],
+        "expect": {"verdict": "reject", "stage": "header", "needles": ["KESAfterEndOCERT"]},
+        "haskell": (
+            f"{_PRAOS}:637 doValidateKESSignature: KESAfterEndOCERT (KESPeriod {kp}) "
+            f"(KESPeriod {c0}) {max_evo} (the constructor, Praos.hs:360-363)"
+        ),
+        "not_before": system_start + slot * float(sg["slotLength"]) + KES_AFTER_END_MARGIN_S,
+    }
+
+
 def live_case_file(chain_dir: Path) -> dict[str, Any]:
-    """The live case file of a chain ``block_chain.py`` forged: its blocks and :data:`LIVE_CASES`."""
+    """The live case file of a chain ``block_chain.py`` forged: its blocks and :data:`LIVE_CASES`.
+
+    When the chain was forged up to its KES end (``chain.json``'s
+    ``chain_slots`` reaches the first slot past the last block's opcert,
+    the ``--slots-per-kes-period``/``--max-kes-evolutions`` chain of M7.3.9d),
+    the file also holds :func:`kes_after_end_case`.
+    """
     sg = json.loads((chain_dir / "env" / "shelley-genesis.json").read_text())
     start = _utc_seconds(sg["systemStart"])
     blocks: list[Block] = []
@@ -743,6 +845,14 @@ def live_case_file(chain_dir: Path) -> dict[str, Any]:
         blocks.extend(chunk_blocks(chunk.read_bytes()))
     if not blocks:
         raise ValueError(f"{chain_dir}: the ImmutableDB holds no block")
+    cases = [json.loads(json.dumps(c)) for c in LIVE_CASES]
+    meta = chain_dir / "chain.json"
+    forged = json.loads(meta.read_text()).get("chain_slots") if meta.is_file() else None
+    if forged is not None:
+        hb = cbor_decode(blocks[-1].header)[0][0]
+        kes_end = int(sg["slotsPerKESPeriod"]) * (int(hb[8][2]) + int(sg["maxKESEvolutions"]))
+        if kes_end <= int(forged):
+            cases.append(kes_after_end_case(blocks, sg, start))
     return {
         "what": "the injector's live cases (M7.3.8i): a chain forged at the step's start",
         "network_magic": int(sg["networkMagic"]),
@@ -758,7 +868,7 @@ def live_case_file(chain_dir: Path) -> dict[str, Any]:
             }
             for b in blocks
         ],
-        "cases": [json.loads(json.dumps(c)) for c in LIVE_CASES],
+        "cases": cases,
     }
 
 
@@ -1660,6 +1770,18 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "live_target", index=case.target, slot=case.blocks[case.target].slot,
             onset=case.onset(case.target), release=max(t for *_, t in case.release),
         )  # fmt: skip
+    if case.not_before is not None:
+        wait = case.not_before - time.time()
+        if wait > rc.timeout_s - LIVE_ANSWER_S:
+            return _void_result(
+                d, name, rc.victim, case, start,
+                f"the case may go out only {wait:.0f} s from now, past the run's "
+                f"{rc.timeout_s - LIVE_ANSWER_S:g} s",
+            )  # fmt: skip
+        events.add("not_before", at=case.not_before, wait_s=max(0.0, wait))
+        if wait > 0:
+            await asyncio.sleep(wait)
+        t0 = time.monotonic()
     inj, server = await serve(
         case, cf.network_magic, "127.0.0.1", rc.port, events, rc.reveal_delay, rc.phase_timeout
     )
@@ -1804,6 +1926,7 @@ async def run_case(cf: CaseFile, name: str, out: Path, rc: RunConfig) -> dict[st
             "early_drops": early_drops,
             "other_drops": other_drops,
             "victim_exit": proc.returncode if not alive else None,
+            "not_before": case.not_before,
             "live": None
             if case.target is None
             else {

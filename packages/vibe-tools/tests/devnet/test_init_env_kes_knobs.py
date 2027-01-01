@@ -180,3 +180,51 @@ def test_values_the_haskell_node_refuses_are_refused_before_create_env(
     assert message in capsys.readouterr().err
     assert not (tmp_path / "generated").exists()
     assert not (tmp_path / "devnet.json").exists()
+
+
+# ---- block_chain.py passes the knobs and f through (M7.3.9d, VNODE-683) ----
+
+BLOCK_CHAIN = ROOT / "infra/devnet/scripts/block_chain.py"
+
+
+class _Stop(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    ("extra", "knobs"),
+    [
+        ([], []),
+        (
+            ["--slots-per-kes-period", "20", "--max-kes-evolutions", "4"],
+            ["--slots-per-kes-period", "20", "--max-kes-evolutions", "4"],
+        ),
+        (["--max-kes-evolutions", "4"], ["--max-kes-evolutions", "4"]),
+        (
+            ["--active-slots-coeff", "0.5", "--slots-per-kes-period", "20"],
+            ["--slots-per-kes-period", "20", "--active-slots-coeff", "0.5"],
+        ),
+    ],
+    ids=["none", "both", "one", "f"],
+)
+def test_block_chain_passes_the_kes_knobs_to_init_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, extra: list[str], knobs: list[str]
+) -> None:
+    """The live KES-end chain (``--slots 80``, the knobs 20/4 and f 0.5) gets its
+    genesis from init_env.py with them; without them the call is the one before.
+    """
+    spec = importlib.util.spec_from_file_location("devnet_block_chain", BLOCK_CHAIN)
+    assert spec and spec.loader
+    bc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bc)
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(*argv: str) -> str:
+        calls.append(argv)
+        raise _Stop
+
+    monkeypatch.setattr(bc, "run", fake_run)
+    with pytest.raises(_Stop):
+        bc.main(["--out", str(tmp_path), "--no-snapshots", "--slots", "80", *extra])
+    env = str(tmp_path / "env")
+    assert calls == [("python3", bc.INIT_ENV, "--profile", "conway", "--out", env, *knobs)]

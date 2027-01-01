@@ -2671,6 +2671,51 @@ with a long tail), and the first live run timed out waiting for one. A target
 that would go out later than the case timeout less 30 s is refused at the
 start, and the case is void, instead of running into the timeout.
 
+### The KES-end case (M7.3.9d)
+
+`KESAfterEndOCERT` needs a header in a KES period at or past its opcert's
+start plus `maxKESEvolutions`. No frozen chain has one: on the re-signing
+chain every slot is in KES period 0 (129,600 slots a period, 60 evolutions).
+So `batteries/injector-live.toml` has a second step,
+`injector-live-kes-after-end`, that forges its own short chain at the step's
+start: `INJECTOR_LIVE_SLOTS=80` and `INJECTOR_LIVE_CHAIN_ARGS='--slots-per-kes-period 20
+--max-kes-evolutions 4 --active-slots-coeff 0.5'`, which `block_chain.py`
+passes to `init_env.py` (the KES knobs above, and create-env's `f`).
+db-synthesizer forges slots 0-79, KES periods 0-3, the four an opcert
+starting at period 0 allows, so it never forges past their end. The chain is
+what db-synthesizer wrote to the ImmutableDB, and the last k = 5 blocks stay
+in the VolatileDB: at the profile's f = 0.05, 80 slots hold about 4 blocks,
+none of them immutable (the first live run voided on "db-analyser listed no
+blocks"), so the step forges at f = 0.5, about 40 blocks.
+`live-cases` then adds `kes_period_past_max` (`injector.kes_after_end_case`),
+because the chain's `chain_slots` reaches the first slot past the opcert:
+
+* the chain's last block is copied, its slot set to 80 (the first slot of KES
+  period 4), its block number and previous hash set to follow that block, its
+  body kept, so the envelope (`validateEnvelope`) and block-fetch's body check
+  hold;
+* its signatures are stale on purpose: `updateChainDepState` runs
+  `doValidateKESSignature` first (Praos.hs:489-492), and that checks the window
+  first, `kp < c0 + maxKESEvo` (Praos.hs:637), before the opcert or the KES
+  signature;
+* Haskell's answer is `KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4`: current
+  period, opcert start, maximum evolutions (the constructor's field order,
+  Praos.hs:360-363). Its ChainSync client drops the connection and keeps the
+  parent;
+* it is a plain case, not a timed one: the injector serves it at once, but no
+  sooner than `not_before`, a second after slot 80's onset, so the header is
+  not from the future.
+
+The step requires the knobs (`requires = { slots_per_kes_period = 20,
+max_kes_evolutions = 4 }`), and the battery's env carries them (`init_args`),
+so in an env without them the step is void instead of running on knobs it
+does not name. That env would stop a forging node at slot 80, and the
+battery would halt on the stall, so the battery starts no devnet node: `up`
+names only `devnet-init`, which finds the env generated and exits. Neither
+step uses the devnet's nodes. The step judges with `INJECTOR_AFTER_C2=1`: the
+C2 train has landed, so a vibe adoption is a fail; vibe keeping the
+connection Haskell drops is `expected-pending` until M7.7.13 lands.
+
 ### Running it
 
 It is a battery step, under the step interface of the battery runner
@@ -2706,8 +2751,9 @@ It starts no devnet service. Per victim it runs one one-off container with
 
 Environment: `INJECTOR_VICTIMS` (default `haskell vibe`), `INJECTOR_CASES`
 or the step's arguments (default all), `INJECTOR_TIMEOUT` (seconds per case,
-default 150), `INJECTOR_LIVE=1` and `INJECTOR_LIVE_SLOTS` (the live cases,
-above), `INJECTOR_AFTER_C2=1`, `INJECTOR_LANDED` (space-separated
+default 150), `INJECTOR_LIVE=1`, `INJECTOR_LIVE_SLOTS` and
+`INJECTOR_LIVE_CHAIN_ARGS` (the live cases and the KES-end case, above),
+`INJECTOR_AFTER_C2=1`, `INJECTOR_LANDED` (space-separated
 module IDs whose pending cases are judged, e.g. `INJECTOR_LANDED=M7.7.13`;
 passed as `--landed M7.7.13`; a value that is not a module ID, such as
 `m7.7.13` or `M7.7.13,`, stops the judge with exit 2). The judge reads each case's pending module
@@ -2736,8 +2782,12 @@ being `wrong_era_header`, whose pre-C2 record the C2 battery supersedes).
 `tests/integration/devnet/test_chain_order_devnet.py` (M7.3.5) reads that
 summary for the tie and fork cases.
 
-Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
-(every slot is in KES period 0).
+`KESAfterEndOCERT`, which the re-signing chain cannot carry (every slot is
+in KES period 0), is the live `kes_period_past_max` (above):
+`results/m7.3.9d-injector/` has Haskell's `KESAfterEndOCERT (KESPeriod 4)
+(KESPeriod 0) 4`, the connection dropped and the tip kept, and vibe's same
+constructor and tip from ChainDB after the fetch, with the peer kept
+(expected-pending until M7.7.13).
 
 ## Node-to-client differential and sync measurement (M7.8.9)
 

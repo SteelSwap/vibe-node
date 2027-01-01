@@ -1,0 +1,66 @@
+{
+ "case": "kes_period_past_max",
+ "end": "2026-12-31T21:21:25.359Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "KESAfterEndOCERT"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "38db494427a80934c3826f2cbc644da2f78683d6db358a97d6eaa29e510d50d7",
+  "stage": "header",
+  "tip": "a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde05853",
+  "tip_block_no": 35,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-683"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:637 doValidateKESSignature: KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4 (the constructor, Praos.hs:360-363)",
+ "module": "M7.3.9d",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 37,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "KESAfterEndOCERT": 3
+  },
+  "not_before": 1798752079.0,
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 35,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde05853",
+   "slot": 68,
+   "slotInEpoch": 68,
+   "slotsToEpochEnd": 432,
+   "syncProgress": "100.00"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "KESAfterEndOCERT",
+  "tip": "a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde05853",
+  "tip_name": "pool[35] #35",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with KESAfterEndOCERT; tip stays at a6f03ca3e8ca18a3",
+ "start": "2026-12-31T21:20:58.114Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "block 35's header copied as block 36 at slot 80, the first slot of KES period 4 (opcert start 0, maxKESEvolutions 4, 20 slots a period), its own body kept and its signatures left stale: the period window is checked first"
+}

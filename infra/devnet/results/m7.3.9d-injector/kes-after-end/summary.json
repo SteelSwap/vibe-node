@@ -1,0 +1,129 @@
+{
+ "before_c2": false,
+ "counts": {
+  "expected-before-C2": 0,
+  "expected-pending": 1,
+  "fail": 0,
+  "pass": 0,
+  "tip-only": 0,
+  "void": 0
+ },
+ "detail": {
+  "kes_period_past_max": {
+   "expect": {
+    "disconnect": null,
+    "needles": [
+     "KESAfterEndOCERT"
+    ],
+    "pending": null,
+    "phases": 1,
+    "served_tip": "38db494427a80934c3826f2cbc644da2f78683d6db358a97d6eaa29e510d50d7",
+    "stage": "header",
+    "tip": "a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde05853",
+    "tip_block_no": 35,
+    "verdict": "reject",
+    "wait": null
+   },
+   "findings": [
+    "VNODE-683"
+   ],
+   "haskell": {
+    "end": "2026-12-31T21:21:25.359Z",
+    "observed": {
+     "connections": 1,
+     "drops": 1,
+     "early_drops": 0,
+     "equivalents": {},
+     "headers_sent": 37,
+     "invalid_block_fetched": false,
+     "invalid_header_sent": true,
+     "live": null,
+     "needles": {
+      "KESAfterEndOCERT": 3
+     },
+     "not_before": 1798752079.0,
+     "other_drops": 0,
+     "phase": 0,
+     "tip": {
+      "block": 35,
+      "epoch": 0,
+      "era": "Conway",
+      "hash": "a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde05853",
+      "slot": 68,
+      "slotInEpoch": 68,
+      "slotsToEpochEnd": 432,
+      "syncProgress": "100.00"
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "disconnected": true,
+     "dropped_early": false,
+     "dropped_other": false,
+     "early_fetch": null,
+     "exited": false,
+     "reason": "KESAfterEndOCERT",
+     "tip": "a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde05853",
+     "tip_name": "pool[35] #35",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with KESAfterEndOCERT; tip stays at a6f03ca3e8ca18a3",
+    "start": "2026-12-31T21:20:58.114Z",
+    "verdict": "pass"
+   },
+   "module": "M7.3.9d",
+   "pass": false,
+   "pending": null,
+   "reason": "haskell rejected at pool[35] #35, vibe rejected at pool[35] #35; haskell dropped the connection after the trigger header, vibe kept it (haskell's chain-sync client dropped the peer; pending M7.7.13: must pass once it lands)",
+   "status": "expected-pending",
+   "vibe": {
+    "end": "2026-12-31T21:21:37.880Z",
+    "observed": {
+     "connections": 1,
+     "drops": 0,
+     "early_drops": 0,
+     "equivalents": {},
+     "headers_sent": 37,
+     "invalid_block_fetched": true,
+     "invalid_header_sent": true,
+     "live": null,
+     "needles": {
+      "KESAfterEndOCERT": 1
+     },
+     "not_before": 1798752079.0,
+     "other_drops": 0,
+     "phase": 0,
+     "tip": {
+      "block": 35,
+      "hash": "a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde05853",
+      "slot": 68
+     },
+     "victim_exit": null
+    },
+    "outcome": {
+     "disconnected": false,
+     "dropped_early": false,
+     "dropped_other": false,
+     "early_fetch": null,
+     "exited": false,
+     "reason": "InvalidBlock: ExtValidationErrorHeader(\"ExtValidationErrorHeader HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: KESAfterEndOCERT(current_period=4, ocert_start_period=0, max_kes_evolutions=4)'))\")",
+     "tip": "a6f03ca3e8ca18a3e4e3888aa8f95b4cd8c8b74c74edab07af479ecbdde05853",
+     "tip_name": "pool[35] #35",
+     "verdict": "rejected"
+    },
+    "reason": "rejected with KESAfterEndOCERT; tip stays at a6f03ca3e8ca18a3",
+    "start": "2026-12-31T21:21:26.251Z",
+    "verdict": "pass"
+   },
+   "what": "block 35's header copied as block 36 at slot 80, the first slot of KES period 4 (opcert start 0, maxKESEvolutions 4, 20 slots a period), its own body kept and its signatures left stale: the period window is checked first"
+  }
+ },
+ "landed": [],
+ "oracle": "haskell",
+ "reason": "0 pass, 0 tip-only, 0 expected-before-C2, 1 expected-pending, 0 void, 0 fail",
+ "verdict": "pass",
+ "victims": [
+  "haskell",
+  "vibe"
+ ]
+}
