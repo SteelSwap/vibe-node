@@ -68,6 +68,7 @@ from vibe.cardano.network.chainsync_client_state import (
 )
 from vibe.cardano.network.connection_id import peer_hash_with_salt
 from vibe.cardano.network.keepalive_registry import KeepAliveRegistry, new_keep_alive_registry
+from vibe.cardano.network.peer_selection.governor.outbound_state import OutboundConnectionsState
 from vibe.core.stm import Transaction, TVar, atomically
 
 from .gsm import GsmNodeKernelArgs, GsmState
@@ -78,6 +79,7 @@ __all__ = [
     "CandidatePeerTip",
     "any_peer_idling",
     "cardano_chain_comparison",
+    "cardano_prefer_candidate",
     "init_block_fetch_kernel",
     "init_cardano_block_fetch_kernel",
     "max_candidate_head_block_no",
@@ -116,6 +118,12 @@ class BlockFetchKernel:
             :class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`
             in the node); no default.
         get_diffusion_pipelining_support: ``getDiffusionPipeliningSupport``.
+        get_outbound_connections_state: ``getOutboundConnectionsState``
+            (NK:407-408): the kernel's ``varOutboundConnectionsState``, a
+            :class:`~vibe.core.stm.TVar` of
+            :class:`~vibe.cardano.network.peer_selection.governor.outbound_state.OutboundConnectionsState`,
+            ``UntrustedState`` at first (NK:275); the HAA the GSM waits for
+            (NK:324-330).
         var_gsm_state: ``varGsmState`` of ``InternalState`` (NK:458): the
             GSM's state, a :class:`~vibe.core.stm.TVar` of
             :class:`~vibe.cardano.node.gsm.GsmState`, set up by
@@ -134,6 +142,9 @@ class BlockFetchKernel:
         DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON
     )
     var_gsm_state: TVar = field(default_factory=lambda: TVar(GsmState.PRE_SYNCING))
+    get_outbound_connections_state: TVar = field(
+        default_factory=lambda: TVar(OutboundConnectionsState.UNTRUSTED_STATE)
+    )
 
     def get_gsm_state(self, tx: Transaction) -> GsmState:
         """``getGsmState = readTVar varGsmState`` (NK:401)."""
@@ -241,6 +252,8 @@ def init_block_fetch_kernel(
         header_checks=header_checks,
         get_diffusion_pipelining_support=pipelining,
         var_gsm_state=var_gsm_state,
+        # varOutboundConnectionsState <- newTVarIO UntrustedState (NK:275)
+        get_outbound_connections_state=TVar(OutboundConnectionsState.UNTRUSTED_STATE),
     )
 
 
@@ -277,11 +290,14 @@ def cardano_chain_comparison(bcfg: Any) -> PraosChainComparison[Any, Any, Any, A
     )
 
 
-def _prefer_theirs_over_ours(bcfg: Any) -> Callable[[Any, Any], bool]:
+def cardano_prefer_candidate(bcfg: Any) -> Callable[[Any, Any], bool]:
     """``shouldSwitch . preferAnchoredCandidate bcfg emptyPerasWeightSnapshot ourFrag theirFrag``.
 
     The test of ``checkPreferTheirsOverOurs`` (ouroboros-consensus
-    ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1840-1862``).
+    ``ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1840-1862``),
+    and the GSM's ``getCandidateOverSelection`` once the fragments are known
+    to intersect (``NodeKernel.hs:289-302``,
+    :func:`~vibe.cardano.node.kernel_gsm.node_gsm_view`).
     ``ourFrag`` holds our headers and ``theirFrag`` theirs with their slot
     times; ``preferAnchoredCandidate`` reads both through ``getHeader1``, so
     the select view here takes either. Our and their fragments intersect by
@@ -382,7 +398,7 @@ def init_cardano_block_fetch_kernel(
             get_current_chain=chain_db.get_current_chain,
             get_tip_point=chain_db.get_tip_point,
             chain_lock=chain_db.chain_lock,
-            prefer_theirs=_prefer_theirs_over_ours(bcfg),
+            prefer_theirs=cardano_prefer_candidate(bcfg),
             pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON,
         ),
         get_header=chain_sel.get_header,

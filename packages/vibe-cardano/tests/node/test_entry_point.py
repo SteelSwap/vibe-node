@@ -213,6 +213,12 @@ def test_the_configured_mempool_settings_reach_the_node_mempool(
     # The GSM's arguments read the ChainDB's current ledger (Node.hs:565-574, M7.3.19c).
     gsm_args = SimpleNamespace()
     monkeypatch.setattr(run_module, "_node_gsm_kernel_args", lambda *_a, **_kw: gsm_args)
+    import vibe.cardano.node.kernel_gsm as kernel_gsm
+
+    gsm_started: list[object] = []
+    monkeypatch.setattr(
+        kernel_gsm, "start_cardano_gsm", lambda _reg, _k, args, _bcfg: gsm_started.append(args)
+    )
     monkeypatch.setattr(kf, "start_block_fetch_logic", lambda *_a, **_kw: None)
     monkeypatch.setattr(apps_module, "mk_initiator_apps", lambda *_a, **_kw: None)
     forked: list[str] = []
@@ -238,6 +244,7 @@ def test_the_configured_mempool_settings_reach_the_node_mempool(
         config, config.protocol_info.pinfo_config
     )
     assert kernel_kw["gsm_args"] is gsm_args
+    assert gsm_started == [gsm_args]  # forkLinkedThread "NodeKernel.GSM" (NodeKernel.hs:331-334)
 
 
 def test_the_kernel_reads_current_slot_unknown_as_none() -> None:

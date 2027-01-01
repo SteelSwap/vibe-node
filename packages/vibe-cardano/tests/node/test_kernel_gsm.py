@@ -17,6 +17,7 @@ the onset of the tip slot, so the age limit is exact.
 
 from __future__ import annotations
 
+import dataclasses
 import random
 from fractions import Fraction
 from pathlib import Path
@@ -215,3 +216,357 @@ def test_the_cardano_kernel_holds_the_initial_gsm_state(tmp_path: Path) -> None:
         assert stm.atomically(kernel(None).get_gsm_state) is GsmState.PRE_SYNCING
 
     with_devnet_chain_db(tmp_path, body)
+
+
+# ---------------------------------------------------------------------------
+# 2. The kernel's GsmView, writeGsmState and the NodeKernel.GSM thread (NK:275-334)
+# ---------------------------------------------------------------------------
+
+
+def _handle(
+    seen: list[tuple[str, Any, int]], name: str, fail: bool = False, state: Any = None
+) -> Any:
+    """A chain-sync handle whose ``cschOnGsmStateChanged`` records ``(name, state, time)``."""
+    from vibe.cardano.network.chainsync_client_state import (
+        ChainSyncClientHandle,
+        initial_chain_sync_state,
+    )
+
+    def on_gsm(_tx: stm.Transaction, gsm: Any, time: int) -> None:
+        seen.append((name, gsm, time))
+        if fail:
+            raise RuntimeError(f"{name} refuses")
+
+    return ChainSyncClientHandle(
+        csch_gdd_kill=lambda: None,
+        csch_on_gsm_state_changed=on_gsm,
+        csch_state=stm.TVar(initial_chain_sync_state() if state is None else state),
+        csch_jumping=stm.TVar(None),
+        csch_jump_info=stm.TVar(None),
+    )
+
+
+def test_write_gsm_state_is_one_transaction_every_handle_sees_the_same_state_and_time() -> None:
+    """``writeGsmState`` (NK:318-323) is one ``atomicallyWithMonotonicTime``.
+
+    The monotonic time is read once; the ``varGsmState`` write, ``recordGsmState``
+    and every handle's ``cschOnGsmStateChanged gsmState time`` are one
+    transaction: every handle gets the same state and time, and when one of
+    them fails nothing of the transaction is committed.
+    """
+    from vibe.cardano.network.chainsync_client_state import (
+        new_chain_sync_client_handle_collection,
+    )
+    from vibe.cardano.node.kernel_gsm import mk_write_gsm_state
+
+    sim = SimClock()
+    sim._now_ns = 7 * _NS  # noqa: SLF001 -- a fixed monotonic time for the read
+    seen: list[tuple[str, Any, int]] = []
+    handles = new_chain_sync_client_handle_collection()
+    for name in ("a", "b", "c"):
+        h = _handle(seen, name)
+        stm.atomically(lambda tx, n=name, h=h: handles.cschc_add_handle(tx, n, h))
+    var, hbc = stm.TVar(GsmState.PRE_SYNCING), new_has_been_caught_up()
+    write = mk_write_gsm_state(var, hbc, handles, sim)
+    write(GsmState.CAUGHT_UP)
+    assert stm.atomically(lambda tx: tx.read(var)) is GsmState.CAUGHT_UP
+    assert stm.atomically(lambda tx: has_been_caught_up(tx, hbc)) is True
+    assert seen == [(n, GsmState.CAUGHT_UP, 7 * _NS) for n in ("a", "b", "c")]
+
+    seen.clear()
+    bad = _handle(seen, "d", fail=True)
+    stm.atomically(lambda tx: handles.cschc_add_handle(tx, "d", bad))
+    with pytest.raises(RuntimeError, match="d refuses"):
+        write(GsmState.PRE_SYNCING)
+    assert stm.atomically(lambda tx: tx.read(var)) is GsmState.CAUGHT_UP  # rolled back
+    assert [n for n, _s, _t in seen] == ["a", "b", "c", "d"]
+
+
+def test_selection_tip_and_its_machine_fields() -> None:
+    """The tracer's selection: ``castTip . either AF.anchorToTip tipFromHeader . AF.head . fst``
+    (NK:279-282), rendered as ``LogFormatting (Tip blk)`` renders it (Tracing/Consensus.hs:2336-2350).
+    """
+    from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, Anchor, AnchoredFragment
+    from vibe.cardano.network.block import TIP_GENESIS, Point, Tip
+    from vibe.cardano.node.gsm import tip_for_machine
+    from vibe.cardano.node.kernel_gsm import selection_tip
+
+    assert selection_tip((AnchoredFragment.empty(ANCHOR_GENESIS), None)) == TIP_GENESIS
+    anchor = Anchor(slot=5, hash=b"\x0a" * 32, block_no=2)
+    assert selection_tip((AnchoredFragment.empty(anchor), None)) == Tip(Point(5, b"\x0a" * 32), 2)
+    assert tip_for_machine(TIP_GENESIS) == {"kind": "TipGenesis"}
+    assert tip_for_machine(Tip(Point(5, b"\xab" * 32), 2)) == {
+        "kind": "Tip",
+        "tipSlotNo": 5,
+        "tipHash": "ab" * 32,
+        "tipBlockNo": 2,
+    }
+
+
+def test_the_gsm_tracer_logs_the_namespace_and_the_machine_fields(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``Consensus.GSM.<event>`` and the ``forMachine`` object (Tracing/Consensus.hs:2097-2132);
+    ``Notice`` events at INFO, ``LeaveCaughtUp`` (``Warning``) at WARNING (:2159-2167).
+    """
+    import json
+    import logging
+
+    from vibe.cardano.network.block import Point, Tip
+    from vibe.cardano.node.gsm import (
+        ALREADY,
+        GsmEventEnterCaughtUp,
+        GsmEventLeaveCaughtUp,
+    )
+    from vibe.cardano.node.kernel_gsm import GSM_LOGGER, gsm_tracer
+
+    caplog.set_level(logging.INFO, logger=GSM_LOGGER)
+    tip = Tip(Point(9, b"\x01" * 32), 3)
+    gsm_tracer(GsmEventEnterCaughtUp(2, tip))
+    gsm_tracer(GsmEventLeaveCaughtUp(tip, ALREADY))
+    (enter, leave) = [r for r in caplog.records if r.name == GSM_LOGGER]
+    name, body = enter.getMessage().split(" ", 1)
+    assert (name, enter.levelno) == ("Consensus.GSM.EnterCaughtUp", logging.INFO)
+    assert json.loads(body) == {
+        "kind": "GsmEventEnterCaughtUp",
+        "peerNumber": 2,
+        "currentSelection": {
+            "kind": "Tip",
+            "tipSlotNo": 9,
+            "tipHash": "01" * 32,
+            "tipBlockNo": 3,
+        },
+    }
+    name, body = leave.getMessage().split(" ", 1)
+    assert (name, leave.levelno) == ("Consensus.GSM.LeaveCaughtUp", logging.WARNING)
+    assert json.loads(body)["age"] == "Already"
+
+
+class _FakeChainDb:
+    """``chain_lock``, ``get_current_chain_with_time`` and ``get_current_ledger``, recording the lock."""
+
+    def __init__(self, headers: Any, ledger: Any) -> None:
+        import threading
+
+        self.lock = threading.RLock()
+        self.held = False
+        self.headers = stm.TVar(headers)
+        self.ledger = ledger
+        self.reads: list[tuple[str, bool]] = []
+
+    def chain_lock(self) -> Any:
+        import contextlib
+
+        @contextlib.contextmanager
+        def held() -> Any:
+            with self.lock:
+                self.held = True
+                try:
+                    yield
+                finally:
+                    self.held = False
+
+        return held()
+
+    def get_current_chain_with_time(self, tx: stm.Transaction) -> Any:
+        self.reads.append(("headers", self.held))
+        return tx.read(self.headers)
+
+    def get_current_ledger(self) -> Any:
+        from types import SimpleNamespace
+
+        self.reads.append(("ledger", self.held))
+        return SimpleNamespace(ledger_state=self.ledger)
+
+
+def test_the_current_selection_is_read_under_the_chain_lock() -> None:
+    """``getCurrentSelection`` (NK:310-313) reads the headers and the ledger in one ``STM``
+    transaction; here both are read under the ``cdbChain`` lock, which ``switchTo`` holds
+    across its LedgerDB publish and its ``cdbChain`` write, and the headers through the
+    transaction, so that a selection change wakes a waiting GSM.
+    """
+    from vibe.cardano.node.kernel_gsm import chain_db_current_selection
+
+    db = _FakeChainDb("headers-0", "ledger-0")
+    get = chain_db_current_selection(db)
+    assert stm.atomically(get) == ("headers-0", "ledger-0")
+    assert db.reads == [("headers", True), ("ledger", True)]
+
+
+@pytest.mark.golden
+def test_the_selection_of_the_devnet_chain_db_is_one_selection(tmp_path: Path) -> None:
+    """Over the node's ChainDB: the headers' head is the ledger's tip (NK:310-313)."""
+    from vibe.cardano.node.kernel_gsm import chain_db_current_selection
+
+    def body(_cfg: Any, chain_db: Any) -> None:
+        headers, lst = stm.atomically(chain_db_current_selection(chain_db))
+        from vibe.cardano.storage.ledger_db.ext_ledger import hard_fork_get_tip
+
+        assert headers.head_point() == hard_fork_get_tip(lst)
+        assert cardano_ledger_tip_slot(lst) == DEVNET_TIP_SLOT
+
+    with_devnet_chain_db(tmp_path, body)
+
+
+def _wait(cond: Any, timeout: float = 10.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not reached")
+        time.sleep(0.005)
+
+
+class _Gsm:
+    """The kernel's ``GsmView`` over fakes, its ``NodeKernel.GSM`` thread on a real registry.
+
+    The selection is an empty fragment at genesis; ``prefer_candidate`` says
+    whether a candidate is better; the age limit is ``After 1000`` unless
+    ``too_old``; the marker is on ``tmp_path``. The HAA variable starts
+    ``UntrustedState`` (NK:275).
+    """
+
+    def __init__(self, tmp_path: Path, sim: SimClock, *, marker: bool = False) -> None:
+        from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
+        from vibe.cardano.network.block import ORIGIN
+        from vibe.cardano.network.chainsync_client_state import (
+            new_chain_sync_client_handle_collection,
+        )
+        from vibe.cardano.network.peer_selection.governor.outbound_state import (
+            OutboundConnectionsState,
+        )
+        from vibe.cardano.node.gsm import (
+            GsmNodeKernelArgs,
+            WrapDurationUntilTooOld,
+            real_marker_file_view,
+        )
+        from vibe.cardano.node.kernel_gsm import node_gsm_view
+
+        self.sim = sim
+        self.fs = io_has_fs(MountPoint(str(tmp_path / "gsm")))
+        self.marker_view = real_marker_file_view(None, self.fs)
+        if marker:
+            self.marker_view.touch_marker_file()
+        self.hbc = new_has_been_caught_up()
+        self.args = GsmNodeKernelArgs(
+            gsm_anti_thundering_herd=random.Random(1),
+            gsm_duration_until_too_old=WrapDurationUntilTooOld(lambda _s: After(Fraction(1000))),
+            gsm_marker_file_view=self.marker_view,
+            gsm_min_caught_up_duration=DEFAULT_MAX_CAUGHT_UP_AGE,
+            gsm_has_been_caught_up=self.hbc,
+        )
+        self.var_state = stm.TVar(GsmState.CAUGHT_UP if marker else GsmState.PRE_SYNCING)
+        self.var_ocs = stm.TVar(OutboundConnectionsState.UNTRUSTED_STATE)
+        self.trusted = OutboundConnectionsState.TRUSTED_STATE_WITH_EXTERNAL_PEERS
+        self.handles = new_chain_sync_client_handle_collection()
+        self.selection = stm.TVar((AnchoredFragment.empty(ANCHOR_GENESIS), None))
+        self.events: list[Any] = []
+        self.view = node_gsm_view(
+            self.args,
+            var_gsm_state=self.var_state,
+            var_outbound_connections_state=self.var_ocs,
+            handles=self.handles,
+            get_current_selection=lambda tx: tx.read(self.selection),
+            prefer_candidate=lambda _ours, _theirs: False,
+            get_tip_slot=lambda _lst: ORIGIN,
+            clock=sim,
+        )
+
+    def fork(self, registry: Any) -> Any:
+        import threading
+
+        from vibe.cardano.node.kernel_gsm import fork_gsm
+
+        ended = threading.Event()
+        t = fork_gsm(
+            registry, self.view, self.var_state, tracer=self.events.append, clock=self.sim
+        )
+        t.add_done_callback(ended.set)
+        return ended
+
+    def state(self) -> GsmState:
+        return stm.atomically(lambda tx: tx.read(self.var_state))  # type: ignore[no-any-return]
+
+    def names(self) -> list[str]:
+        return [type(e).__name__.removeprefix("GsmEvent") for e in self.events]
+
+
+def test_closing_the_registry_interrupts_the_gsm_in_its_20_minute_stay(tmp_path: Path) -> None:
+    """``minCaughtUpDuration``'s ``threadDelay`` (GSM:310-313) is interruptible, as GHC's is.
+
+    The HAA holds and one idle peer's candidate is not better, so the GSM goes
+    ``PreSyncing`` -> ``Syncing`` -> ``CaughtUp`` (writing ``CaughtUp``, then
+    touching the marker, GSM:305-309) and sleeps its 20 min on the
+    deterministic clock, which never moves here. Closing the registry (the
+    node's shutdown) cancels the ``NodeKernel.GSM`` thread there, well within
+    the registry's cancel grace (``THREAD_CANCEL_GRACE_S``).
+    """
+    import time
+
+    from vibe.cardano.network.chainsync_client_state import initial_chain_sync_state
+    from vibe.core.resource_registry import THREAD_CANCEL_GRACE_S, with_registry
+
+    with SimClock() as sim:
+        g = _Gsm(tmp_path, sim)
+        idle = dataclasses.replace(initial_chain_sync_state(), cs_idling=True)
+        h = _handle([], "peer", state=idle)
+        stm.atomically(lambda tx: g.handles.cschc_add_handle(tx, "peer", h))
+        stm.atomically(lambda tx: tx.write(g.var_ocs, g.trusted))
+        with with_registry() as reg:
+            ended = g.fork(reg)
+            _wait(lambda: g.state() is GsmState.CAUGHT_UP and g.marker_view.has_marker_file())
+            _wait(lambda: sim.next_timer_ns() == 1200 * _NS)  # the 20 min stay is armed
+            assert g.names() == ["InitializedInPreSyncing", "PreSyncingToSyncing", "EnterCaughtUp"]
+            assert not ended.is_set()
+            t0 = time.monotonic()
+        assert ended.wait(THREAD_CANCEL_GRACE_S)
+        assert time.monotonic() - t0 < THREAD_CANCEL_GRACE_S
+        assert stm.atomically(lambda tx: has_been_caught_up(tx, g.hbc)) is True
+
+
+def test_without_an_haa_writer_the_gsm_stays_in_pre_syncing(tmp_path: Path) -> None:
+    """Nothing writes ``varOutboundConnectionsState`` until M7.7.17b: it stays ``UntrustedState``
+    (NK:275), ``isHaaSatisfied`` is false (NK:324-330), and ``enterPreSyncing`` waits
+    (GSM:281-288): only ``GsmEventInitializedInPreSyncing`` is traced, however long the
+    node runs. Once the variable says ``TrustedStateWithExternalPeers`` the GSM moves on to
+    ``Syncing``, which is what M7.7.17b's writer will make happen.
+    """
+    from vibe.core.resource_registry import with_registry
+
+    with SimClock() as sim:
+        g = _Gsm(tmp_path, sim)
+        with with_registry() as reg:
+            g.fork(reg)
+            _wait(lambda: g.names() == ["InitializedInPreSyncing"])
+            sim.advance(10 * 3600)
+            import time
+
+            time.sleep(0.05)
+            assert g.state() is GsmState.PRE_SYNCING
+            assert g.names() == ["InitializedInPreSyncing"]
+            stm.atomically(lambda tx: tx.write(g.var_ocs, g.trusted))
+            _wait(lambda: g.state() is GsmState.SYNCING)
+            assert g.names() == ["InitializedInPreSyncing", "PreSyncingToSyncing"]
+
+
+def test_a_missing_marker_removed_on_leaving_caught_up_fails_the_gsm_thread(
+    tmp_path: Path,
+) -> None:
+    """``removeMarkerFile`` of a missing marker throws (GSM:517-519), and the GSM thread is linked:
+    the failure reaches the registry's owner, as it ends a Haskell node (NK:332).
+    """
+    from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
+
+    with SimClock() as sim:
+        g = _Gsm(tmp_path, sim, marker=True)
+        g.marker_view.remove_marker_file()  # enterCaughtUp assumes a marker (GSM:163-173)
+        with pytest.raises(ExceptionInLinkedThread) as info, with_registry() as reg:
+            g.fork(reg)
+            _wait(lambda: sim.next_timer_ns() is not None)  # blockWhileCaughtUp's timeout
+            sim.advance(1000 + 300)
+            _wait(lambda: False, timeout=5.0)
+    assert info.value.label == "NodeKernel.GSM"
+    assert type(info.value.exception).__name__ == "FsError"
+    assert g.names() == ["InitializedInCaughtUp"]
+    assert g.state() is GsmState.CAUGHT_UP  # removeMarkerFile before writeGsmState (GSM:275-276)

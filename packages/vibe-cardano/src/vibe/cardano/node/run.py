@@ -1395,8 +1395,11 @@ def _start_node_threads(
     In ``initNodeKernel``'s order: the kernel's block-fetch state
     (``initInternalState``, NodeKernel.hs:463-532:
     :func:`~vibe.cardano.node.kernel_fetch.init_cardano_block_fetch_kernel`),
-    the mempool, the block-fetch decision loop on a linked thread of the
-    registry (forked by ``initNodeKernel``, NodeKernel.hs:229-381), then the
+    the mempool, the GSM on the registry's linked thread ``NodeKernel.GSM``
+    (NodeKernel.hs:277-334,
+    :func:`~vibe.cardano.node.kernel_gsm.start_cardano_gsm`), the block-fetch
+    decision loop on a linked thread of the registry (forked by
+    ``initNodeKernel``, NodeKernel.hs:229-381), then the
     diffusion layer's threads with the N2N initiator apps (``mkApps``,
     ``Ouroboros/Consensus/Network/NodeToNode.hs:759-797``, given the N2N
     apps' generator of ``runWith``, Node.hs:481, :661-664): ``vibe-receive`` dials
@@ -1441,6 +1444,7 @@ def _start_node_threads(
         init_cardano_block_fetch_kernel,
         start_block_fetch_logic,
     )
+    from .kernel_gsm import start_cardano_gsm
     from .n2n_apps import mk_initiator_apps, node_tx_submission_reader
 
     btime = _start_blockchain_time(config, chain_db, threads)
@@ -1505,6 +1509,10 @@ def _start_node_threads(
         tracer=_trace_mempool,
     )
 
+    # forkLinkedThread registry "NodeKernel.GSM" (NodeKernel.hs:277-334), after
+    # initInternalState (the kernel, the mempool) and before the block-fetch
+    # logic and the diffusion layer, as initNodeKernel forks it.
+    start_cardano_gsm(threads.registry, kernel, gsm_args, top_level_config.block)
     start_block_fetch_logic(
         threads.registry,
         kernel,

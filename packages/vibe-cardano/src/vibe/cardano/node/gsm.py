@@ -17,6 +17,7 @@ Haskell (GSM.hs)                        here
 ``gsmStateToLedgerJudgement`` (:211-215) :func:`gsm_state_to_ledger_judgement`
 ``realGsmEntryPoints`` (:231-437)       :func:`real_gsm_entry_points`
 ``TraceGsmEvent`` (:439-456)            :class:`GsmEventInitializedInCaughtUp` ...
+``LogFormatting (Tip blk)``             :func:`tip_for_machine`
 ``WrapDurationUntilTooOld`` (:462-464)  :class:`WrapDurationUntilTooOld`
 ``realDurationUntilTooOld`` (:467-502)  :func:`real_duration_until_too_old`
 ``MarkerFileView`` (:514-524)           :class:`MarkerFileView`
@@ -73,7 +74,7 @@ from vibe.cardano.consensus.blockchain_time import RelativeTime, SystemStart
 from vibe.cardano.consensus.hardfork.history.caching import run_with_cached_summary
 from vibe.cardano.consensus.hardfork.history.qry import PastHorizonException, slot_to_wallclock
 from vibe.cardano.consensus.hardfork.history.summary import Summary
-from vibe.cardano.network.block import Origin, WithOrigin
+from vibe.cardano.network.block import Origin, Tip, WithOrigin
 from vibe.cardano.network.blockfetch.consensus_interface import LedgerStateJudgement
 from vibe.cardano.storage.fs.api import (
     AllowExisting,
@@ -126,6 +127,7 @@ __all__ = [
     "real_gsm_entry_points",
     "real_marker_file_view",
     "record_gsm_state",
+    "tip_for_machine",
 ]
 
 
@@ -421,6 +423,30 @@ def gsm_event_for_machine(
         out["currentSelection"] = selection_for_machine(ev.selection)
         out["age"] = str(ev.age)
     return out
+
+
+def tip_for_machine(tip: Tip) -> dict[str, Any]:
+    """A ``Tip``'s machine-readable fields, the node's selection in a GSM event.
+
+    ``TipGenesis`` is ``{"kind": "TipGenesis"}``; ``Tip slot hash blockNo`` is
+    ``kind``, ``tipSlotNo``, ``tipHash`` (``renderHeaderHash``, the lower-case
+    hex of the raw hash) and ``tipBlockNo``. The kernel traces its selection
+    as a ``Tip`` (``castTip . either AF.anchorToTip tipFromHeader . AF.head .
+    fst``, ``NodeKernel.hs:279-282``), so this is what
+    :func:`gsm_event_for_machine` takes as ``selection_for_machine`` in the
+    node.
+
+    Haskell: ``forMachine`` of ``instance LogFormatting (Tip blk)``
+    (``Tracing/Consensus.hs:2336-2350``).
+    """
+    if isinstance(tip.point, Origin):
+        return {"kind": "TipGenesis"}
+    return {
+        "kind": "Tip",
+        "tipSlotNo": tip.point.slot,
+        "tipHash": bytes(tip.point.hash).hex(),
+        "tipBlockNo": tip.block_number,
+    }
 
 
 def gsm_event_metric(ev: TraceGsmEvent) -> int:
