@@ -1,0 +1,65 @@
+{
+ "case": "dup_header_repeat",
+ "end": "2027-01-01T06:06:03.144Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "UnexpectedBlockNo"
+  ],
+  "pending": "M7.7.13",
+  "phases": 1,
+  "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "stage": "header",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_block_no": 5,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1900-1933 checkValid; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderStateHistory.hs:227-247 validateHeader; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:377-380 validateEnvelope",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": null,
+  "needles": {
+   "UnexpectedBlockNo": 3
+  },
+  "other_drops": 1,
+  "phase": 0,
+  "tip": {
+   "block": 5,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+   "slot": 73,
+   "slotInEpoch": 73,
+   "slotsToEpochEnd": 427,
+   "syncProgress": "0.20"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": true,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "UnexpectedBlockNo",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_name": "pool[5] #5",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with UnexpectedBlockNo; tip stays at 3a6dc33394385a97",
+ "start": "2027-01-01T06:05:56.846Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "blocks 0-5, then block 5's header again"
+}

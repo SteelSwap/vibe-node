@@ -1,0 +1,75 @@
+{
+ "case": "far_future_header",
+ "end": "2027-01-01T06:14:12.019Z",
+ "expect": {
+  "disconnect": "FarFutureHeaderException",
+  "needles": [
+   "FarFutureHeaderException"
+  ],
+  "pending": "M7.7.13",
+  "phases": 1,
+  "served_tip": "ad3a9fa654a6e06050b4a3a3f10adfeb67a28b97684d6037e0392ebf53444c71",
+  "stage": "header",
+  "tip": "c9d19edf94bf6e7efc6ffd0a1108b26c0360a02d8ce6305682e00a63cdadcbcc",
+  "tip_block_no": 18,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-805",
+  "VNODE-574"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/InFutureCheck.hs:115,168 FarFutureHeaderException, 206-207 defaultClockSkew; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1781 InFutureHeaderExceedsClockSkew",
+ "module": "M7.3.8i",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 20,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": {
+   "fetched_before_onset_s": null,
+   "hash": "ad3a9fa654a6e06050b4a3a3f10adfeb67a28b97684d6037e0392ebf53444c71",
+   "lead_s": 4.998379468917847,
+   "onset": 1798784053.1,
+   "parent": "c9d19edf94bf6e7efc6ffd0a1108b26c0360a02d8ce6305682e00a63cdadcbcc",
+   "slot": 461,
+   "target": 19
+  },
+  "needles": {
+   "FarFutureHeaderException": 3
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 18,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "c9d19edf94bf6e7efc6ffd0a1108b26c0360a02d8ce6305682e00a63cdadcbcc",
+   "slot": 387,
+   "slotInEpoch": 387,
+   "slotsToEpochEnd": 113,
+   "syncProgress": "100.00"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "FarFutureHeaderException",
+  "tip": "c9d19edf94bf6e7efc6ffd0a1108b26c0360a02d8ce6305682e00a63cdadcbcc",
+  "tip_name": "pool[18] #18",
+  "tip_role": "parent",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with FarFutureHeaderException and dropped the connection; tip stays at c9d19edf94bf6e7e",
+ "start": "2027-01-01T06:13:37.318Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "a forged block's header 5 s before its slot's onset (past the 2 s clock skew, inside the time horizon): the victim drops the connection"
+}

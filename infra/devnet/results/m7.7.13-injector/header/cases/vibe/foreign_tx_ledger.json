@@ -1,0 +1,60 @@
+{
+ "case": "foreign_tx_ledger",
+ "end": "2027-01-01T06:11:44.735Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "LedgersFailure"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "22c50fee370254a5ae33257d328485c042fa7ffc79462a1962880292282fcc3a",
+  "stage": "ledger",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Bbody.hs bbodyTransition (LEDGERS)",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "LedgersFailure": 1
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "InvalidBlock: ExtValidationErrorLedger('ExtValidationErrorLedger HardForkLedgerErrorFromEra(\"HardForkLedgerErrorFromEra CONWAY: BlockTransitionError(failures=(LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=ExtraRedeemers(purposes=((0, 0), (0, 1)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=PPViewHashesDontMatch(mismatch=Mismatch(supplied=ScriptDataHash(hex=\\'1719391b9e85e723d4cef6a9bc6b620522a64f04972ce63200997ee01d2dcf5e\\'), expected=ScriptDataHash(hex=\\'109dd17996eb90b33329f556f43b04122443c7ae15b1782bd44646f7db8c3838\\')))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=ValueNotConservedUTxO(supplied=MaryValue(coin=0, multi_asset={}), expected=MaryValue(coin=615138958, multi_asset={b\\'\\\\\\\\xe7W\\\\\\\\x13\\\\\\\\r\\\\\\\\xf6E\\\\\\\\xe0\\\\\\\\xafo\\\\\\\\x94(\\\\\\\\xf5\\\\\\\\x1fi\\\\\\\\x0f\\\\\\\\x9d`<\\\\\\\\xec\\\\\\\\xd7\\\\\\\\xe3\\\\\\\\x9fxD|\\\\\\\\x1a\\\\\\\\xf5x\\': {b\\'\\': 1}, b\\'\\\\\\\\xc2\\\\\\\\xeb\\\\\\\\xb8\\\\\\\\xdb\\\\\\\\x08Q\\\\\\\\xd4\\\\\\\\xec\\\\\\\\x1b\\\\\\\\x83gS\\\\\\\\xba\\\\\\\\xf0\\\\\\\\x04\\\\\\\\xd5{~)\\\\\\\\xf3\\\\\\\\x00\\\\\\\\x920@\\\\\\\\xcc%\\\\\\\\xf9\\\\\\\\xc1\\': {b\\'\\': 1}, b\\'\\\\\\\\x91\\\\\\\\x9dL,\\\\\\\\x94U\\\\\\\\x01b\\\\\\\\x894\\\\\\\\x1b\\\\\\\\x1a\\\\\\\\x14\\\\\\\\xde\\\\\\\\xdfiv\\\\\\\\x87\\\\\\\\xaf1u\\\\\\\\x11p\\\\\\\\xd5j1Fn\\': {b\\'tSUNDAE\\': 1500000003}, b\\'\\\\\\\\xe9\\\\\\\\x08M\\\\\\\\x8d4\\\\\\\\x05\\\\\\\\x81@\\\\\\\\x1fH\\\\\\\\xdd\\\\\\\\x1c\\\\\\\\xeb\\\\\\\\x8f\\\\\\\\x88\\\\\\\\xb7\\\\\\\\x8c3\\\\\\\\x12\\\\\\\\x01d\\\\\\\\xb7\\\\\\\\xdb=FZJ\\\\\\\\x07\\': {b\\'\\': 1}})))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=BadInputsUTxO(ins=frozenset({TransactionInput(0b646c938f0bef63b0ba427c2806096056c222f267746d5719b4c8da5f30a4dd#1), TransactionInput(2de6b148775c9cdb80df1f50972e852003fa537a8345fb548123cc22d00e5efb#0), TransactionInput(00886afeb13b7943fa6702cacec83409dd288f261ded328fb0cbcf81062a5c78#12), TransactionInput(09f12f9f7518862789045dc2dbd51434d79085093ddde0f9412309d59466890c#4), TransactionInput(e1d69ced45b1998deb9542fd92f4b724eeb5634a5d28a383e8c6ba5af0a824f1#0), TransactionInput(2de6b148775c9cdb80df1f50972e852003fa537a8345fb548123cc22d00e5efb#1)})))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=NoCollateralInputs())))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=IncorrectTotalCollateralField(balance=DeltaCoin(delta=-601138958), declared=Coin(un_coin=5000000)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=InsufficientCollateral(balance=DeltaCoin(delta=-601138958), required=Coin(un_coin=773330)))))), LedgersFailure(failure=LedgerFailure(failure=ConwayUtxowFailure(failure=UtxoFailure(failure=OutsideValidityIntervalUTxO(validity_interval=ValidityInterval(invalid_before=131241582, invalid_hereafter=131241882), slot=73)))))))\")')",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with LedgersFailure; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:11:36.124Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "the body of a preview block with a transaction, the header re-signed to name its hash and size: the transaction spends inputs the devnet never had"
+}

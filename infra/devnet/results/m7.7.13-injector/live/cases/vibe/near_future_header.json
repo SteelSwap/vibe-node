@@ -1,0 +1,66 @@
+{
+ "case": "near_future_header",
+ "end": "2027-01-01T06:16:27.289Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": "M7.7.13",
+  "phases": 1,
+  "served_tip": "0c575b5ac88251cae9448b84eceef3ead545738c001c542fa2094368027f8875",
+  "stage": "",
+  "tip": "0c575b5ac88251cae9448b84eceef3ead545738c001c542fa2094368027f8875",
+  "tip_block_no": 101,
+  "verdict": "accept",
+  "wait": true
+ },
+ "findings": [
+  "VNODE-805",
+  "VNODE-574"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/InFutureCheck.hs handleHeaderArrival (waits for the onset), 206-207 defaultClockSkew",
+ "module": "M7.3.8i",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 102,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": {
+   "fetched_before_onset_s": -0.009774208068847656,
+   "hash": "0c575b5ac88251cae9448b84eceef3ead545738c001c542fa2094368027f8875",
+   "lead_s": 0.9953982830047607,
+   "onset": 1798784183.6,
+   "parent": "b18e4fe159dc3e5fe706b95912d82977fbfe6751da40d50699498d258f8200e7",
+   "slot": 1766,
+   "target": 101
+  },
+  "needles": {},
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 101,
+   "hash": "0c575b5ac88251cae9448b84eceef3ead545738c001c542fa2094368027f8875",
+   "slot": 1766
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": false,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "0c575b5ac88251cae9448b84eceef3ead545738c001c542fa2094368027f8875",
+  "tip_name": "pool[101] #101",
+  "tip_role": "target",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip 0c575b5ac88251ca with no rejection logged",
+ "start": "2027-01-01T06:15:35.575Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "a forged block's header 1 s before its slot's onset (inside the 2 s clock skew): the victim adopts it, but does not fetch it before the onset"
+}

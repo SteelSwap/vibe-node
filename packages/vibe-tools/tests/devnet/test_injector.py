@@ -1670,6 +1670,29 @@ def test_the_judge_cli_reads_pending_from_the_case_file(tmp_path: Path) -> None:
     assert doc["counts"]["expected-pending"] == 0 and doc["counts"]["fail"] == 5
 
 
+ACCEPTANCE = ROOT / "infra/devnet/results/m7.7.13-injector"
+
+
+@pytest.mark.parametrize(("step", "n"), [("header", 39), ("live", 2)])
+def test_the_m7713_acceptance_record_rejudged(tmp_path: Path, step: str, n: int) -> None:
+    """M7.7.13's acceptance (``batteries/injector-m7713.toml``, vibe at main
+    7a31ed75): the recorded ``result.json`` files under the current judge,
+    ``--landed M7.7.13 --after-c2``, are every case a pass, as the run's own
+    summary says. The header step is every case of the case file.
+    """
+    frozen = ACCEPTANCE / step
+    for p in sorted((frozen / "cases").glob("*/*.json")):
+        d = tmp_path / p.parent.name / "cases" / p.stem
+        d.mkdir(parents=True)
+        (d / "result.json").write_bytes(p.read_bytes())
+    names = list(json.loads((frozen / "summary.json").read_text())["detail"])
+    if step == "header":
+        assert set(names) == set(_pending())
+    code, doc = I.judge(tmp_path, names, ["haskell", "vibe"], False, ["M7.7.13"], _pending())
+    assert code == 0
+    assert doc["counts"] == {s: (n if s == "pass" else 0) for s in I.STATUSES}
+
+
 @pytest.mark.parametrize("bad", ["m7.7.13", "M7.7.13,", "7.7.13", "M7.7.13 M7.7.14", ""])
 def test_the_judge_refuses_a_misspelt_landed_module(tmp_path: Path, bad: str) -> None:
     """A ``--landed`` value that is no module ID would match no case's

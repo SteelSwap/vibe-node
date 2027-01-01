@@ -1,0 +1,12 @@
+{
+ "far_future_header": {
+  "end": "2027-01-01T06:15:35.574Z",
+  "start": "2027-01-01T06:13:37.318Z",
+  "verdict": "pass"
+ },
+ "near_future_header": {
+  "end": "2027-01-01T06:16:27.289Z",
+  "start": "2027-01-01T06:14:12.019Z",
+  "verdict": "pass"
+ }
+}

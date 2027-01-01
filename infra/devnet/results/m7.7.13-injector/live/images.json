@@ -1,0 +1,4 @@
+[
+ {"image": "vibe-devnet-init:11.2.4", "id": "sha256:8d32a661825c9345da9778652f0b967a9ee31d845fa79b5511513bbc6886b436", "revision": "7a31ed759e3c6b0e70b9a386f22f40267b3b120a"}
+, {"image": "vibe-devnet-vibe-node:local", "id": "sha256:bd5d4b5d55f66dde9bbb14378f1abb681e10afa6d2366eff84def02329ded769", "revision": "7a31ed759e3c6b0e70b9a386f22f40267b3b120a"}
+]

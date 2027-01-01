@@ -1,0 +1,61 @@
+{
+ "case": "fork_switch_depth3",
+ "end": "2027-01-01T06:05:44.278Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": null,
+  "phases": 2,
+  "served_tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+  "stage": "",
+  "tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+  "tip_block_no": 6,
+  "verdict": "accept",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:618-632 chainSelectionForBlock (a longer chain is preferred)",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 10,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": null,
+  "needles": {},
+  "other_drops": 0,
+  "phase": 1,
+  "tip": {
+   "block": 6,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+   "slot": 95,
+   "slotInEpoch": 95,
+   "slotsToEpochEnd": 405,
+   "syncProgress": "0.20"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "4f2f0dcd10fce710c4ff8c9e8c8f103a1c71f628267277e7b82e5e4a6b0e4832",
+  "tip_name": "pool[9] #6",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip 4f2f0dcd10fce710 with no rejection logged",
+ "start": "2027-01-01T06:05:38.000Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "blocks 0-5 adopted, then a fork after block 2 one block longer (3'-6'): the victim rolls back 3 blocks and switches"
+}

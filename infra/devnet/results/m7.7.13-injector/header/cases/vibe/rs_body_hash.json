@@ -1,0 +1,63 @@
+{
+ "case": "rs_body_hash",
+ "end": "2027-01-01T06:08:44.640Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "BlockFetchProtocolFailureInvalidBody"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "b36423a100b9982d446a1c5163b71c274f7ba3745e50ac15b3f3aa5aa0f6c2ed",
+  "stage": "fetch",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-646"
+ ],
+ "haskell": "ouroboros-network/lib/Ouroboros/Network/BlockFetch/Client.hs:52-57 BlockFetchProtocolFailure",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "BlockFetchProtocolFailureInvalidBody": 1
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "BlockFetchProtocolFailureInvalidBody",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with BlockFetchProtocolFailureInvalidBody; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:08:34.959Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "body hash with its last bit flipped"
+}

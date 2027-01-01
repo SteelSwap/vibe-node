@@ -1,0 +1,62 @@
+{
+ "case": "tie_same_slot_higher_issue_no",
+ "end": "2027-01-01T06:07:00.560Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": null,
+  "phases": 2,
+  "served_tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+  "stage": "",
+  "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+  "tip_block_no": 5,
+  "verdict": "accept",
+  "wait": null
+ },
+ "findings": [
+  "CPH-3",
+  "VNODE-554"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((True, LT, _, _): HigherOCert)",
+ "module": "M7.3.5",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 7,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": null,
+  "needles": {},
+  "other_drops": 0,
+  "phase": 1,
+  "tip": {
+   "block": 5,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+   "slot": 73,
+   "slotInEpoch": 73,
+   "slotsToEpochEnd": 427,
+   "syncProgress": "0.20"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "9315fcf0e7bb8a0f3c9fc5fe4f22d3e0b7392391909375a95f699d141c8fd218",
+  "tip_name": "pool[6] #5",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip 9315fcf0e7bb8a0f with no rejection logged",
+ "start": "2027-01-01T06:06:54.331Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "blocks 0-5, then blocks 0-4 and block 5 with its opcert issue number + 1: the same issuer and slot, the higher issue number wins; the victim switches"
+}
