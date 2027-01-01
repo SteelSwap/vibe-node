@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from vibe.cardano.consensus.miniprotocol.blockfetch.client_interface import (
@@ -68,7 +68,9 @@ from vibe.cardano.network.chainsync_client_state import (
 )
 from vibe.cardano.network.connection_id import peer_hash_with_salt
 from vibe.cardano.network.keepalive_registry import KeepAliveRegistry, new_keep_alive_registry
-from vibe.core.stm import Transaction, atomically
+from vibe.core.stm import Transaction, TVar, atomically
+
+from .gsm import GsmNodeKernelArgs, GsmState
 
 __all__ = [
     "BLOCK_FETCH_LOGIC_THREAD",
@@ -114,6 +116,11 @@ class BlockFetchKernel:
             :class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`
             in the node); no default.
         get_diffusion_pipelining_support: ``getDiffusionPipeliningSupport``.
+        var_gsm_state: ``varGsmState`` of ``InternalState`` (NK:458): the
+            GSM's state, a :class:`~vibe.core.stm.TVar` of
+            :class:`~vibe.cardano.node.gsm.GsmState`, set up by
+            :func:`~vibe.cardano.node.kernel_gsm.init_gsm_state`
+            (NK:488-496).
     """
 
     get_chain_db: Any
@@ -126,6 +133,12 @@ class BlockFetchKernel:
     get_diffusion_pipelining_support: DiffusionPipeliningSupport = (
         DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON
     )
+    var_gsm_state: TVar = field(default_factory=lambda: TVar(GsmState.PRE_SYNCING))
+
+    def get_gsm_state(self, tx: Transaction) -> GsmState:
+        """``getGsmState = readTVar varGsmState`` (NK:401)."""
+        state: GsmState = tx.read(self.var_gsm_state)
+        return state
 
 
 def init_block_fetch_kernel(
@@ -148,10 +161,17 @@ def init_block_fetch_kernel(
     block_fetch_chain_db_view: BlockFetchChainDbView | None = None,
     header_matches_block: Callable[[Any, Any], bool] | None = None,
     get_header: Callable[[Any], Any] | None = None,
+    gsm_args: GsmNodeKernelArgs | None = None,
+    get_current_ledger_state: Callable[[], Any] | None = None,
+    get_tip_slot: Callable[[Any], Any] | None = None,
 ) -> BlockFetchKernel:
-    """The block-fetch part of ``initInternalState``.
+    """The block-fetch part of ``initInternalState``, with the GSM's state before it.
 
-    In Haskell's order: ``newChainSyncClientHandleCollection``,
+    In Haskell's order: ``varGsmState`` (NK:488-496,
+    :func:`~vibe.cardano.node.kernel_gsm.init_gsm_state` of ``gsm_args``
+    over ``get_current_ledger_state``, ``ledgerState <$>
+    ChainDB.getCurrentLedger chainDB``, and the ledger's ``get_tip_slot``),
+    ``newChainSyncClientHandleCollection``,
     ``newFetchClientRegistry``, ``newKeepAliveRegistry``, ``readFetchMode =
     readFetchModeDefault consensusMode btime (getCurrentChain chainDB)
     getUseBootstrapPeers (gsmStateToLedgerJudgement <$> readTVar
@@ -167,8 +187,19 @@ def init_block_fetch_kernel(
     ``defaultChainDbView chainDB`` (tests). The other keywords are the class
     dictionaries :func:`mk_block_fetch_consensus_interface` takes.
 
+    Without ``gsm_args`` (kernels built by tests, with no GSM) the state is
+    ``PreSyncing`` and nothing is recorded.
+
     Haskell: ``initInternalState`` (NK:463-532).
     """
+    if gsm_args is None:
+        var_gsm_state = TVar(GsmState.PRE_SYNCING)
+    else:
+        from .kernel_gsm import init_gsm_state
+
+        if get_current_ledger_state is None or get_tip_slot is None:
+            raise ValueError("the GSM's initial state needs the current ledger and its tip slot")
+        var_gsm_state = init_gsm_state(gsm_args, get_current_ledger_state, get_tip_slot)
     var_chain_sync_handles = new_chain_sync_client_handle_collection()
     fetch_client_registry = new_fetch_client_registry()
     keep_alive_registry = new_keep_alive_registry()
@@ -209,6 +240,7 @@ def init_block_fetch_kernel(
         security_param=security_param,
         header_checks=header_checks,
         get_diffusion_pipelining_support=pipelining,
+        var_gsm_state=var_gsm_state,
     )
 
 
@@ -278,6 +310,7 @@ def init_cardano_block_fetch_kernel(
     system_start: Any,
     system_time: Any,
     get_current_slot: Callable[[Transaction], int | None],
+    gsm_args: GsmNodeKernelArgs | None = None,
 ) -> BlockFetchKernel:
     """The node's :class:`BlockFetchKernel` for ``CardanoBlock`` over its ChainDB.
 
@@ -304,7 +337,11 @@ def init_cardano_block_fetch_kernel(
     * ``get_header``: ``getHeader`` of ``GetHeader (HardForkBlock xs)``
       (:func:`vibe.cardano.consensus.hardfork.cardano.chain_sel.get_header`,
       Byron blocks included);
-    * ``disconnect``: the default ``mkPunishThisThread``.
+    * ``disconnect``: the default ``mkPunishThisThread``;
+    * the GSM's initial state (NK:488-496): ``gsm_args``
+      (:func:`~vibe.cardano.node.kernel_gsm.node_gsm_kernel_args`) over the
+      ChainDB's current ledger state and the hard fork ``getTipSlot``
+      (:func:`~vibe.cardano.node.kernel_gsm.cardano_ledger_tip_slot`).
 
     ``system_start`` is ``getSystemStart (configBlock cfg)``; ``system_time``
     the node's ``SystemTime`` (``defaultSystemTime systemStart``, the one its
@@ -322,6 +359,8 @@ def init_cardano_block_fetch_kernel(
     from vibe.cardano.storage.chain_db.invalid_block_punishment import (
         mk_for_diffusion_pipelining,
     )
+
+    from .kernel_gsm import cardano_ledger_tip_slot
 
     bcfg = top_level_config.block
     return init_block_fetch_kernel(
@@ -347,6 +386,9 @@ def init_cardano_block_fetch_kernel(
             pipelining=DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON,
         ),
         get_header=chain_sel.get_header,
+        gsm_args=gsm_args,
+        get_current_ledger_state=lambda: chain_db.get_current_ledger().ledger_state,
+        get_tip_slot=cardano_ledger_tip_slot,
     )
 
 

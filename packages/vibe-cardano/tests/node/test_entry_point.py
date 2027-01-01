@@ -210,6 +210,9 @@ def test_the_configured_mempool_settings_reach_the_node_mempool(
         return SimpleNamespace()
 
     monkeypatch.setattr(kf, "init_cardano_block_fetch_kernel", fake_kernel)
+    # The GSM's arguments read the ChainDB's current ledger (Node.hs:565-574, M7.3.19c).
+    gsm_args = SimpleNamespace()
+    monkeypatch.setattr(run_module, "_node_gsm_kernel_args", lambda *_a, **_kw: gsm_args)
     monkeypatch.setattr(kf, "start_block_fetch_logic", lambda *_a, **_kw: None)
     monkeypatch.setattr(apps_module, "mk_initiator_apps", lambda *_a, **_kw: None)
     forked: list[str] = []
@@ -234,6 +237,7 @@ def test_the_configured_mempool_settings_reach_the_node_mempool(
     assert kernel_kw["system_start"] == run_module._system_start(
         config, config.protocol_info.pinfo_config
     )
+    assert kernel_kw["gsm_args"] is gsm_args
 
 
 def test_the_kernel_reads_current_slot_unknown_as_none() -> None:
