@@ -1,0 +1,173 @@
+# The C2 rehearsal battery (M7.0.6c, Plane VNODE-778): the devnet checks the
+# milestones table holds for C2 whose drivers exist, on one devnet in one long
+# devnet-run slot, at the m7.int.c2 commit. Run (the steps take about 16 h:
+# 3 h scenarios, 4 h kill cycles, 3 h and 6 h power loss; their timeouts add
+# up to 20 h):
+#
+#   infra/devnet/devnet-run --purpose "C2 rehearsal battery" --duration 20h \
+#       -- infra/devnet/scripts/battery.sh infra/devnet/batteries/c2.toml
+#   # check the manifest and print the plan, without docker:
+#   CHECK_ONLY=1 infra/devnet/scripts/battery.sh infra/devnet/batteries/c2.toml
+#
+# Order: vibe-relay must first sync from the Haskell nodes (vibe-follows), the
+# network warms up, the transaction load runs before the node-to-client steps
+# other lanes supply, the seed-7 scenarios run on their
+# own sub-project devnets, and the destructive kill and power-loss steps run
+# LAST (killcycle.sh rebuilds images, removes the service it drove and leaves
+# its volume to the next wipe). Reading the results:
+#   tx-load              each Haskell node takes every payment of its own
+#                        chain into its mempool (MsgAcceptTx over
+#                        node-to-client): no rejects, no errors. Rejects a
+#                        fork causes are "orphaned", shown, not held against
+#                        it. Block inclusion is not checked: "confirmed" in
+#                        the summary is information
+#   scenarios-seed-7     all six m7.0.12 scenarios, control then vibe (rows
+#                        665 and 681); relay-bridge needs M7.7.12c in the build
+#   kill-218-rerun       #218's seed again with the M7.2.6c parent_of checker:
+#                        pass means report ok AND unlinked = 0 in every cycle,
+#                        not #218's exact counts (its MIN_S/MAX_S were never
+#                        recorded, so the kill points do not replay; row 686)
+#   power-loss-control   the Haskell control (haskell-relay); a vibe result
+#   power-loss-vibe      counts only when the control passed every cycle
+#                        (rows 498, 499, 593, 681, 694). Read vibe's exit
+#                        codes per cut from cycles.jsonl (row 593): killcycle
+#                        accepts a self-exit in power-loss mode
+#
+# The power-loss steps need the chaos override's services and volumes
+# (haskell-relay, its volume), so the pinned compose files include it. No step
+# brings vibe-relay up from these files: vibe_follows.sh builds and starts it
+# from the base file alone and removes it at its end, killcycle_step.sh drops
+# the override in process-kill mode and adds it back only in power-loss mode, and
+# [battery].up and build stay at their defaults (both Haskell nodes; building
+# vibe-relay from the chaos file needs the base vibe image first, which
+# killcycle builds itself).
+#
+# init_args: a ledger snapshot every 100 slots (10 s), written at once, no rate
+# limit, so the power-loss lane's ledger-snapshot cuts can fire (row 500;
+# init_env.py --ledgerdb-snapshots). The default policy writes one at the
+# earliest 5 minutes after it is due, which a 10-60 s cycle never sees. The
+# battery's env only: script_step.sh does not pass it to the seed-7 scenarios'
+# own devnets, which keep the default policy the m7.0.12 runs had.
+#
+# Halt risk: with vibe not forging, two thirds of the stake forges, and at
+# f = 0.05, k = 5 a 300-slot gap halts the chain for good: about 4% an hour,
+# so a full 16 h run halts with a probability near one half, and stop_on_stall
+# then voids every later step. The profile is the one every earlier devnet
+# result used; changing it (a larger f or slot length) is the session's call
+# and changes `requires` below.
+
+[battery]
+name = "c2"
+compose_files = ["infra/devnet/docker-compose.yml", "infra/devnet/chaos/docker-compose.chaos.yml"]
+requires = { profile = "conway", f = 0.05, slot_length = 0.1, epoch_length = 500, genesis_protocol_version = "10.0" }
+init_args = ["--ledgerdb-snapshots", "100,0"]
+
+[[step]]
+# vibe-node syncs from the Haskell nodes: vibe-relay (the base file's, built and
+# started by the step, removed at its end) must reach a Haskell node's tip at
+# block >= 20 within 900 s, and fails at once on a block it cannot decode. The
+# first step, so no later result is read without it.
+name = "vibe-follows"
+run = "infra/devnet/scripts/battery_steps/vibe_follows.sh"
+args = ["20", "900"]
+kind = "destructive"
+timeout_s = 2400
+needs_services = ["haskell-node-1", "haskell-node-2"]
+wipe_volumes = ["relay"]
+
+[[step]]
+name = "chain-at-20"
+run = "infra/devnet/scripts/battery_steps/chain_agree.sh"
+args = ["20"]
+kind = "passive"
+timeout_s = 900
+needs_services = ["haskell-node-1", "haskell-node-2"]
+needles = ["Exception"]
+needle_services = ["haskell-node-1", "haskell-node-2"]
+
+# Two payment chains (node 1 from utxo1, node 2 from utxo2), 2 a second in all,
+# for 10 minutes; every one must be accepted into the node's mempool (orphaned
+# rejects aside).
+[[step]]
+name = "tx-load"
+run = "infra/devnet/scripts/battery_steps/tx_load.sh"
+kind = "state-changing"
+timeout_s = 1200
+needs_services = ["haskell-node-1", "haskell-node-2"]
+env = { TX_LOAD_NODES = "haskell-node-1,haskell-node-2", TX_LOAD_RATE = "2", TX_LOAD_DURATION = "600" }
+needles = ["Exception"]
+needle_services = ["haskell-node-1", "haskell-node-2"]
+
+# ---- steps other lanes supply (placeholders, not active) --------------------
+# A step may not run beside a state-changing one (a group is passive and
+# read-only only), so a node-to-client step that needs a non-empty mempool
+# drives its own load (tx_load.py) or follows tx-load closely.
+#
+# Owner: the coordinator, M7.8.9. Submit to vibe over node-to-client
+# LocalTxSubmission (vibe-relay's socket, the short-signature probe included)
+# and check the payment reaches a Haskell block (rows 604, 657, 1063, 1074,
+# 1091, 1096).
+# [[step]]
+# name = "submit-to-vibe"
+# run = "infra/devnet/scripts/battery_steps/<the coordinator's driver>"
+# kind = "state-changing"
+#
+# Owner: the coordinator. The crafted header and block injector: mutated,
+# re-signed devnet blocks served over node-to-node to haskell-subject and
+# vibe-relay, the verdicts compared (rows 725, 726, 733, 938, 1030, 1031).
+# [[step]]
+# name = "inject-blocks"
+# run = "infra/devnet/scripts/battery_steps/<the coordinator's driver>"
+# kind = "state-changing"
+
+# The six m7.0.12 scenarios, seed 7, each on its own fresh sub-project devnet
+# (control first, then vibe); the battery's own nodes only share the host.
+# Their devnets get scenario.sh's own create-env parameters, not init_args
+# (script_step.sh drops DEVNET_INIT_ARGS unless SCRIPT_INIT_ARGS is set).
+[[step]]
+name = "scenarios-seed-7"
+run = "infra/devnet/scripts/battery_steps/script_step.sh"
+args = ["scenario.sh", "--all", "--seed", "7"]
+kind = "state-changing"
+timeout_s = 10800
+env = { REPORT_PREFIX = "SCENARIO-REPORT " }
+
+# Owner: S6. The fork switch after a restart: vibe killed during a partition,
+# restarted, required to switch onto the winning fork with the Haskell nodes'
+# nonces (RUN-M1; rows 686 and 709). It goes before the kill steps below.
+# [[step]]
+# name = "fork-switch-after-restart"
+# run = "infra/devnet/scripts/battery_steps/<S6's driver>"
+# kind = "destructive"
+
+# ---- destructive steps, last ------------------------------------------------
+
+# M7.2.6 kill cycles, #218's seed, checked by the M7.2.6c parent_of checker.
+[[step]]
+name = "kill-218-rerun"
+run = "infra/devnet/scripts/battery_steps/killcycle_step.sh"
+kind = "destructive"
+timeout_s = 18000
+needs_services = ["haskell-node-1", "haskell-node-2"]
+wipe_volumes = ["relay"]
+env = { SERVICE = "vibe-relay", SEED = "2117046936", CYCLES = "100", MAX_UNLINKED = "0" }
+
+# M7.0.14 run A again (seed 1414, 50 cycles): the Haskell control first, on a
+# fresh LazyFS volume.
+[[step]]
+name = "power-loss-control"
+run = "infra/devnet/scripts/battery_steps/killcycle_step.sh"
+kind = "destructive"
+timeout_s = 14400
+needs_services = ["haskell-node-1", "haskell-node-2"]
+wipe_volumes = ["haskell-relay"]
+env = { MODE = "power-loss", SERVICE = "haskell-relay", SEED = "1414", CYCLES = "50" }
+
+[[step]]
+name = "power-loss-vibe"
+run = "infra/devnet/scripts/battery_steps/killcycle_step.sh"
+kind = "destructive"
+timeout_s = 25200
+needs_services = ["haskell-node-1", "haskell-node-2"]
+wipe_volumes = ["relay"]
+env = { MODE = "power-loss", SERVICE = "vibe-relay", SEED = "1414", CYCLES = "50", RESTART_TIMEOUT_S = "300", FINAL_TIMEOUT_S = "300" }

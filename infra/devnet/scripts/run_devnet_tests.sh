@@ -24,6 +24,10 @@
 # devnet-tests image does not hold (it copies tests/, not infra/), and drives
 # nothing on this devnet, so it is left out as well; it runs with the default
 # test paths everywhere else.
+# test_forge_kes_period_live.py (M7.8.15a) is left out for the same reason
+# until a driver runs it: it reads the logs of a dedicated run with a short
+# slotsPerKESPeriod (VIBE_DEVNET_KES_*), which no script makes yet (the lane
+# devnet-checks row of milestones.md).
 set -euo pipefail
 : "${PROJECT:?run through infra/devnet/devnet-run}"
 export DEVNET_INIT_ARGS="${DEVNET_INIT_ARGS:---active-slots-coeff 0.2}"
@@ -59,5 +63,6 @@ echo "tip block $block; $samples query samples in the dump volume"
 "${C[@]}" --profile tests run --rm devnet-tests tests/integration/devnet \
     --ignore=tests/integration/devnet/test_leader_f_one_live.py \
     --ignore=tests/integration/devnet/test_power_loss.py \
+    --ignore=tests/integration/devnet/test_forge_kes_period_live.py \
     --ignore=tests/integration/devnet/test_chain_order_devnet.py -p no:cacheprovider -ra --require-oracles "$@" \
     | tee "$DEVNET_LOG_DIR/$PROJECT.pytest.txt"

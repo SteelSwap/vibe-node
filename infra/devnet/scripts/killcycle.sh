@@ -95,6 +95,15 @@
 #   POLL_S=2                  tip poll interval
 #   DRY_RUN=1                 print the parameters, the schedule and the
 #                             commands, run nothing (no docker)
+#   KILLCYCLE_COMPOSE_FILE    the compose files, ':'-separated as in
+#                             COMPOSE_FILE (unset: infra/devnet/docker-compose.yml
+#                             alone). The battery step battery_steps/killcycle_step.sh
+#                             sets it to the battery's pinned set, so the
+#                             service is created with the battery's overrides.
+#                             The chaos override is taken out of the list and,
+#                             in power-loss mode only, added back last, so a
+#                             process-kill run never gets the LazyFS vibe-relay
+#                             and the base image build (C0) never sees it.
 #
 # Output, under $DEVNET_LOG_DIR/$PROJECT.killcycle/:
 #   cycles.jsonl   one line per cycle: cycle, sleep_s, kill_at (UTC), the vibe
@@ -195,12 +204,24 @@ fi
 # The profile is named, not left to compose enabling it for a service named on
 # the command line; profiles only add services, so "up --no-deps" of the
 # Haskell nodes still starts only them.
-C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT" --profile vibe-relay)
-# C0: the base file alone, which builds the vibe-node image the chaos vibe
+F=(-f infra/devnet/docker-compose.yml)
+if [ -n "${KILLCYCLE_COMPOSE_FILE:-}" ]; then
+    F=()
+    IFS=: read -r -a kc_files <<<"$KILLCYCLE_COMPOSE_FILE"
+    for f in "${kc_files[@]}"; do
+        case "$f" in
+            "" | */chaos/docker-compose.chaos.yml | chaos/docker-compose.chaos.yml) ;;
+            *) F+=(-f "$f") ;;
+        esac
+    done
+    [ "${#F[@]}" -gt 0 ] || { echo "killcycle: KILLCYCLE_COMPOSE_FILE names no base compose file" >&2; exit 2; }
+fi
+C=(docker compose "${F[@]}" -p "$PROJECT" --profile vibe-relay)
+# C0: the base files alone, which build the vibe-node image the chaos vibe
 # image is built FROM (power-loss).
 C0=("${C[@]}")
 if [ "$MODE" = power-loss ]; then
-    C=(docker compose -f infra/devnet/docker-compose.yml -f infra/devnet/chaos/docker-compose.chaos.yml
+    C=(docker compose "${F[@]}" -f infra/devnet/chaos/docker-compose.chaos.yml
         -p "$PROJECT" --profile vibe-relay --profile chaos)
     OUT="$DEVNET_LOG_DIR/$PROJECT.powerloss-$SERVICE"
 else
@@ -289,12 +310,15 @@ if [ "$DRY_RUN" = 1 ]; then
             fi
             echo "+ docker kill --signal=KILL <$SERVICE container>"
             echo "+ docker logs --since <start> <$SERVICE container> | LazyFS lines > $OUT/checks/cycle-$(printf '%03d' "$i").lazyfs.log"
+            echo "+ the tip at the kill: the one its adoption trace ends on (the probe if the run traced none)"
             if [ -n "$CHECK" ]; then
                 echo "+ KC_CYCLE=$i KC_NAME=$PROJECT-killcheck-$i ... bash -c $(printf '%q' "$CHECK")"
             else
                 echo "+ ${CK[*]}"
             fi
             echo "+ docker start <$SERVICE container>; poll probe_tip.py until past max(pre-cut tip, restored tip) or at a Haskell tip (<= ${RESTART_TIMEOUT_S}s); require LastShutdownUnclean in its log"
+            echo "+ docker logs --since <restart> <$SERVICE container> | the first OpenedDB line > $OUT/checks/cycle-$(printf '%03d' "$i").opened.log"
+            [ "$IS_VIBE" = 1 ] || echo "+ docker compose logs haskell-node-1 haskell-node-2 | adoption lines > $OUT/chain.log"
             continue
         fi
         echo "cycle $i sleep ${SLEEPS[$((i - 1))]}"
@@ -341,8 +365,13 @@ start_vibe() {  # (re)start vibe; LAST_START is the --since bound of its log.
     LAST_START="$(now_s)"
     docker start "$CID" >/dev/null
 }
-run_log() {  # vibe's adoption lines since its last start
-    docker logs --since "$LAST_START" "$CID" 2>&1 | grep -F 'TraceAddBlockEvent.' || true
+# The node's adoption lines since its last start: vibe's
+# TraceAddBlockEvent.* and, for the Haskell control, its ChainDB adoptions
+# (their newtip and newSuffixSelectView.blockNo number the tip it reopens
+# with; vibe.tools.oracle.chaos.haskell_block_numbers).
+ADOPTION_LINES='TraceAddBlockEvent\.|"ns":"ChainDB\.AddBlockEvent\.(AddedToCurrentChain|SwitchedToAFork)"'
+run_log() {
+    docker logs --since "$LAST_START" "$CID" 2>&1 | grep -E "$ADOPTION_LINES" || true
 }
 
 write_report() {  # report.json from cycles.jsonl and final.json; extra args: more --param
@@ -509,7 +538,7 @@ LAZYFS_LINES='^\[[0-9-]+ [0-9:.]+\] \[console\]|^lazyfs-(run|ctl):'
 # container (and LazyFS, if it still runs, with its un-fsynced pages).
 power_loss_cycle() {
     local i="$1" sleep_s class cut running=0 kill_at t_cut op rgx deadline exit_code
-    local tip_before check_out rc=0 bar resync_s unclean=0 tag
+    local tip_before tip_at_kill check_out rc=0 bar resync_s unclean=0 tag
     sleep_s="${SLEEPS[$((i - 1))]}" class="${CLASSES[$((i - 1))]}"
     tag="$(printf '%03d' "$i")"
     sleep "$sleep_s"
@@ -555,8 +584,17 @@ power_loss_cycle() {
         >"$OUT/checks/cycle-$tag.lazyfs.log" || true
     run_log >"$OUT/ended-run.log"
     cat "$OUT/ended-run.log" >>"$OUT/adoptions.log"
+    # The tip at the cut (VNODE-806): the one the adoption trace ends on at the
+    # kill, so blocks adopted while an armed fault waited to fire count. The
+    # probe above was taken before arming; it stands in for a run that traced
+    # no adoption (chaos.py cycle, behind_from).
+    if [ "$IS_VIBE" = 1 ]; then
+        tip_at_kill="$("${KC[@]}" log-tip --events "$OUT/adoptions.log")"
+    else
+        tip_at_kill="$("${CH[@]}" haskell-log-tip --lines "$OUT/ended-run.log")"
+    fi
     if [ "$tip_before" = null ] && [ "$IS_VIBE" = 1 ]; then
-        tip_before="$("${KC[@]}" log-tip --events "$OUT/adoptions.log")"
+        tip_before="$tip_at_kill"
     fi
 
     check_out="$OUT/checks/cycle-$tag.json"
@@ -576,13 +614,27 @@ power_loss_cycle() {
     # TraceLastShutdownUnclean (Recovery.hs:82; ChainDB.LastShutdownUnclean in
     # its log), vibe's "TraceLastShutdownUnclean" (node/recovery.py).
     log_has "$LAST_START" 'LastShutdownUnclean' && unclean=1
+    # The chain a Haskell node reopened with: its first OpenedDB, traced once
+    # initialChainSelection has run (ChainDB/Impl.hs:192, 311). vibe's comes
+    # from the killcheck's open of the cut volume (restored_tip).
+    docker logs --since "$LAST_START" "$CID" 2>&1 \
+        | grep -F '"ns":"ChainDB.OpenEvent.OpenedDB"' >"$OUT/checks/cycle-$tag.opened.log" || true
+    # The Haskell producers' adoption lines number that tip when the node's
+    # own lines do not: catching up, it names only each batch's last block.
+    : >"$OUT/chain.log"
+    if [ "$IS_VIBE" = 0 ]; then
+        "${C[@]}" logs --no-log-prefix haskell-node-1 haskell-node-2 2>&1 \
+            | grep -E "$ADOPTION_LINES" >"$OUT/chain.log" || true
+    fi
 
     "${CH[@]}" cycle --cycle "$i" --sleep "$sleep_s" --cut-class "$class" --cut "$cut" \
         --kill-at "$kill_at" --exit-code "$exit_code" --running-at-cut "$running" \
-        --tip-before "$tip_before" --resync-bar "$bar" \
+        --tip-before "$tip_before" --tip-at-kill "$tip_at_kill" --resync-bar "$bar" \
         --lazyfs-log "$OUT/checks/cycle-$tag.lazyfs.log" \
         --check "$check_out" --check-rc "$rc" --unclean-traced "$unclean" \
-        --resync-s "$resync_s" --resync "$OUT/resync.json" >>"$OUT/cycles.jsonl"
+        --resync-s "$resync_s" --resync "$OUT/resync.json" \
+        --opened "$OUT/checks/cycle-$tag.opened.log" --adoptions "$OUT/adoptions.log" \
+        --chain-lines "$OUT/chain.log" >>"$OUT/cycles.jsonl"
     cp "$OUT/resync.json" "$OUT/run-start.json"
     echo "killcycle: cycle $i/$CYCLES slept ${sleep_s}s, class $class, cut $cut, exit $exit_code, check rc $rc, unclean traced $unclean, resync ${resync_s}s"
 }
