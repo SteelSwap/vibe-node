@@ -14,11 +14,14 @@ in :mod:`vibe.cardano.consensus.hardfork.combinator.ledger`
 Every era's ``HeaderHash`` is the same 32-byte hash, so ``OneEraHash``
 (``toShortRawHash``) is the era's hash bytes unchanged. Per era, the
 Shelley-based eras use the class defaults of ``BasicEnvelopeValidation``
-(Shelley/Ledger/Ledger.hs:742-744); Byron's ``TipInfoIsEBB`` instance is
-DEFER-LOW (raises :class:`ByronBlockNotSupported`), and Dijkstra raises
-``UnsupportedEra`` (the 11.2.4 repair target stops there). A Byron header's
-``HasHeader``, ``GetPrevHash`` and ``headerIsEBB`` answer (M7.7.9c): they are
-Byron's own (:class:`vibe.cardano.consensus.byron.serialisation.ByronHeader`).
+(Shelley/Ledger/Ledger.hs:742-744); Byron's ``BasicEnvelopeValidation``
+over ``TipInfoIsEBB`` is DEFER-LOW (raises :class:`ByronBlockNotSupported`),
+and Dijkstra raises ``UnsupportedEra`` (the 11.2.4 repair target stops there).
+A Byron header's ``HasHeader``, ``GetPrevHash``, ``headerIsEBB`` (M7.7.9c) and
+``getTipInfo`` (``TipInfoIsEBB``, M7.7.13) answer: they are Byron's own
+(:class:`vibe.cardano.consensus.byron.serialisation.ByronHeader`), so a Byron
+header after a tip of a later era reaches the ``succ`` checks and the
+wrong-era check as in Haskell.
 
 Implementation module (plan module 3.8a, ``m7.3.8a-header-validation``).
 """
@@ -83,9 +86,14 @@ class OneEraTipInfo:
     def tip_info_hash(self) -> bytes:
         """``hcollapse . hcmap (K . OneEraHash . toShortRawHash . tipInfoHash)``.
 
+        Byron's tip info is a ``TipInfoIsEBB`` (``tipInfoHash _ (TipInfoIsEBB h _)
+        = h``, Byron/Ledger/HeaderValidation.hs:31); the Shelley-based eras' is the
+        hash itself.
+
         Haskell: ``tipInfoHash`` of ``HasAnnTip (HardForkBlock xs)`` (Block.hs:195-210).
         """
-        _era_basic_envelope(self.era_index)
+        if era_of_index(self.era_index) == CardanoEra.BYRON:
+            return self.tip_info.tip_info_hash()  # type: ignore[no-any-return]
         return bytes(self.tip_info)
 
 

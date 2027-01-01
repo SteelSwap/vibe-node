@@ -299,3 +299,124 @@ def test_a_write_skips_a_waiter_whose_loop_has_closed() -> None:
         assert db.get_tip_point() == pt(blocks[-1])
         assert env._waiters == []
         runner.cancel_thread()
+
+
+def _read_ledger_state_mid_switch(monkeypatch: pytest.MonkeyPatch, *, locked: bool) -> list[Any]:
+    """Run the chain-sync client's ``readLedgerState`` on another thread while ``switchTo``
+    is between its LedgerDB publish and its ``cdbChain`` write (in ``check_internal_chain``).
+
+    Our chain is g0-b1 and the client's intersection is b1; the switch is to g0-c1-c2. The
+    first, lock-free read sees the old chain and the new LedgerDB, which no longer has b1.
+    Returns ``[result]`` or ``[exception]``.
+    """
+    import asyncio
+
+    from vibe.cardano.network.chainsync_client import (
+        KnownIntersectionState,
+        NoLongerIntersects,
+        StillIntersects,
+    )
+    from vibe.cardano.network.chainsync_header_checks import ChainSyncHeaderChecks
+    from vibe.cardano.storage.chain_db import chain_sel_types as cst
+    from vibe.cardano.testing.chain_db_test_block import TestBody, mk_next_block
+
+    g0, b1 = chain(2)
+    c1 = mk_next_block(g0, g0.header.slot + 2, TestBody(1, True))
+    c2 = mk_next_block(c1, c1.header.slot + 1, TestBody(0, True))
+    out: list[Any] = []
+    with with_registry() as reg:
+        db, internal = open_internal(mk_args(reg, Fs(), []))
+        runner = run_runner(reg, internal)
+        add_all(db, [g0, b1, c1])
+        our_frag = db.get_current_chain()
+        assert our_frag.head_point() == pt(b1)
+        kis = KnownIntersectionState(
+            most_recent_intersection=pt(b1),
+            our_frag=our_frag,
+            their_frag=None,  # type: ignore[arg-type]
+            their_header_state_history=None,  # type: ignore[arg-type]
+            k_best_block_no=0,
+        )
+
+        def intersects(k: KnownIntersectionState) -> Any:
+            """``intersectsWithCurrentChain`` (C:944-993) for this chain: b1 is gone after the switch."""
+            frag = db.get_current_chain()
+            if frag.head_point() == k.our_frag.head_point():
+                return StillIntersects(None, k)
+            return NoLongerIntersects()
+
+        first_read = threading.Event()
+
+        def past_ledger(point: Any) -> Any:
+            ext = db.get_past_ledger(point)
+            first_read.set()
+            return ext
+
+        checks = ChainSyncHeaderChecks(
+            in_future_check=None,
+            ledger_config=None,
+            ledger_view_forecast_at=lambda _c, _s: None,
+            validate_header=lambda *_a: None,
+            get_past_ledger=past_ledger,
+            get_is_invalid_block=lambda: None,
+            prefer_theirs=lambda _o, _t: True,
+            wait_our_chain_moved=lambda _h: pytest.fail("no wait"),  # type: ignore[arg-type,return-value]
+            pipelining=None,
+            **({"chain_lock": db.chain_lock} if locked else {}),
+        )
+
+        def reader() -> None:
+            try:
+                out.append(asyncio.run(checks._read_ledger_state(kis, lambda st: st, intersects)))
+            except Exception as e:  # noqa: BLE001 - the verdict under test
+                out.append(e)
+
+        real = cst.check_internal_chain
+        armed = [True]
+        t = threading.Thread(target=reader)
+
+        def hooked(ic: Any) -> Any:
+            if armed and armed.pop():
+                t.start()
+                assert first_read.wait(10)
+                if locked:
+                    # The re-read now waits on the cdbChain lock this thread holds.
+                    time.sleep(0.2)
+                else:
+                    # A re-read that takes no lock finishes inside the window.
+                    t.join(10)
+                    assert not t.is_alive()
+            return real(ic)
+
+        monkeypatch.setattr(cst, "check_internal_chain", hooked)
+        add_all(db, [c2])
+        t.join(10)
+        assert db.get_tip_point() == pt(c2)
+        runner.cancel_thread()
+    return out
+
+
+def test_read_ledger_state_mid_switch_rereads_one_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``readLedgerState`` reads ``intersectsWithCurrentChain`` and ``getPastLedger`` in one
+    ``atomically`` (Client.hs:1800-1825), and ``switchTo`` writes ``cdbChain`` and commits the
+    LedgerDB in one (ChainSel.hs:907-935), so a switch never shows Haskell's client the old
+    chain with the new ledger. Here the re-read under the ``cdbChain`` lock waits out the
+    switch and sees the new chain: ``NoLongerIntersects``, not the ``error``.
+    """
+    from vibe.cardano.network.chainsync_client import NoLongerIntersects
+
+    [result] = _read_ledger_state_mid_switch(monkeypatch, locked=True)
+    assert isinstance(result, NoLongerIntersects), result
+
+
+def test_read_ledger_state_mid_switch_without_the_lock_is_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The window is real: re-read without the lock, the client still sees the old chain
+    and no ledger, and raises "intersection not within last k blocks" where Haskell's
+    single transaction cannot.
+    """
+    [result] = _read_ledger_state_mid_switch(monkeypatch, locked=False)
+    assert isinstance(result, RuntimeError) and "within last k" in str(result), result

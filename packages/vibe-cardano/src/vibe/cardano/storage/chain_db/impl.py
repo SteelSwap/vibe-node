@@ -474,6 +474,20 @@ class ChainDbRecord:
         """vibe-only: ``getCurrentChain`` and ``getHeaderStateHistory`` of one selection (``findIntersection``'s ``atomically``)."""
         return get_env(self.handle, Query.get_current_chain_and_header_state_history)
 
+    def chain_lock(self) -> Any:
+        """vibe-only: the ``cdbChain`` lock (``FollowerEnv.lock``), a re-entrant lock.
+
+        ``switchTo`` publishes the LedgerDB and writes ``cdbChain`` inside it
+        (:func:`~vibe.cardano.storage.chain_db.chain_sel.switch_to`), so
+        :meth:`get_current_chain` and :meth:`get_past_ledger` read under it see
+        one selection, as one ``atomically`` would. The chain-sync client's
+        ``readLedgerState`` re-reads under it
+        (:class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`);
+        Haskell reads both in one STM transaction
+        (``MiniProtocol/ChainSync/Client.hs:1800-1825``).
+        """
+        return get_env(self.handle, lambda e: e.cdb_chain.lock)
+
     def alloc_in_registry_read_only_forker_at_point(self, target: Any, registry: Any) -> Any:
         """``getEnv2 h Query.allocInRegistryReadOnlyForkerAtPoint``."""
         return get_env(

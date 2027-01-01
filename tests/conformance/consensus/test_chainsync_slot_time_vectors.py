@@ -1,11 +1,16 @@
 """The chain-sync client's slot time of a header is Haskell's ``slotToWallclock`` (m7.7.12d, NET-7).
 
-:class:`~vibe.cardano.network.chainsync_slot_time.SlotTimeHeaderChecks`
-reads the ledger state at the intersection (``getPastLedger
-mostRecentIntersection``) and computes ``mkHeaderWithTime``
-(ouroboros-consensus 88ae3dbc, ``HeaderValidation.hs:649-668``): the slot's
-onset in that state's ``hardForkSummary``. Checked against the 3.17a frozen
-Haskell data (``test_hard_fork_time_vectors.py`` describes both sets):
+:class:`~vibe.cardano.network.chainsync_header_checks.ChainSyncHeaderChecks`
+(M7.7.13; m7.7.12d's ``SlotTimeHeaderChecks`` before it) reads the ledger state at
+the intersection (``getPastLedger mostRecentIntersection``) and, in
+``checkArrivalTime`` (ouroboros-consensus 88ae3dbc, ``ChainSync/Client.hs:1765-1786``),
+``judgeHeaderArrival`` of ``realHeaderInFutureCheck`` (``InFutureCheck.hs:134-176``):
+the slot's onset in that state's ``hardForkSummary``, which ``handleHeaderArrival``
+returns as the header's slot time. The clock here is far past every onset, so no
+header is in the future (the in-future cases are in
+``packages/vibe-cardano/tests/network/test_chainsync_header_checks.py``). Checked
+against the 3.17a frozen Haskell data (``test_hard_fork_time_vectors.py`` describes
+both sets):
 
 * the 300 generator summaries with Haskell's ``slotToWallclock`` answers,
   with ``hardForkSummary`` stood in by "the ledger state *is* the summary";
@@ -31,7 +36,6 @@ import pytest
 from consensus.hfc_history_vectors import CASES, DEVNET_ROWS, devnet
 
 from vibe.cardano.consensus.blockchain_time import RelativeTime
-from vibe.cardano.consensus.hardfork.combinator import ledger as hfc_ledger
 from vibe.cardano.consensus.hardfork.history import (
     PastHorizonException,
     run_query,
@@ -44,10 +48,11 @@ from vibe.cardano.network.chainsync_client import (
     NoLongerIntersects,
     StillIntersects,
 )
-from vibe.cardano.network.chainsync_slot_time import (
-    SlotTimeHeaderChecks,
-    cardano_slot_time_header_checks,
+from vibe.cardano.network.chainsync_header_checks import (
+    ChainSyncHeaderChecks,
+    cardano_chain_sync_header_checks,
 )
+from vibe.cardano.testing.fakes.clock import FakeClock
 from vibe.tools.testing.lazy_jsonl import RowRef
 
 pytestmark = [pytest.mark.conformance, pytest.mark.golden]
@@ -73,7 +78,64 @@ def row(request: pytest.FixtureRequest) -> dict[str, Any]:
 
 
 def _hdr(slot: int) -> Any:
-    return SimpleNamespace(get_header_fields=lambda: SimpleNamespace(slot=slot))
+    return SimpleNamespace(
+        get_header_fields=lambda: SimpleNamespace(slot=slot, hash=slot.to_bytes(32, "big"))
+    )
+
+
+#: A clock far past every slot onset of the vectors: no header is in the future.
+LATE = RelativeTime(Fraction(10**15))
+
+
+def _no_forecast(_cfg: Any, _st: Any) -> Any:
+    """A ledger view of ``()`` at every slot: these tests are about the slot time."""
+    return SimpleNamespace(forecast_for=lambda _slot: None)
+
+
+def _checks(
+    past_ledger: Any,
+    summary_of: Any,
+    *,
+    prefer_theirs: Any = None,
+    wait_our_chain_moved: Any = None,
+    ledger_config: Any = None,
+) -> ChainSyncHeaderChecks:
+    """The node's checks with ``hardForkSummary`` given and a clock past every onset."""
+    from vibe.cardano.consensus.in_future_check import (
+        DEFAULT_CLOCK_SKEW,
+        real_header_in_future_check,
+    )
+
+    async def no_wait(_head: Any) -> None:
+        pytest.fail("no wait expected")
+
+    return ChainSyncHeaderChecks(
+        in_future_check=real_header_in_future_check(
+            DEFAULT_CLOCK_SKEW, FakeClock(LATE), hard_fork_summary=summary_of
+        ),
+        ledger_config=ledger_config,
+        ledger_view_forecast_at=_no_forecast,
+        validate_header=lambda *_a: pytest.fail("not validated here"),
+        get_past_ledger=past_ledger,
+        get_is_invalid_block=lambda: pytest.fail("not checked here"),
+        prefer_theirs=prefer_theirs or (lambda _o, _t: pytest.fail("not past the horizon")),
+        wait_our_chain_moved=wait_our_chain_moved or no_wait,
+        pipelining=None,
+    )
+
+
+def _summary_is_the_state(_cfg: Any, st: Any) -> Any:
+    """``hardForkSummary`` stood in by "the ledger state *is* the summary"."""
+    return st
+
+
+def _no_trace(_ev: object) -> None:
+    pass
+
+
+async def _check_time(checks: ChainSyncHeaderChecks, kis: Any, slot: int, intersects: Any) -> Any:
+    arrival = await checks.record_header_arrival(_hdr(slot))
+    return await checks.check_time(kis, arrival, slot, intersects, _no_trace)
 
 
 def _kis(point: Any = INTERSECTION) -> KnownIntersectionState:
@@ -90,9 +152,8 @@ def _still(kis: KnownIntersectionState) -> StillIntersects[Any]:
     return StillIntersects(None, kis)
 
 
-async def _slot_time(checks: SlotTimeHeaderChecks, slot: int) -> Any:
-    hdr = _hdr(slot)
-    r = await checks.check_time(_kis(), checks.record_header_arrival(hdr), slot, _still)
+async def _slot_time(checks: ChainSyncHeaderChecks, slot: int) -> Any:
+    r = await _check_time(checks, _kis(), slot, _still)
     assert isinstance(r, StillIntersects)
     ledger_view, slot_time = r.value
     assert ledger_view is None
@@ -106,13 +167,10 @@ def test_vector_counts() -> None:
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: f"seed{c['seed']}", indirect=True)
-async def test_slot_time_is_haskells_slot_to_wallclock(
-    case: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_slot_time_is_haskells_slot_to_wallclock(case: dict[str, Any]) -> None:
     """Every exported slot's time is Haskell's onset, read at the intersection's state."""
-    from vibe.cardano.consensus.header_validation import mk_header_with_time
+    from vibe.cardano.network.chainsync_client import CandidateTooSparse
 
-    monkeypatch.setattr(hfc_ledger, "hard_fork_summary", lambda _cfg, st: st)
     summary = sm.decode_summary(bytes.fromhex(case["summary"]), case["n_eras"])
     asked: list[Any] = []
 
@@ -120,16 +178,18 @@ async def test_slot_time_is_haskells_slot_to_wallclock(
         asked.append(point)
         return SimpleNamespace(ledger_state=summary)
 
-    checks = SlotTimeHeaderChecks(
-        past_ledger, lambda ext, hdr: mk_header_with_time(None, ext.ledger_state, hdr)
-    )
+    sparse = _checks(past_ledger, _summary_is_the_state, prefer_theirs=lambda _o, _t: False)
+
+    checks = _checks(past_ledger, _summary_is_the_state)
     past = 0
     for row in case["slots"]:
         slot, wallclock = row[0], row[3]
         if wallclock is None:
+            # judgeHeaderArrival's PastHorizon is Nothing: checkPreferTheirsOverOurs (here a
+            # candidate ours beats) disconnects with CandidateTooSparse (C:1781-1786, 1840-1862).
             past += 1
-            with pytest.raises(PastHorizonException):
-                await _slot_time(checks, slot)
+            with pytest.raises(CandidateTooSparse):
+                await _check_time(sparse, _kis_frags(INTERSECTION), slot, _still)
             continue
         assert await _slot_time(checks, slot) == RelativeTime(Fraction(wallclock[1][0], PS)), slot
     assert asked and all(p == INTERSECTION for p in asked)
@@ -139,8 +199,16 @@ async def test_slot_time_is_haskells_slot_to_wallclock(
 @pytest.mark.parametrize("row", DEVNET_ROWS, ids=lambda r: r["name"], indirect=True)
 async def test_slot_time_from_devnet_ledger_state(row: dict[str, Any], tmp_path: Path) -> None:
     """The Cardano checks over vibe's decoded devnet state give the onsets of Haskell's summary."""
+    from vibe.cardano.network.chainsync_client import CandidateTooSparse
+
     cfg, st, haskell = devnet(row, tmp_path)
-    checks = cardano_slot_time_header_checks(lambda _p: SimpleNamespace(ledger_state=st), cfg)
+
+    def past_ledger(_p: Any) -> Any:
+        return SimpleNamespace(ledger_state=st)
+
+    # The node's hardForkSummary: the hard fork block's (the default).
+    checks = _checks(past_ledger, None, ledger_config=cfg)
+    sparse = _checks(past_ledger, None, ledger_config=cfg, prefer_theirs=lambda _o, _t: False)
     end = haskell.eras[-1].era_end
     assert end is not None
     slots = {0, 1, 3, 29, end.bound_slot - 1, end.bound_slot, end.bound_slot + 1}
@@ -152,17 +220,24 @@ async def test_slot_time_from_devnet_ledger_state(row: dict[str, Any], tmp_path:
             onset = run_query(slot_to_wallclock(slot), haskell)[0]
         except PastHorizonException:
             past += 1
-            with pytest.raises(PastHorizonException):
-                await _slot_time(checks, slot)
+            with pytest.raises(CandidateTooSparse):
+                await _check_time(sparse, _kis_frags(INTERSECTION), slot, _still)
             continue
         answered += 1
         assert await _slot_time(checks, slot) == onset, (row["name"], slot)
     assert answered and past  # both sides of the horizon were checked
 
 
+def _one_second_slots(_cfg: Any, _st: Any) -> Any:
+    """One unbounded era of 1 s slots: slot ``s`` starts at ``s`` seconds."""
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+
+    return sm.never_forks_summary(100, SlotLength(Fraction(1)), 10, None)
+
+
 async def test_no_ledger_at_the_intersection_is_an_error() -> None:
-    """``getPastLedger`` giving ``Nothing`` on an unchanged chain is Haskell's ``error``
-    (C:1810-1819), not a wait: the re-check gives the same ``kis`` back.
+    """``getPastLedger`` giving ``Nothing`` again in the re-read (under the ``cdbChain``
+    lock, one selection) is Haskell's ``error`` (C:1810-1819), not a wait.
     """
     calls: list[Any] = []
 
@@ -170,27 +245,28 @@ async def test_no_ledger_at_the_intersection_is_an_error() -> None:
         calls.append(k)
         return StillIntersects(None, k)
 
-    checks = SlotTimeHeaderChecks(lambda _p: None, lambda _e, _h: pytest.fail("not reached"))
+    checks = _checks(lambda _p: None, _one_second_slots)
     with pytest.raises(RuntimeError, match="intersection not within last k blocks"):
-        await checks.check_time(_kis(), _hdr(3), 3, unchanged)
+        await _check_time(checks, _kis(), 3, unchanged)
     assert len(calls) == 2  # the intersection was re-read before the error
 
 
 async def test_a_switch_between_the_reads_no_longer_intersects() -> None:
     """Our chain rolled back past the intersection between the two reads: the re-check
-    gives ``NoLongerIntersects``, what Haskell's single ``atomically`` (C:1800-1830)
+    gives ``NoLongerIntersects``, what Haskell's single ``atomically`` (C:1800-1825)
     would have seen, not the ``error``.
     """
     gone = NoLongerIntersects()
     answers: list[Any] = [_still(_kis()), gone]
-    checks = SlotTimeHeaderChecks(lambda _p: None, lambda _e, _h: pytest.fail("not reached"))
-    assert await checks.check_time(_kis(), _hdr(3), 3, lambda _k: answers.pop(0)) is gone
+    checks = _checks(lambda _p: None, _one_second_slots)
+    assert await _check_time(checks, _kis(), 3, lambda _k: answers.pop(0)) is gone
     assert answers == []
 
 
 async def test_a_switch_between_the_reads_reads_the_new_intersection() -> None:
     """The re-check moved the intersection: its ledger is read and its slot time returned."""
     moved = _kis(Point(slot=5, hash=b"\x05" * 32))
+    # checkArrivalTime's read, its re-read, then projectLedgerView's (no wait: in range).
     answers: list[Any] = [_still(_kis()), _still(moved)]
     asked: list[Any] = []
 
@@ -198,23 +274,18 @@ async def test_a_switch_between_the_reads_reads_the_new_intersection() -> None:
         asked.append(p)
         return SimpleNamespace(ledger_state=None) if p == moved.most_recent_intersection else None
 
-    checks = SlotTimeHeaderChecks(
-        past_ledger, lambda _e, h: SimpleNamespace(hwt_slot_relative_time=h)
-    )
-    hdr = _hdr(11)
-    r = await checks.check_time(_kis(), hdr, 11, lambda _k: answers.pop(0))
+    checks = _checks(past_ledger, _one_second_slots)
+    r = await _check_time(checks, _kis(), 11, lambda _k: answers.pop(0))
     assert isinstance(r, StillIntersects)
-    assert r.kis is moved and r.value == (None, hdr)
+    assert r.kis is moved and r.value == (None, RelativeTime(Fraction(11)))
     assert asked == [INTERSECTION, moved.most_recent_intersection]
 
 
 async def test_no_longer_intersecting_reads_no_ledger() -> None:
     """``NoLongerIntersects`` is returned before any ledger is read (C:1804-1805)."""
-    checks = SlotTimeHeaderChecks(
-        lambda _p: pytest.fail("no ledger read"), lambda _e, _h: pytest.fail("not reached")
-    )
+    checks = _checks(lambda _p: pytest.fail("no ledger read"), _one_second_slots)
     gone = NoLongerIntersects()
-    assert await checks.check_time(_kis(), _hdr(3), 3, lambda _k: gone) is gone
+    assert await _check_time(checks, _kis(), 3, lambda _k: gone) is gone
 
 
 async def test_the_updated_intersection_is_the_one_read() -> None:
@@ -226,18 +297,15 @@ async def test_the_updated_intersection_is_the_one_read() -> None:
         asked.append(p)
         return SimpleNamespace(ledger_state=None)
 
-    checks = SlotTimeHeaderChecks(
-        past_ledger, lambda _e, h: SimpleNamespace(hwt_slot_relative_time=h)
-    )
-    hdr = _hdr(11)
-    r = await checks.check_time(_kis(), hdr, 11, lambda _k: StillIntersects(None, moved))
+    checks = _checks(past_ledger, _one_second_slots)
+    r = await _check_time(checks, _kis(), 11, lambda _k: StillIntersects(None, moved))
     assert isinstance(r, StillIntersects)
-    assert r.kis is moved and r.value == (None, hdr)
+    assert r.kis is moved and r.value == (None, RelativeTime(Fraction(11)))
     assert asked == [moved.most_recent_intersection]
 
 
 # ---------------------------------------------------------------------------
-# Past the horizon: checkPreferTheirsOverOurs, then retry (m7.7.12c)
+# Past the horizon: checkPreferTheirsOverOurs, then retry (m7.7.12c, M7.7.13)
 # ---------------------------------------------------------------------------
 
 _OUR_HEAD = Point(slot=7, hash=b"\x07" * 32)
@@ -259,35 +327,53 @@ def _kis_frags(point: Any, our_head: Any = _OUR_HEAD) -> KnownIntersectionState:
     )
 
 
-def _placing_up_to_the_ledger(ext: Any, hdr: Any) -> Any:
-    """``mkHeaderWithTime`` over a "ledger" that is the last slot it can place."""
-    slot = hdr.get_header_fields().slot
-    if slot > ext.ledger_state:
-        raise PastHorizonException("slotToWallclock", ())
-    return SimpleNamespace(hwt_slot_relative_time=slot)
+def _summary_up_to_the_ledger(_cfg: Any, st: Any) -> Any:
+    """A "ledger" that is the last slot it can place: 1 s slots up to it, then the horizon."""
+    from vibe.cardano.consensus.blockchain_time import SlotLength
+    from vibe.cardano.consensus.hardfork.history.summary import (
+        Bound,
+        EraParams,
+        EraSummary,
+        Summary,
+    )
+
+    params = EraParams(
+        era_epoch_size=1,
+        era_slot_length=SlotLength(Fraction(1)),
+        era_safe_zone=sm.UNSAFE_INDEFINITE_SAFE_ZONE,
+        era_genesis_win=10,
+        era_peras_round_length=None,
+    )
+    end = Bound(RelativeTime(Fraction(st + 1)), st + 1, st + 1, 0)
+    return Summary((EraSummary(sm.INIT_BOUND, end, params),))
 
 
 async def test_past_the_horizon_waits_for_our_chain_then_reads_the_new_intersection() -> None:
-    """``Nothing -> checkPreferTheirsOverOurs kis' >> retry`` (C:1823-1826): the client waits for
+    """``Nothing -> checkPreferTheirsOverOurs kis' >> retry`` (C:1820-1823): the client waits for
     our selection to move, re-runs ``intersectsWithCurrentChain``, and reads the new
     intersection's ledger, which can place the slot.
     """
     first = _kis_frags(INTERSECTION)
     moved = _kis_frags(Point(slot=40, hash=b"\x28" * 32), Point(slot=41, hash=b"\x29" * 32))
+    # checkArrivalTime's first read, its read after the wait, then projectLedgerView
+    # reads nothing more (the forecast is unbounded).
     answers = [_still(first), _still(moved)]
     horizons = {INTERSECTION: 20, moved.most_recent_intersection: 60}
     waited: list[Any] = []
     preferred: list[Any] = []
 
-    checks = SlotTimeHeaderChecks(
+    async def wait(head: Any) -> None:
+        waited.append(head)
+
+    checks = _checks(
         lambda p: SimpleNamespace(ledger_state=horizons[p]),
-        _placing_up_to_the_ledger,
+        _summary_up_to_the_ledger,
         prefer_theirs=lambda ours, theirs: preferred.append((ours, theirs)) or True,
-        wait_our_chain_moved=waited.append,
+        wait_our_chain_moved=wait,
     )
-    r = await checks.check_time(first, _hdr(50), 50, lambda _k: answers.pop(0))
+    r = await _check_time(checks, first, 50, lambda _k: answers.pop(0))
     assert isinstance(r, StillIntersects)
-    assert r.kis is moved and r.value == (None, 50)
+    assert r.kis is moved and r.value == (None, RelativeTime(Fraction(50)))
     assert waited == [_OUR_HEAD]
     assert preferred == [(first.our_frag, first.their_frag)]
 
@@ -299,14 +385,13 @@ async def test_past_the_horizon_with_a_candidate_ours_beats_is_candidate_too_spa
     from vibe.cardano.network.chainsync_client import CandidateTooSparse
 
     kis = _kis_frags(INTERSECTION)
-    checks = SlotTimeHeaderChecks(
+    checks = _checks(
         lambda _p: SimpleNamespace(ledger_state=20),
-        _placing_up_to_the_ledger,
+        _summary_up_to_the_ledger,
         prefer_theirs=lambda _o, _t: False,
-        wait_our_chain_moved=lambda _h: pytest.fail("no wait for a candidate ours beats"),
     )
     with pytest.raises(CandidateTooSparse) as info:
-        await checks.check_time(kis, _hdr(50), 50, _still)
+        await _check_time(checks, kis, 50, _still)
     assert info.value.intersection == INTERSECTION
 
 
@@ -315,26 +400,85 @@ async def test_the_wait_is_a_retry_on_get_current_chain() -> None:
     transaction: it blocks while the chain's head is the one the client saw and returns when
     another thread commits a new chain.
     """
-    import threading
-    import time
+    import asyncio
 
     from vibe.core.stm import TVar, atomically
 
     chain = TVar(SimpleNamespace(head_point=lambda: _OUR_HEAD))
-    checks = cardano_slot_time_header_checks(
-        lambda _p: None,
-        None,
-        prefer_theirs=lambda _o, _t: True,
+    checks = cardano_chain_sync_header_checks(
+        SimpleNamespace(ledger=None),
+        FakeClock(LATE),
+        get_past_ledger=lambda _p: None,
+        get_is_invalid_block=lambda: None,
         get_current_chain=lambda tx: tx.read(chain),
+        prefer_theirs=lambda _o, _t: True,
     )
-    wait = checks._wait_our_chain_moved
-    assert wait is not None
-    done = threading.Event()
-    t = threading.Thread(target=lambda: (wait(_OUR_HEAD), done.set()))
-    t.start()
-    time.sleep(0.3)
-    assert not done.is_set(), "returned while our chain's head was unchanged"
+    task = asyncio.create_task(checks._wait_our_chain_moved(_OUR_HEAD))
+    await asyncio.sleep(0.3)
+    assert not task.done(), "returned while our chain's head was unchanged"
     new_head = Point(slot=8, hash=b"\x08" * 32)
     atomically(lambda tx: tx.write(chain, SimpleNamespace(head_point=lambda: new_head)))
-    t.join(timeout=5)
-    assert done.is_set()
+    await asyncio.wait_for(task, 5)
+
+
+async def test_the_wait_reads_get_tip_point_when_given() -> None:
+    """With ``get_tip_point`` (the node passes the ChainDB's ``getTipPoint``) the wait reads
+    only the tip point in the transaction, never ``getCurrentChain``'s ``k``-header fragment,
+    and still returns when another thread commits a new head.
+    """
+    import asyncio
+
+    from vibe.core.stm import TVar, atomically
+
+    tip = TVar(_OUR_HEAD)
+    checks = cardano_chain_sync_header_checks(
+        SimpleNamespace(ledger=None),
+        FakeClock(LATE),
+        get_past_ledger=lambda _p: None,
+        get_is_invalid_block=lambda: None,
+        get_current_chain=lambda _tx: pytest.fail("the wait built the current chain"),
+        get_tip_point=lambda tx: tx.read(tip),
+        prefer_theirs=lambda _o, _t: True,
+    )
+    task = asyncio.create_task(checks._wait_our_chain_moved(_OUR_HEAD))
+    await asyncio.sleep(0.3)
+    assert not task.done(), "returned while our chain's tip was unchanged"
+    atomically(lambda tx: tx.write(tip, Point(slot=8, hash=b"\x08" * 32)))
+    await asyncio.wait_for(task, 5)
+
+
+async def test_a_cancelled_wait_ends_its_helper_transaction() -> None:
+    """The wait can be cancelled (``throwTo`` into a blocked ``retry``): its helper transaction
+    ends too, so nothing outlives the cancelled client. A later commit to the chain no longer
+    re-runs it.
+    """
+    import asyncio
+
+    from vibe.core.stm import TVar, atomically
+
+    chain = TVar(SimpleNamespace(head_point=lambda: _OUR_HEAD))
+    reads: list[int] = []
+
+    def current(tx: Any) -> Any:
+        reads.append(1)
+        return tx.read(chain)
+
+    checks = cardano_chain_sync_header_checks(
+        SimpleNamespace(ledger=None),
+        FakeClock(LATE),
+        get_past_ledger=lambda _p: None,
+        get_is_invalid_block=lambda: None,
+        get_current_chain=current,
+        prefer_theirs=lambda _o, _t: True,
+    )
+    task = asyncio.create_task(checks._wait_our_chain_moved(_OUR_HEAD))
+    await asyncio.sleep(0.2)
+    assert reads, "the transaction ran"
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.2)
+    seen = len(reads)
+    atomically(lambda tx: tx.write(chain, SimpleNamespace(head_point=lambda: _OUR_HEAD)))
+    await asyncio.sleep(0.3)
+    assert len(reads) == seen, "the cancelled wait's transaction is still retrying"
