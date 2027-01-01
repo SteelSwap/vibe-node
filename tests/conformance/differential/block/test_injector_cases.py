@@ -448,7 +448,7 @@ def test_kes_end_case_is_vibes_kes_after_end(tmp_path) -> None:
     """kes_period_past_max (M7.3.9d), built on this chain as the live step
     builds it on its 80-slot one: 500 slots a KES period and 4 evolutions put
     period 4 at slot 2000, the chain's chain_slots. vibe's port of
-    ``doValidateKESSignature`` (Praos.hs:634-674) refuses the crafted header
+    ``doValidateKESSignature`` (Praos.hs:634-671) refuses the crafted header
     with ``KESAfterEndOCERT kp c0 maxKESEvo`` = (4, 0, 4), the window check
     (Praos.hs:637) coming before the opcert and KES signatures it leaves stale.
     """

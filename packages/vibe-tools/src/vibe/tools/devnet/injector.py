@@ -773,7 +773,7 @@ def kes_after_end_case(
     its block number and previous hash follow that block, and the body stays
     its own, so ``validateEnvelope`` (HeaderValidation.hs:368-387) and the
     block-fetch body check both hold. The signatures are left stale on
-    purpose: ``doValidateKESSignature`` (Praos.hs:634-674), which
+    purpose: ``doValidateKESSignature`` (Praos.hs:634-671), which
     ``updateChainDepState`` runs before the VRF checks (Praos.hs:489-492),
     checks the period window first, ``kp < c0 + maxKESEvo`` (Praos.hs:637),
     and fails with ``KESAfterEndOCERT kp c0 maxKESEvo`` before any signature

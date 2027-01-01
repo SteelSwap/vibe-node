@@ -10,12 +10,20 @@ forges only in KES periods 0-3. The case copies the chain's last header into
 slot 80, the first slot of KES period 4. It fixes the block number and
 previous hash, keeps the body and leaves the signatures stale.
 
-The run was on the first devnet host on 2026-12-31, under the devnet lock
+The run was on the devnet host on 2026-12-31, under the devnet lock
 (`devnet-run`, long slot, no image build). It ran the step's command alone
 (`battery_steps/injector.sh` with the step's environment), not through
 `battery.sh`: a long-slot battery builds `devnet-init` and `vibe-node` first,
 and this run used only the images already on the host. Both victims are fresh,
 with the injector as their only peer.
+
+The vibe image is a scratch build, not a main commit: revision `8be551d1`
+contains the C2 train head `0b492999` and later work, most of it since merged
+to main (M7.2.8b/c's DB marker among it). The only commits in it that are not
+on main are M7.0.6c's devnet tooling (`killcheck.py`, `chaos.py` in
+vibe-tools) and scratch battery files, none of them node code. It does not
+hold M7.7.13. The results commit's message calls `8be551d1` "the C2 train
+head": it contains that head and is not it.
 
 | Directory | Injector commit | vibe victim | Judged | Result |
 |---|---|---|---|---|
@@ -51,9 +59,12 @@ acceptance run.
 The case waited for its `not_before` (a second after slot 80's onset): the
 Haskell run started 21 s before it. The chain's `systemStart` (21:21:10Z) came
 12 s after the Haskell case started (21:20:58Z), after create-env,
-db-synthesizer and `live-cases` had run. Without the wait, slot 80 would
-have gone out more than the 2 s clock skew early, and Haskell would have
-answered with `FarFutureHeaderException` instead.
+db-synthesizer and `live-cases` had run. Without the wait the victim would
+have started before the chain's `systemStart`, and every header, the honest
+prefix first, would have reached it far more than the 2 s `defaultClockSkew`
+ahead of the wall clock (InFutureCheck.hs:206-207). That is the ChainSync
+client's in-future check (`FarFutureHeaderException`), not the KES window.
+This is what the code says would happen; it was not run.
 
 Files: `summary.json` and `marks.json` are the step's judge. Re-judged with
 this commit's judge, they are the same. `cases/<victim>/kes_period_past_max.json`
