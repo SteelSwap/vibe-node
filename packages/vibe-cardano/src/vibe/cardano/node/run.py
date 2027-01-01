@@ -143,7 +143,9 @@ class NodePeerSelection:
     outbound_connections_state: Any = None
 
 
-def outbound_connections_state_hook(config: NodeConfig, var: Any) -> Callable[[Any, Any], None]:
+def mk_update_outbound_connections_state(
+    config: NodeConfig, var: Any
+) -> Callable[[Any, Any], None]:
     """The governor's ``updateWithState`` as the Cardano governor defines it (M7.7.17b).
 
     Haskell: ``cardanoPeerSelectionGovernorArgs``' ``updateWithState``
@@ -207,19 +209,24 @@ def outbound_connections_state_hook(config: NodeConfig, var: Any) -> Callable[[A
     return update_with_state
 
 
-def new_node_peer_selection(config: NodeConfig) -> NodePeerSelection:
+def new_node_peer_selection(
+    config: NodeConfig, *, var_outbound_connections_state: Any = None
+) -> NodePeerSelection:
     """The node's :class:`NodePeerSelection`: an empty known-peer set and public state,
     and the kernel's outbound-connections state, which the governor keeps (M7.7.17b).
 
     The variable starts ``UntrustedState`` (``newTVarIO UntrustedState``,
     ouroboros-consensus ``NodeKernel.hs:275``); the governor's
-    ``updateWithState`` (:func:`outbound_connections_state_hook`) writes it
+    ``updateWithState`` (:func:`mk_update_outbound_connections_state`) writes it
     after every decision. In PraosMode the topology's bootstrap setting is
     the governor's first decision (``monitorBootstrapPeersFlag``, cardano-diffusion
     ``Cardano/Network/PeerSelection/Governor/Monitor.hs:392-458``, reading
     ``readUseBootstrapPeers``, the topology's ``extraConfig``, cardano-node
     Run.hs:387); in GenesisMode that decision is skipped (Monitor.hs:427) and
     the flag stays ``DontUseBootstrapPeers``.
+
+    ``var_outbound_connections_state`` is the kernel's variable when the caller
+    owns it (the node kernel, M7.3.19c); ``None`` creates it here.
     """
     from vibe.cardano.network.inbound_governor_state import InboundDuplexPeersVar
     from vibe.cardano.network.peer_selection.governor.governor import PeerSelectionGovernor
@@ -231,12 +238,15 @@ def new_node_peer_selection(config: NodeConfig) -> NodePeerSelection:
     from vibe.core.stm import TVar
 
     inbound_peers = InboundDuplexPeersVar()
-    var_outbound_connections_state = TVar(OutboundConnectionsState.UNTRUSTED_STATE)
+    if var_outbound_connections_state is None:
+        var_outbound_connections_state = TVar(OutboundConnectionsState.UNTRUSTED_STATE)
     governor = PeerSelectionGovernor(
         peer_sharing=config.peer_sharing,
         target_number_of_known_peers=config.target_number_of_known_peers,
         inbound_peers=inbound_peers,
-        update_with_state=outbound_connections_state_hook(config, var_outbound_connections_state),
+        update_with_state=mk_update_outbound_connections_state(
+            config, var_outbound_connections_state
+        ),
     )
     if config.consensus_mode is ConsensusMode.PRAOS_MODE and config.topology is not None:
         governor.use_bootstrap_peers(config.topology.extra_config)

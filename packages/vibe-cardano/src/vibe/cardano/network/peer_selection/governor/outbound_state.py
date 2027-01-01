@@ -7,7 +7,7 @@ Haskell computes it in the Cardano peer-selection governor on every iteration
 and writes it to the node kernel's ``varOutboundConnectionsState`` when it
 changes. This module is the pure rule and the write; since M7.7.17b the
 governor stand-in runs them after every decision, in its ``updateWithState``
-hook (``vibe.cardano.node.run.outbound_connections_state_hook``), over the
+hook (``vibe.cardano.node.run.mk_update_outbound_connections_state``), over the
 sets the static connector's events keep (design page
 ``docs/development/genesis-mode.md`` §2.2).
 

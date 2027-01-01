@@ -581,9 +581,13 @@ class PeerSelectionGovernor:
         now = self._clock()
         st2 = decision(st1, now)
         self._st = st2
+        self._run_update_with_state(st2)
+
+    def _run_update_with_state(self, st: PeerSelectionState) -> None:
+        """``updateWithState`` over ``st``, in one transaction; nothing without a hook."""
         hook = self._update_with_state
         if hook is not None:
-            atomically(lambda tx: hook(tx, st2))
+            atomically(lambda tx: hook(tx, st))
 
     def step(self) -> None:
         """One loop iteration that never blocks: with nothing ready, a wakeup."""
@@ -608,6 +612,12 @@ class PeerSelectionGovernor:
                         return None
             raise _Stop
 
+        # The state over the start-up sets (no established peer) before the first
+        # wait: Haskell's governor has decisions ready as it starts, so
+        # updateWithState runs at once (GOV:618-631); here the first completion
+        # may be a while, and the rule is a function of the state, so this writes
+        # what that first run would.
+        self._run_update_with_state(self._st)
         try:
             while not shutdown.is_set():
                 self._iteration(wait)

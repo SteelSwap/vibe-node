@@ -174,6 +174,62 @@ def test_the_variable_is_written_only_when_the_state_changes() -> None:
     assert var._read()[1] == version
 
 
+def _cfg(nt: Any, consensus_mode: ConsensusMode) -> node_config.NodeConfig:
+    from vibe.cardano.node.__main__ import topology_peers
+
+    return node_config.NodeConfig(
+        network_magic=MAGIC,
+        peer_sharing=False,
+        topology=nt,
+        peers=topology_peers(nt),
+        consensus_mode=consensus_mode,
+    )
+
+
+def test_the_governor_writes_the_state_as_it_starts_before_any_event() -> None:
+    """GOV:618-631: Haskell's governor has decisions ready as it starts, so
+    ``updateWithState`` runs at once over no established peer. A GenesisMode
+    LocalRootsOnly node queues no first decision (CMO:427) and its connector
+    has not reported yet, yet the running governor writes the empty-set verdict
+    (trusted, CGT:85-92) before its first wait.
+    """
+    import threading
+    import time
+
+    ps = new_node_peer_selection(_cfg(_topology([_group([T1], trustable=True)]), GENESIS))
+    assert ps.governor._completions.empty()
+    assert ps.outbound_connections_state.value is UNTRUSTED
+    shutdown = threading.Event()
+    t = threading.Thread(target=ps.governor.run, args=(shutdown,), kwargs={"poll": 0.05})
+    t.start()
+    try:
+        deadline = time.monotonic() + 5
+        while ps.outbound_connections_state.value is UNTRUSTED and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ps.outbound_connections_state.value is TRUSTED
+        assert ps.governor._completions.empty()
+    finally:
+        shutdown.set()
+        t.join(10)
+    assert not t.is_alive()
+
+
+def test_a_variable_the_kernel_owns_is_the_one_written() -> None:
+    """The node kernel (M7.3.19c) may own ``varOutboundConnectionsState`` (NK:275)
+    and hand it in; the governor's hook writes that variable.
+    """
+    from vibe.core.stm import TVar
+
+    var = TVar(UNTRUSTED)
+    ps = new_node_peer_selection(
+        _cfg(_topology([_group([T1], trustable=True)]), PRAOS),
+        var_outbound_connections_state=var,
+    )
+    assert ps.outbound_connections_state is var
+    ps.governor.step()
+    assert var.value is TRUSTED
+
+
 # ---------------------------------------------------------------------------
 # (LocalRootsOnly, _, _): established ⊆ trustable local roots (CGT:85-92)
 # ---------------------------------------------------------------------------
