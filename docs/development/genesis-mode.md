@@ -474,7 +474,7 @@ card, a child of VNODE-783:
 | M7.7.17b haa-producer | S7 | VNODE-799 | Backlog |
 | M7.7.18 big-ledger-peers | S7 | VNODE-800 | Backlog |
 | M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 | In Progress |
-| M7.0.16b scheduled-injector (T10, §5) | S0a | VNODE-802 | Backlog |
+| M7.0.16b scheduled-injector (T10, §5) | S0a | VNODE-802 | In Progress |
 | M7.2.14 deterministic-clock | S2 | VNODE-803 | In Progress |
 
 VNODE-644 (NET-15a) is a separate item, inbound duplex sync; M7.7.17/18 reference it, not absorb it.
@@ -566,9 +566,10 @@ flowchart LR
 ```
 
 **Critical path:** C2 train → M7.7.13 → 14b → 15b → 19d → 19e(1) → M7.7.18 → 19e(2). The T10
-scheduled injector (M7.0.16b, §5) and a fresh-`systemStart` devnet chain must be
-ready before 19e(1). Without them the devnet differential has no adversaries and hits the
-historicity trap.
+scheduled injector (M7.0.16b, §5) and fresh-`systemStart` devnet chains had to be ready
+before 19e(1). Without them the devnet differential has no adversaries and hits the
+historicity trap. Both are built: M7.0.16b re-forges fresh chains per run and froze
+Haskell's answers to six scenarios on 2026-12-31 (§5).
 Everything in §4.1 runs in parallel ahead of it.
 
 ---
@@ -622,12 +623,19 @@ compares every row on every computed field:
   (GSM:313, :355-357). Both nodes would agree, so the differential still "passes", but the
   scenario under test (GDD, LoP, CSJ) would be masked by historicity kills. T10 needs chains
   forged with a fresh `systemStart` per run, or a recorded decision to test the historicity check
-  on purpose.
+  on purpose. M7.0.16b does both. `block_chain.py`'s fresh-chain mode re-forges each run's chains:
+  create-env, then both start times restamped and the genesis files rehashed, then
+  db-synthesizer, then forks forged with a pool subset. Time-shifting a frozen chain cannot work,
+  because the Praos initial nonce is the Shelley genesis hash (cardano-node
+  `Protocol/Cardano.hs:188-189`). The `historicity` scenario ages a chain past the cutoff on purpose.
 - **Every local root of a LocalRootsOnly victim must be `trustable: true`, adversaries included.**
   The HAA holds only if every established peer is a trustable local root (CGT:85-92). A victim
   with one untrusted adversary stays in PreSyncing, with LoE at the immutable tip, so nothing past
-  k blocks is ever selected. The injector topology and `peer_sharing_devnet.py:125, :138` write
-  `trustable: false` today.
+  k blocks is ever selected. The injector's victim topology
+  (`vibe.tools.devnet.injector.victim_topology`) has written `trustable: true` since M7.3.8, and
+  M7.0.16b's scheduled scenarios put every peer, adversaries included, in one trustable group.
+  Only `peer_sharing_devnet.py:125, :138` write `trustable: false`. That script's devnet cannot
+  host a LocalRootsOnly GenesisMode victim.
 - **A single adversary exercises no GDD kill and no CSJ jump.** GDD needs two peers with
   disagreeing fragments (GOV:467-486). CSJ needs two engaged peers for jumps and an objector
   (J:875-882). Each T11 case needs at least one honest peer plus the adversaries, and the CSJ cases
@@ -636,6 +644,25 @@ compares every row on every computed field:
 **T10 is M7.0.16b.** Extending the injector to N time-scheduled peers is real work, and the
 whole-node evidence depends on it. It is part b of M7.0.16 (S0a, VNODE-802), "scheduled
 injector", on the critical path in front of 19e(1).
+
+It is built, and Haskell's answers are frozen (2026-12-31, `infra/devnet/results/m7.0.16b/`).
+Six scenarios each ran against a Haskell 11.2.4 victim in GenesisMode, and every one gives the
+expected answer:
+
+| Scenario | Haskell's answer |
+|---|---|
+| staller | `ExceededTimeLimit` in ChainSync StNext CanAwait at 10.0 s |
+| sparse fork | `DensityTooLow` at 5.0 s (`CandidateTooSparse` in the smoke) |
+| historicity | `HistoricityError` |
+| slow server, tuned bucket of 40 at 5/s | `EmptyBucket` at 8.0 s |
+| slow server, LoP defaults | `EmptyBucket` at 200.1 s |
+| CSJ, three honest peers | one dynamo, 236 jump instructions, every header downloaded once |
+
+In every scenario that expects one, the honest tip is selected. The same traces show
+that 11.2.4 honours `LowLevelGenesisOptions` in the configuration envelope.
+
+LongRangeAttack is not built: Haskell's test asserts Praos behaviour at the pin, and the sparse
+fork covers the density defence. The vibe side is T11, a follow-up on VNODE-783.
 
 **Limits of the evidence:**
 - T2 and T7 run on TestBlock/BFT, so they prove the algorithms, not the node defaults.
@@ -750,7 +777,7 @@ injector", on the critical path in front of 19e(1).
 | Q5 | A deterministic clock in production code | **One injectable clock** in `vibe.core.timer` (M7.2.14), used by every Genesis timer; the default behaves exactly as today | Elder |
 | Q6 | A new oracle image | **Build `genesis-traces`** (M7.0.16) on the pinned deps image, one image for T1, T2 and T9; `quickcheck-dynamic` goes in that image only | Elder |
 | Q7 | Envelope-dialect defaults | **Measure the 11.2.4 binary's** start-up configuration trace for each envelope variant; vendor cardano-config only if the measurements disagree with POM | coordinator |
-| Q8 | The devnet GenesisMode profile | **Local roots only, all `trustable: true`, peer sharing and ledger peers off.** Haskell's own HAA rule then holds with no Haskell parameter changed. `CSJJumpSize` at most the devnet's forecast range, the same on every node; LoP defaults plus one tuned-bucket run. Our scripts write `trustable: false` today (`infra/devnet/scripts/peer_sharing_devnet.py:125, :138`), so this is a new profile | coordinator |
+| Q8 | The devnet GenesisMode profile | **Local roots only, all `trustable: true`, peer sharing and ledger peers off.** Haskell's own HAA rule then holds with no Haskell parameter changed. `CSJJumpSize` at most the devnet's forecast range, the same on every node; LoP defaults plus one tuned-bucket run. The injector's victim topology is all trustable (since M7.3.8); only `infra/devnet/scripts/peer_sharing_devnet.py:125, :138` write `trustable: false`, so the peer-sharing devnet cannot serve as this profile | coordinator |
 | Q9 | `orElse` in the GSM's Syncing transaction | **One STM body** ("if not HAA then the PreSyncing event; elif caught up then the CaughtUp event; else retry") with a comment citing GSM:294-297. Both branches are read-only, so it is equivalent. No STM change | coordinator |
 
 ### Open
@@ -769,13 +796,15 @@ injector", on the critical path in front of 19e(1).
   - whether the cardano-testnet topology's local roots are trustable, which decides whether a
     Haskell devnet node in PraosMode ever leaves PreSyncing.
 - **The envelope defaults (Q7)** are unmeasured until the binary run. They are the defaults that
-  apply to the official configs.
+  apply to the official configs. One part is measured (M7.0.16b, 2026-12-31): 11.2.4 reads
+  `LowLevelGenesisOptions` from the envelope. `EnableCSJ`, `EnableLoP`, the bucket's capacity and
+  rate, and `CSJJumpSize` each change the traced behaviour as configured.
 - **Whether a PraosMode vibe on the official preview topology reaches CaughtUp.** It depends on
   which peers the C2 train's `StaticPeerConnector` establishes while `TooOld` (17b, 19c).
 - **Sizes not yet re-derived:** the ChainSel fork count for T3, the TestKey counts (LoP x8,
   CSJ x4, Uniform x6) and the line spans of the upstream test files.
-- **A fresh-`systemStart` devnet chain.** Whether re-forging or time-shifting is cheaper depends on
-  the M7.0.11c re-signing tooling; either is needed before T10.
+- **A fresh-`systemStart` devnet chain.** Settled (M7.0.16b): re-forging. Time-shifting cannot
+  work, because the Praos initial nonce is the Shelley genesis hash.
 - **Line numbers on the C2 train** may shift when it merges.
 - **The 2 ms LoP budget** is consensus's own estimate (NG:170-175); vibe's per-header cost and
   the number of concurrently validating clients under CSJ are unmeasured (Q4).

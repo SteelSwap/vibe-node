@@ -428,7 +428,7 @@ registry row: the parent's status file is written when its last part lands.
 | M7.7.17b haa-producer | S7 | VNODE-799 (Backlog) | parent's | C2 train, 17a |
 | M7.7.18 big-ledger-peers (NET-15, the Genesis slice) | S7 | VNODE-800 (Backlog) | `docs/status/m7.7.18.toml` | C2 train, M7.7.17 |
 | M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 (In Progress) | `docs/status/m7.0.16.toml` | none |
-| M7.0.16b scheduled-injector | S0a | VNODE-802 (Backlog) | parent's | M7.0.16, the M7.0.11c re-signing tooling |
+| M7.0.16b scheduled-injector (T10: fresh chains, scheduled peers, Haskell's answers frozen) | S0a | VNODE-802 (In Progress) | `docs/status/m7.0.16b.toml` | none |
 | M7.0.16c genesis-oracle-csj-loe (T1(e) CSJ governor, T3 LoE ChainDB session) | S0a | VNODE-807 (In Progress) | `docs/status/m7.0.16c.toml` | none |
 | M7.2.14 deterministic-clock | S2 | VNODE-803 (In Progress) | `docs/status/m7.2.14.toml` | none |
 
@@ -444,6 +444,23 @@ oracle's e8 LoE ChainDB session (T3, `loe-scenarios.jsonl`, 1,520 scenarios). Vi
 Haskell on every step of both: 15a's `chainsync_jumping` and M7.6.10's ChainSel LoE. The
 `peer-sim` records (T2) wait for the vibe peer simulator (T7). The
 [Genesis mode](genesis-mode.md#5-conformance-evidence-plan) page has the per-component results.
+
+**Whole-node Genesis scenarios frozen (M7.0.16b, 2026-12-31).** The scheduled injector runs N
+timed peers against one GenesisMode victim, on chains forged fresh for each run. Haskell 11.2.4's
+answers to six scenarios are frozen under `infra/devnet/results/m7.0.16b/` (T10):
+
+| Scenario | Haskell's answer |
+|---|---|
+| staller | `ExceededTimeLimit` at 10.0 s |
+| sparse fork | `DensityTooLow` |
+| historicity | `HistoricityError` |
+| slow server, tuned bucket | `EmptyBucket` at 8.0 s |
+| slow server, LoP defaults | `EmptyBucket` at 200.1 s |
+| CSJ, three honest peers | one dynamo, every header downloaded once |
+
+Each scenario selects the honest tip where one is expected. A test re-judges every frozen run to
+its committed result. Running the same scenarios against a vibe victim (T11) is a follow-up on
+VNODE-783.
 
 **Critical path:** C2 train → M7.7.13 → 14b → 15b → 19d → 19e (LocalRootsOnly) → M7.7.18 → 19e
 (full lift). The rest of NET-15 (churn, the judgement monitors, the hot-peer demotion policy)

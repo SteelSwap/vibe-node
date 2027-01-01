@@ -741,6 +741,7 @@ check that the base's layers are a prefix of the build's (`images.json`).
 | amd64 | `sha256:b43e91389f5cf0395b17bdb5bf95e4f0ae416eb8f48f6f5eebde830a51dd655a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit ee1eab9f (the same five layers as da1ba95a's build; only the revision label differs) | `tests/conformance/vectors/plutus/cost-model-governance/records.jsonl`, `cost_model_governance.meta.json` (M7.5.8 PLU-9, VNODE-498) |
 | amd64 | `sha256:50c86098cc34622586669d7e8f3f7151f6e22b4105b6fd944250051038111143` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 49703f07 (the same five layers as da1ba95a's build; only the revision label differs) | `tests/conformance/vectors/ledger/v3_reject/cases.jsonl`, `run.json`, `meta.json` (M7.5.9b, VNODE-564) |
 | amd64 | `sha256:74ecd8ebfc01544ac7e072d98f2a12b3ae51c33c0abffb15ba3a0c3b9546e22b` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit a5ebddd9 (`scripts/chaindb_capture.sh`, 2026-12-28; `chain.meta.json`'s `devnet_init_built_from_node_image`, from the run's `facts.json`, records that the base's layers are a prefix of its own) | `tests/conformance/vectors/chaindb/devnet-live-forks/` (`capture.meta.json`), `tests/conformance/vectors/block/devnet-live-chain/` (`chain.meta.json`; its db-analyser snapshots and `env/`) (M7.0.11c) |
+| amd64 | `sha256:a7d8d3ec3bdee020dab6c6d16961e45d9e23c55a4be687f4459282f968c9fd8a` | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` | the long slot, commit 10288666 (its revision label and per-commit tag; created 2026-12-31). Its five layers start with the base's three, its fourth (the release's `/opt/cardano-node`) is the same layer as the earlier 2026-12-30 build d48239d3's, and only its fifth (the image's own `/opt/devnet` scripts, unused by these runs, which mount the commit's `infra/devnet/scripts` and `packages/vibe-tools/src`) differs | `infra/devnet/results/m7.0.16b/` (`runs.json`, each scenario's `chains.json` and `run/result.json`; M7.0.16b, VNODE-802) |
 | arm64 | `sha256:e68ae13fa31332b7762e58e9b003733bae8c0a0e977abed72c83cf1c9a6531f1` | `sha256:66690566d32fb64989f0a1747fa7db48222e9764daf6ff72b5bab7bd3a3c5496` (containerd store) | a local build outside the slots from the tree of commit c49011c6 (M7.0.6: its `/opt/devnet` scripts are that commit's, without the later `probe_tip.py`; containerd image store, created 2026-12-22T00:27Z); its five layers start with the base's three. It holds the release's `cardano-node` 11.2.4, `cardano-cli` 11.7.0.0 and `db-analyser` (git rev `206291115de9cc2c6661827e60748468062f421b`) | `tests/conformance/vectors/consensus/praos-header-replay-preview/` (`replay.meta.json`; m7.3.9b, VNODE-683), `praos-header-replay-preview-pv11-cut/`, `praos-header-replay-preview-pv11-tip/`, `praos-header-replay/chain.json` (m7.3.9b); `tests/conformance/vectors/network/n2c_cli_vibe.json` (m7.8.1c); `tests/conformance/vectors/node/genesis/errors.json` (m7.3.7); `tests/conformance/vectors/serialization/preview-history/summary.json`; the two db-analyser snapshots of `tests/conformance/vectors/ledger/preview-epoch-1519-script-data-hash/` (its README; m7.1.10b); `tests/conformance/vectors/block/devnet-resign-chain/` (`chain.meta.json`; M7.0.11c, `scripts/block_chain.py --keep-keys`: the chain, its snapshots and its three pools' throwaway keys); `tests/conformance/vectors/block/devnet-conway-chain/` (`chain.meta.json`) and `tests/conformance/vectors/chaindb/devnet-conway-forks/` (`capture.meta.json`; M7.0.11e); `tests/conformance/vectors/ledger/epoch-boundary/chain/` (`chain.meta.json`; M7.4.13c) |
 
 **Image tags and `--require-image-commit`.** Three images are built from the
@@ -2671,6 +2672,150 @@ with a long tail), and the first live run timed out waiting for one. A target
 that would go out later than the case timeout less 30 s is refused at the
 start, and the case is void, instead of running into the timeout.
 
+### Fresh chains and forks (M7.0.16b)
+
+The live cases forge a chain whose slots lie ahead. The scheduled injector
+(M7.0.16b, VNODE-802) needs the opposite: chains, and forks of them, whose
+last slot ends just *before* the run starts serving. A victim in Genesis mode
+then sees no header older than the ChainSync historicity cutoff (133,200 s,
+`gcHistoricityCutoff`, ouroboros-consensus-diffusion
+`Ouroboros/Consensus/Node/Genesis.hs:148-151`; it applies to a
+`MsgAwaitReply` on an old candidate tip and to a `MsgRollBackward` past an old
+header, `ChainSync/Client/HistoricityCheck.hs:46-89`) and none past the 2 s
+clock skew (`defaultClockSkew`, `InFutureCheck.hs:203-207`).
+
+**Why a chain cannot be moved in time.** Editing the `systemStart` of a frozen
+chain does not shift it: the Praos initial nonce is the Shelley genesis
+file's Blake2b-256 (`genesisHashToPraosNonce`, cardano-node
+`cardano-node/src/Cardano/Node/Protocol/Cardano.hs:188-189` and
+`Protocol/Shelley.hs:99-100`; db-synthesizer's `mkInitialNonce`,
+`Cardano/Tools/Config.hs:154-158`), so a new start time is a new nonce and
+every VRF leader check of the old blocks fails. So the script re-forges:
+
+1. `cardano-testnet create-env` with the `conway` profile, as for every
+   chain. It stamps now + 15 s (`startTimeOffsetSeconds`,
+   `cardano-testnet/src/Testnet/Components/Configuration.hs:82-95,
+   159-175`). The script first checks that the `ByronGenesisHash` and
+   `ShelleyGenesisHash` create-env recorded equal its own hashes of the files.
+2. Both start times move to `now - ago`, in whole seconds: the Byron
+   `startTime` (canonical-JSON integer seconds, cardano-ledger
+   `Cardano/Chain/Genesis/Data.hs:95`) and the Shelley `systemStart`. They
+   must stay equal, because the hard-fork combinator takes one `SystemStart`
+   for all eras (`getSameConfigValue`,
+   `HardFork/Combinator/Node.hs:35-56`; Byron's `getSystemStart` is
+   `gdStartTime`, `Byron/Node.hs:292-295`). `ShelleyGenesisHash` is
+   recomputed over the file bytes and `ByronGenesisHash` over the canonical
+   JSON rendering (`readGenesisData`, `Genesis/Data.hs:164-181`); the Alonzo
+   and Conway genesis carry no time and keep theirs. `devnet.json`
+   (`init_env.py`'s record of the env) has its `system_start` moved too, so
+   no file names create-env's time any more. Nothing else in any file
+   changes. With `--end-margin M`, `ago` is the longest chain's slot count
+   times the slot length plus M, so the last slot ends at most M seconds
+   before the stamp and less than one second earlier than that (the start is
+   rounded down); `--system-start-ago S` sets `ago` directly. A chain whose
+   last slot would start after the stamp, or whose slot 0 would already be
+   past the cutoff (without `--allow-historic`), is refused.
+3. `db-synthesizer` forges the honest chain with all three pools, in segments
+   that stop at each fork slot. A fork `NAME:AT_SLOT:POOLS:SLOTS` is a copy
+   of the honest ChainDB after slots `0 .. AT_SLOT-1`, appended to (`-a`,
+   which resumes at the tip's slot + 1, `Cardano/Tools/DBSynthesizer/Run.hs:207-215`)
+   for slots up to `AT_SLOT + SLOTS - 1` with the pools POOLS only. No
+   ImmutableDB is truncated: each fork's prefix is the honest chain's own
+   ChainDB at that point. `AT_SLOT` 0 forges from Origin. A sparse fork
+   names fewer pools than the honest chain. Because a pool set leads its own
+   slots, the fork can share blocks past `AT_SLOT` (where the first leader
+   after it is one of its pools), so the manifest records the actual fork
+   point, the last shared block.
+4. Each chain's tip is read back from Haskell (an append of zero slots
+   prints the next slot and forges nothing) and its ImmutableDB listing from
+   `db-analyser --show-slot-block-no`; both must equal what the script reads
+   from the files.
+
+```bash
+OUT=$(mktemp -d)
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$OUT:/out" \
+    vibe-devnet-init:11.2.4 python3 /scripts/block_chain.py --out /out \
+    --slots 6000 --end-margin 10 \
+    --fork sparse:3000:3:3000 \
+    --fork rival:4500:1,2:1800 \
+    --image-id "$(docker image inspect --format '{{.Id}}' vibe-devnet-init:11.2.4)"
+```
+
+That is three chains at 0.1 s slots: `honest` (slots 0-5999, all pools),
+`sparse` (pool 3 alone from slot 3000 to 5999) and `rival` (pools 1 and 2
+from slot 4500 to 6299, so it ends 30 s after the honest chain); the start is
+moved so slot 6299 ends 10 s before the stamp. `--keep-keys` keeps the pools'
+keys in `keys/` as in the other mode. No ledger snapshot is taken.
+
+Output in `--out`: `env/` (the one genesis and configuration), and per chain
+`<name>/env/` (a copy of it), `<name>/immutable/` and `<name>/volatile/`, as
+db-synthesizer left them, so `injector.live_case_file` reads each chain
+directory unchanged. The ChainDB copies a block to the ImmutableDB only once
+k blocks follow it, in the background, so the last blocks of every chain are
+in `volatile/`, which `live_case_file` does not read; a fork with no block of
+its own in the ImmutableDB is reported on stderr.
+
+`chains.json`, the manifest:
+
+* `chains`: per chain its `name`, `parent` (`null` for `honest`), `pools`
+  and `pool_ids`, `slots` (first and last asked), `tip` (slot, block number,
+  hash) and `blocks` over the selected chain (ImmutableDB plus VolatileDB),
+  `selected_sha256` (SHA-256 of the selected chain's blocks, each block's
+  bytes as stored, in chain order, whichever database holds it),
+  `immutable` (`blocks`, `tip` and `sha256` of the chunk files concatenated
+  in chunk order) and `volatile_blocks`; a fork also has `fork`:
+  `requested_slot`, `point` (the last block shared with the parent, `null`
+  for Origin), `shared_blocks`, `diverges` and `immutable_diverges`.
+* `system_start` (both genesis forms, and create-env's), `timing` (slot
+  length, `chain_end_slot`, the margin or `ago`, `stamped_at`,
+  `last_slot_onset`, `last_slot_end`, `historicity_budget_s`: the seconds
+  from the stamp until slot 0 passes the cutoff), `genesis` (every genesis
+  file's recorded and computed hash, now and as create-env wrote them, and
+  the magic, epoch length, f and k).
+* `stake`: the genesis pools as create-env wrote them (`staking` and
+  `initialFunds`, and the embedded `extraConfig` injection,
+  cardano-ledger `Shelley/Genesis.hs:213-260, 796-803`), each with its pool
+  number (its cold key's Blake2b-224 is the pool ID), parameters, delegators
+  and delegated lovelace.
+* `steps`: every `db-synthesizer` run in order (chain, create or append,
+  pools, first slot, slots, blocks forged).
+* `argv`, `image_id` (from `--image-id`), and `binaries`: each tool's path,
+  SHA-256 and version output (db-synthesizer and db-analyser have no version
+  option, `app/DBSynthesizer/Parsers.hs:19-24` and `app/db-analyser.hs:29-40`,
+  so only their hash).
+
+**Rebuilding.** A fresh chain is defined by a public commit, the pinned
+toolbox image and the manifest. Running the same commit's script in the image
+with the manifest's `image_id` and the same `argv` gives an equivalent set of
+chains (same profile, pools, slot ranges, fork structure and margin), not
+the same bytes: create-env draws new keys and the stamp is a new time. For the
+same bytes, keep the keys (`--keep-keys`) with `env/`, and replay the
+manifest's `steps` with `db-synthesizer` in that image: build each
+`--bulk-credentials-file` from `keys/pool<i>/{opcert.cert,vrf.skey,kes.skey}`,
+copy the honest ChainDB after each segment that ends at a fork's
+`requested_slot`, and compare each chain's `selected_sha256` with
+`chains.json`. That is the comparison that counts: the ChainDB moves blocks
+to the ImmutableDB in the background, `k` behind the tip
+(`copyToImmutableDB`, `Storage/ChainDB/Impl/Background.hs:161-200`), so how
+many of the last blocks are in `immutable/` rather than `volatile/` when
+db-synthesizer closes the database is a race, and the ImmutableDB's
+`immutable.sha256` can differ between two runs that forged the same chain.
+Both databases store a block as the same `encodeDisk` bytes
+(`Storage/ImmutableDB/Impl.hs:569`, `Storage/VolatileDB/Impl.hs:396`), so the
+selected chain's hash does not depend on the split; `immutable.sha256` stays
+in the manifest as a secondary fact (it is what `live_case_file` reads).
+
+**Which tools made the chains.** create-env comes from the `cardano-testnet`
+in the official 11.2.4 release tarballs (amd64 `sha256:fb69ec27…`, arm64
+`sha256:f0bb8b86…`, per `infra/haskell-oracle/Dockerfile`). The amd64 one
+reports itself as `cardano-node 11.4.0 … git rev 0000…` (`binaries` in a fresh
+chain's manifest); the arm64 one's version string has not been checked yet
+(VNODE-813). The frozen conway env (`tests/conformance/vectors/block/devnet-resign-chain`)
+was made by the arm64 tarball's create-env. The `cardano-node`, `cardano-cli`,
+`db-synthesizer` and `db-analyser` that forge and judge everything are 11.2.4
+at `206291115de9cc2c6661827e60748468062f421b`.
+
 ### Running it
 
 It is a battery step, under the step interface of the battery runner
@@ -2738,6 +2883,134 @@ summary for the tie and fork cases.
 
 Not here yet: `KESAfterEndOCERT`, which the re-signing chain cannot carry
 (every slot is in KES period 0).
+
+## Scheduled injector peers (M7.0.16b)
+
+`vibe.tools.devnet.scenario` (driven by `injector run-scenario`) serves
+several time-scheduled peers at once, each on its own port with its own chain,
+to one Haskell 11.2.4 victim booted in `ConsensusMode: GenesisMode`
+(VNODE-802). It exercises what one peer cannot reach: the Limit on Eagerness
+and the Genesis Density Disconnector, the Limit on Patience, ChainSync
+Jumping, the historicity check and the GSM. The model is upstream's point
+schedules (ouroboros-consensus 88ae3dbc, consensus-diffusion test
+`Test/Consensus/PointSchedule.hs`): each peer moves its advertised *tip*, the
+newest *header* and the newest *block* it may send at given seconds of a run
+clock shared by all peers (from the first handshake), and the servers answer
+as upstream's `PeerSimulator/Handlers.hs` do: a header point below the tip
+point is silence, so the victim waits in `StNext CanAwait` (10 s limit); at
+the tip, one `MsgAwaitReply`; on another branch, a rollback to where the
+branches meet. The module docstring has the details and the Haskell lines.
+
+One deliberate difference from upstream: after `MsgFindIntersect` the first
+`MsgRequestNext` is answered `MsgRollBackward` to the intersection, as a
+real node's follower answers (`chainSyncServerForFollower`,
+`MiniProtocol/ChainSync/Server.hs:98-157`), where upstream's PeerSimulator
+rolls forward at once (`handlerFindIntersection`,
+`PeerSimulator/Handlers.hs:73-89`). The victim then does what it does with a
+real peer: it sets that peer's `csLatestSlot`, which the GDD reads, to the
+intersection's slot (`ChainSync/Client.hs:1620`), and calls the CSJ
+`jgOnRollBackward` (`Client.hs:1622`), which disengages an objector rolled
+back below its bad point or a dynamo rolled back below its last jump
+(`onRollBackward`, `ChainSync/Client/Jumping.hs:527-539`). A jumper's
+rollback after an accepted jump is to the jump point itself, so it is
+untouched. No scenario here has an objector yet; one that does must expect
+this.
+
+Scenario files are TOML in `infra/devnet/scenarios/m7.0.16b/`. Each header
+gives the `block_chain.py` arguments that forge its chains and the Haskell
+source of every timing:
+
+| Scenario | Chains (`block_chain.py --out OUT --slots 2000 ...`) | Haskell's expected answer |
+|---|---|---|
+| `staller` | `--fork branch:1000:1:1000 --end-margin 30` | the staller dropped with `ExceededTimeLimit` (10 s in `StNext CanAwait`); the honest tip selected |
+| `slow_server` | `--end-margin 30` | the 1-header-per-8-s peer dropped with `EmptyBucket` about 200 s into Syncing (default bucket: 100 000 tokens, 500/s) |
+| `slow_server_tuned` | `--end-margin 30` | `EmptyBucket` about 8 s into Syncing (`BucketCapacity` 40, `BucketRate` 5) |
+| `sparse_fork` | `--fork sparse:1000:1:1000 --end-margin 30` | the sparse peer dropped with `DensityTooLow` (or `CandidateTooSparse`); the honest tip selected |
+| `csj` | `--end-margin 30`, with `--slots 20000` (about 1000 headers, so the bound's 100 of slack is a tenth of the chain) | three honest peers: a dynamo, accepted jumps (`CSJJumpSize` 100), honest downloads within upstream's bound (`min_end_s` 240 is a guess until a run measures the victim's fetch speed) |
+| `historicity` | `--system-start-ago 140000 --allow-historic` | the stale peer (blocks 0-5, inside the 300-slot forecast range from Origin, so its `MsgAwaitReply` is judged at once) dropped with `HistoricityError` |
+
+Forge the chains, then run one scenario, both in the toolbox image with no
+network (heavy jobs belong on the devnet host; take the devnet lock as for
+any run):
+
+```bash
+OUT=$PWD/scn-chains RUNS=$PWD/scn-runs; mkdir -p "$OUT" "$RUNS"
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$PWD/infra/devnet/scripts:/scripts:ro" -v "$OUT:/out" \
+  vibe-devnet-init:11.2.4 python3 /scripts/block_chain.py --out /out \
+  --slots 2000 --fork branch:1000:1:1000 --end-margin 30
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONPATH=/src \
+  -v "$PWD/packages/vibe-tools/src:/src:ro" -v "$PWD/infra/devnet/scenarios:/scenarios:ro" \
+  -v "$OUT:/chains:ro" -v "$RUNS:/runs" \
+  vibe-devnet-init:11.2.4 python3 -m vibe.tools.devnet.injector run-scenario \
+  --chains /chains --scenario /scenarios/m7.0.16b/staller.toml --out /runs
+```
+
+`check-scenario --scenario FILE --chains DIR` prints the resolved schedule
+and the preflight (exit 2 when a premise fails, e.g. a fork that is not
+sparse enough, a tip not yet past the historicity cutoff, a stale peer's
+header past the forecast range from Origin, or chains already too old for a
+scenario that is not about historicity) without starting anything. A
+scenario with CSJ on is refused unless its jump (`CSJJumpSize`, default
+4320 slots) fits in the chain's 3k/f forecast range
+(`Node/Genesis.hs:177-182`). The peers listen on `--port` (default 3101) and up, the victim on
+the next port; its topology is one local-root group naming every peer port,
+`trustable`, with `hotValency` = `warmValency` = `valency` = the peer
+count, no public roots and `useLedgerAfterSlot: -1`; its configuration adds
+`ConsensusMode: GenesisMode`, the scenario's `LowLevelGenesisOptions`,
+`PeerSharing: false` (so a node whose peers are all trustable local roots
+counts as trusted) and Debug traces for `Consensus.GDD`, `Consensus.CSJ`,
+`ChainSync.Client` and `ChainDB.AddBlockEvent.ChainSelectionLoEDebug`, in
+the config file's own dialect.
+
+Output in `RUNS/<scenario>/`: `run.json` (ports, the run clock's start,
+the expected tip, the final `query tip`, each peer's counters and the
+disconnects the victim made), `peers/<peer>.events.jsonl` (every handshake,
+intersection, header, silence, `MsgAwaitReply`, rollback and fetch),
+`victim/` (config, topology, database), `victim.log` and `result.json`
+(per peer: expected and observed disconnect, the exception names the victim
+traced for it and in which namespaces; the GSM transitions, GDD
+disconnections, LoE debug count, CSJ checks and the final tip; `genesis`,
+the GSM state at each adversary's drop and the LoE lines; `options`, per
+`LowLevelGenesisOptions` switch, what was set and what the log shows).
+Exit 0 pass, 1 fail, 2 void. Void means the run did not test its claim,
+and it wins over any peer's fail:
+
+* a failed preflight: a premise the chains do not meet, or chains so old
+  that some tip a peer may idle at would pass the 133 200 s historicity
+  cutoff before the run ends (every scenario but `historicity`), so an
+  honest peer could be dropped over `HistoricityError`;
+* the victim exited before the run stopped it, or wrote no trace line;
+* Genesis was not judging: the GSM was not in Syncing at an adversary's
+  drop (PreSyncing or Syncing for `HistoricityError`, which is judged in
+  both, `HistoricityCheck.hs:153-160`), or never reached Syncing in a
+  scenario without adversaries, or went CaughtUp before `judge_by_s`; or,
+  with `EnableLoEAndGDD` on, no `ChainSelectionLoEDebug` line renders an
+  LoE fragment (a PraosMode victim renders `"LoE is disabled"`,
+  `Tracing/ChainDB.hs:795-808`);
+* the log contradicts a switch: CSJ-only lines (`Consensus.CSJ`,
+  `ChainSync.Client.OfferJump`/`JumpResult`, `Consensus.DevotedBlockFetch`)
+  with `EnableCSJ = false`; `Consensus.GDD` lines or an LoE fragment with
+  `EnableLoEAndGDD = false`; an `EmptyBucket` with `EnableLoP = false`.
+  `GaveLoPToken` is traced whether the bucket is on or not
+  (`ChainSync/Client.hs:1986-1994`), so the LoP has no other evidence. This
+  record is how the first runs answer whether 11.2.4 honours the
+  envelope's `Configuration.Consensus.LowLevelGenesisOptions` key (Q7);
+* an adversary that was never asked for headers (a handshake, then no
+  `MsgFindIntersect` or `MsgRequestNext`), or one dropped with no expected
+  reason in the trace lines of its first drop (where 11.2.4 traces each
+  reason is to be measured). A reason only counts for the first drop: an
+  exception no later than 1 s after that close and before the peer's next
+  connection. Adversaries are not reconnected by default (`reconnect`), as
+  upstream's stay gone once killed. An expected `ExceededTimeLimit` may be
+  pinned to a protocol and state (`protocol = "ChainSync"`, `state =
+  "SingNext SingCanAwait"` for the staller, `TimeLimits.hs:63-64`): one in
+  another protocol is another reason, a fail.
+
+A tool error (a scenario or chain that does not load, a crash of the
+runner) is void too, with the error in `run.json` and `result.json`.
+`judge-scenario --run RUNS/<scenario> --scenario FILE` re-judges a saved
+run offline.
 
 ## Node-to-client differential and sync measurement (M7.8.9)
 

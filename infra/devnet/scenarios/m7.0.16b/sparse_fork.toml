@@ -1,0 +1,64 @@
+# M7.0.16b (VNODE-802) scenario (c): a sparse fork against the Genesis
+# Density Disconnector.
+#
+# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode):
+#   block_chain.py --out <out> --slots 2000 --fork sparse:1000:1:1000 --end-margin 30
+# "sparse" leaves the honest chain near slot 1000 and is forged by pool 1
+# alone (a third of the stake, about a third of the density).
+# Run:
+#   python3 -m vibe.tools.devnet.injector run-scenario --chains <out> \
+#       --scenario infra/devnet/scenarios/m7.0.16b/sparse_fork.toml --out <runs>
+#
+# The model is upstream's low-density schedule (ouroboros-consensus 88ae3dbc,
+# ouroboros-consensus-diffusion/test/consensus-test/Test/Consensus/Genesis/Tests/DensityDisconnect.hs:560-634):
+# the adversary advertises its tip, serves to the intersection at 0 s and
+# its whole branch at 1 s (DensityDisconnect.hs:624-630), which shows a
+# block past the Genesis window, so its density is known exactly. The
+# window is 3k/f = 300 slots here (eraGenesisWin = the stability window,
+# ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Ledger.hs:173-181;
+# k = 5, f = 0.05). The honest peer has more blocks in it, more than k, so
+# densityDisconnect (Genesis/Governor.hs:377-500) kills the sparse peer:
+# DensityTooLow, or CandidateTooSparse (the test accepts either,
+# DensityDisconnect.hs:584-588), and the honest tip is selected (:589).
+# The preflight checks the premise on the forged chains (requires.gdd).
+#
+# Victim: LoE and GDD on (DensityDisconnect.hs:579), LoP at its default,
+# CSJ off.
+
+name = "sparse_fork"
+module = "M7.0.16b"
+findings = ["VNODE-802"]
+what = "a fork forged by one pool of three, shown past the Genesis window: the GDD drops it, the honest chain selected"
+haskell = "Test/Consensus/Genesis/Tests/DensityDisconnect.hs:560-634; Genesis/Governor.hs:377-500 densityDisconnect"
+judge_by_s = 25
+min_end_s = 60
+
+[victim.genesis]
+EnableCSJ = false
+
+[requires]
+gdd = { dense = "honest", sparse = "sparse" }
+
+[expect]
+tip = "honest:tip"
+
+[[peer]]
+name = "honest"
+chain = "honest"
+role = "honest"
+schedule = [
+  { t = 0, tip = "tip", header = "sparse:fork:0", block = "sparse:fork:0" },
+  { ramp = { t0 = 0.5, t1 = 30, from = "sparse:fork:0", to = "tip", fields = ["header", "block"] } },
+]
+
+[[peer]]
+name = "sparse"
+chain = "sparse"
+role = "adversary"
+reconnect = false
+schedule = [
+  # DensityDisconnect.hs:625-627 then :628-629.
+  { t = 0, tip = "tip", header = "fork:0", block = "fork:0" },
+  { t = 1, header = "tip", block = "tip" },
+]
+expect = { disconnect = true, reasons = ["DensityTooLow", "CandidateTooSparse"], by_s = 25 }

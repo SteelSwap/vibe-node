@@ -1,0 +1,132 @@
+{
+ "$schema": "https://raw.githubusercontent.com/IntersectMBO/cardano-config/v2/schemas/config.schema.json",
+ "Configuration": {
+  "HermodTracing": {
+   "TraceOptionMetricsPrefix": "cardano.node.metrics.",
+   "TraceOptions": {
+    "": {
+     "backends": [
+      "Stdout MachineFormat"
+     ],
+     "detail": "DDetailed",
+     "severity": "Notice"
+    },
+    "BlockFetch.Client.CompletedBlockFetch": {
+     "maxFrequency": 2
+    },
+    "BlockFetch.Decision": {
+     "severity": "Silence"
+    },
+    "ChainDB": {
+     "severity": "Info"
+    },
+    "ChainDB.AddBlockEvent.AddBlockValidation": {
+     "severity": "Info"
+    },
+    "ChainDB.AddBlockEvent.AddBlockValidation.ValidCandidate": {
+     "maxFrequency": 2
+    },
+    "ChainDB.AddBlockEvent.AddedBlockToQueue": {
+     "maxFrequency": 2
+    },
+    "ChainDB.AddBlockEvent.AddedBlockToVolatileDB": {
+     "maxFrequency": 2
+    },
+    "ChainDB.CopyToImmutableDBEvent.CopiedBlockToImmutableDB": {
+     "maxFrequency": 2
+    },
+    "ChainSync.Client": {
+     "severity": "Debug"
+    },
+    "Forge.Loop": {
+     "severity": "Info"
+    },
+    "Forge.StateInfo": {
+     "severity": "Info"
+    },
+    "LedgerMetrics": {
+     "severity": "Silence"
+    },
+    "Mempool": {
+     "severity": "Info"
+    },
+    "Net.ConnectionManager.Remote": {
+     "severity": "Info"
+    },
+    "Net.InboundGovernor": {
+     "severity": "Warning"
+    },
+    "Net.InboundGovernor.Remote": {
+     "severity": "Info"
+    },
+    "Net.Mux.Remote": {
+     "severity": "Info"
+    },
+    "Net.PeerSelection": {
+     "severity": "Info"
+    },
+    "Resources": {
+     "severity": "Silence"
+    },
+    "Startup.DiffusionInit": {
+     "severity": "Info"
+    },
+    "BlockFetch.Client": {
+     "severity": "Info"
+    },
+    "Consensus.GDD": {
+     "severity": "Debug"
+    },
+    "Consensus.CSJ": {
+     "severity": "Debug"
+    },
+    "Consensus.GSM": {
+     "severity": "Info"
+    },
+    "Consensus.DevotedBlockFetch": {
+     "severity": "Info"
+    },
+    "ChainDB.AddBlockEvent.ChainSelectionLoEDebug": {
+     "severity": "Debug"
+    }
+   }
+  },
+  "LocalConnections": {
+   "SocketPath": "db/node.socket"
+  },
+  "Network": {
+   "ExperimentalProtocolsEnabled": true,
+   "MaxConcurrencyBulkSync": 1,
+   "MaxConcurrencyDeadline": 2,
+   "PeerSharing": false
+  },
+  "Protocol": {
+   "AlonzoGenesisFile": "/chains/honest/env/alonzo-genesis.json",
+   "AlonzoGenesisHash": "d9cb5f26ffb1f9d9cd16bb2921bb959ac405ded4dd338f11b21032378531a5bc",
+   "ByronGenesisFile": "/chains/honest/env/byron-genesis.json",
+   "ByronGenesisHash": "198a7373aaf0e1ac29ee9e03a62da2c23644ff9c851476b0203724150ff69735",
+   "ConwayGenesisFile": "/chains/honest/env/conway-genesis.json",
+   "ConwayGenesisHash": "7baf65bda3037d1cf30bc4ae9a06552657f97e715f13baf02394d460aeffca4c",
+   "RequiresNetworkMagic": "RequiresMagic",
+   "ShelleyGenesisFile": "/chains/honest/env/shelley-genesis.json",
+   "ShelleyGenesisHash": "58d8adb1fe1ab1570ca0cc22d610a58537013f14c8104c80d5f9a3ee73b56d99"
+  },
+  "Testing": {
+   "ExperimentalHardForksEnabled": false,
+   "TestAllegraHardForkAtEpoch": 0,
+   "TestAlonzoHardForkAtEpoch": 0,
+   "TestBabbageHardForkAtEpoch": 0,
+   "TestConwayHardForkAtEpoch": 0,
+   "TestMaryHardForkAtEpoch": 0,
+   "TestShelleyHardForkAtEpoch": 0
+  },
+  "Consensus": {
+   "ConsensusMode": "GenesisMode",
+   "LowLevelGenesisOptions": {
+    "EnableLoP": false,
+    "EnableCSJ": false
+   }
+  }
+ },
+ "Version": 2
+}

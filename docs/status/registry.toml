@@ -295,6 +295,14 @@ findings = []
 labels = ["genesis"]
 
 [[module]]
+id = "m7.0.16b"
+slug = "scheduled-injector"
+session = "S0a"
+kind = "repair"
+findings = []
+labels = ["genesis"]
+
+[[module]]
 id = "m7.1.0"
 slug = "contracts"
 session = "S1"

@@ -1,0 +1,60 @@
+# M7.0.16b (VNODE-802) scenario (b2): a slow server against a tuned LoP bucket.
+#
+# Chains (infra/devnet/scripts/block_chain.py, fresh-chain mode):
+#   block_chain.py --out <out> --slots 2000 --end-margin 30
+# Run:
+#   python3 -m vibe.tools.devnet.injector run-scenario --chains <out> \
+#       --scenario infra/devnet/scenarios/m7.0.16b/slow_server_tuned.toml --out <runs>
+#
+# LowLevelGenesisOptions BucketCapacity and BucketRate (cardano-node 20629111
+# cardano-node/src/Cardano/Node/Orphans.hs:49-59; mkGenesisConfig,
+# ouroboros-consensus 88ae3dbc Node/Genesis.hs:174-175, :186-188): 40 tokens,
+# leaking 5/s, so an idle-handed bucket is empty after 8 s, inside the 10 s
+# CanAwait limit (Limits.hs:111-112). The slow peer sends one header every
+# 6 s: 40 - 5 * 6 + 1 = 11 tokens after the first, empty 2.2 s later, about
+# 8.2 s after the GSM reaches Syncing (EmptyBucket, ChainSync/Client.hs:489;
+# the level formula is Test/Consensus/Genesis/Tests/LoP.hs:196-269's).
+#
+# The honest peer must outpace the leak: 30 headers at once (past the
+# 300-slot forecast range of the selection the LoE holds back, so its client
+# is paused, Client.hs:1885-1895), then 70 more over 15 s (about 4.7/s, a
+# loss of 0.3 tokens/s from a full bucket), then MsgAwaitReply (paused,
+# Client.hs:1410).
+#
+# Victim: LoE, GDD, LoP on, CSJ off (the slow peer is no jumper).
+
+name = "slow_server_tuned"
+module = "M7.0.16b"
+findings = ["VNODE-802"]
+what = "a peer serving one header every 6 s against a 40-token bucket leaking 5/s: EmptyBucket about 8 s into Syncing, the honest chain selected"
+haskell = "Node/Genesis.hs:174-175, :186-188; cardano-node Orphans.hs:49-59 BucketCapacity/BucketRate; ChainSync/Client.hs:489 EmptyBucket"
+judge_by_s = 16
+min_end_s = 45
+
+[victim.genesis]
+EnableCSJ = false
+BucketCapacity = 40
+BucketRate = 5
+
+[expect]
+tip = "honest:tip"
+
+[[peer]]
+name = "honest"
+chain = "honest"
+role = "honest"
+schedule = [
+  { t = 0, tip = "tip", header = 30, block = 30 },
+  { ramp = { t0 = 1, t1 = 16, from = 30, to = "tip", fields = ["header", "block"] } },
+]
+
+[[peer]]
+name = "slow"
+chain = "honest"
+role = "adversary"
+reconnect = false
+schedule = [
+  { t = 0, tip = "tip" },
+  { ramp = { t0 = 0, every = 6, from = "origin", to = "tip", fields = ["header", "block"] } },
+]
+expect = { disconnect = true, reasons = ["EmptyBucket"], by_s = 16 }
