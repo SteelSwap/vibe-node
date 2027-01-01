@@ -340,7 +340,7 @@ Since 2026-12-24 a module may be split into parts (`a`, `b`, ...), each with its
 | VNODE-747 | M7.3.8d Byron block integrity (`verifyBlockIntegrity`, `blockMatchesHeader`) as a library | S3a | In Progress |
 | VNODE-804 | M7.3.8h injector header cases (`kes_sig_bitflip`, `leader_value_too_big`, `known_invalid_header`), pending M7.7.13; live record in `infra/devnet/results/m7.3.8h-8i-injector/` | S0b | In Progress (PR) |
 | VNODE-805 | M7.3.8i injector live chain (`far_future_header`, `near_future_header`), pending M7.7.13; same record | S0b | In Progress (PR) |
-| VNODE-647 | M7.3.9a Praos header crypto checks | S3a | Merged (#253), awaiting sign-off |
+| VNODE-647 | M7.3.9a Praos header crypto checks | S3a | Done (#253) |
 | VNODE-683 | M7.3.9b real-chain and live-node evidence for the header checks | S3a | In Progress: preprod (3.9e), re-judge after M7.7.13 (3.9g). Live `KESAfterEndOCERT` is done (3.9d). Merged so far: the local half and the preview run (wave K and R, #280 and #288), the PV 11 preview tail (wave R2, #308), the live-node mutations on the re-signed devnet chain (Haskell's half in #339, the two-victim M7.3.8c run in #342); `docs/status/m7.3.9.toml` (M7.3.9c) |
 | VNODE-648 | M7.3.11a protocol ledger view and forecast bounds | S3a | In Progress |
 | VNODE-649 | M7.3.13a HFC `WrongEra` handling and the `PerasState` codec | S3b | In Progress |
