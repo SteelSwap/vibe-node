@@ -1,0 +1,63 @@
+{
+ "case": "rs_prev_hash",
+ "end": "2027-01-01T06:08:07.687Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "UnexpectedPrevHash"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "7c83bad6cccc2d43347f1e3b7416453262fc50e20ac515db3e58ff5383014648",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:368-387 validateEnvelope",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "UnexpectedPrevHash": 2
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:55872-127.0.0.1:3011\",\"exception\":\"HeaderError(Point(slot=73, hash=7c83bad6cccc2d43...), HeaderEnvelopeFailure(error=UnexpectedPrevHash(old_tip=b'\\\\xeeX\\\\xa0\\\\\\\\.w\\\\xda\\\\xb8l\\\\xda\\\\x84\\\\xa2\\\\xe4?\\\\x93\\\\xac\\\\xa0Z)\\\\xd0\\\\xa6k\\\\xb0\\\\xber\\\\xa4\\\\x0c\\\\x8b86\\\\x81\\\\xb2', prev_hash=BlockHash(bed85523f836ffe4...))), Tip(point=Point(slot=65, hash=ee58a05c; WARNING Peer 127.0.0.1:3011: connection ended: HeaderError: (Point(slot=73, hash=7c83bad6cccc2d43...), HeaderEnvelopeFailure(error=UnexpectedPrevHash(old_tip=b'\\xeeX\\xa0\\\\.w\\xda\\xb8l\\xda\\x84\\xa2\\xe4?\\x93\\xac\\xa0Z)\\xd0\\xa6k\\xb0\\xber\\xa4\\x0c\\x8b86\\x81\\xb2', prev_hash=BlockHash(bed85523f836ffe4...))), Tip(point=Point(slot=65, hash=ee58a05c2e77dab8...), block_number=4), Tip(point=Point(slot=73, hash=7",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with UnexpectedPrevHash; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:07:58.992Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "previous hash: the grandparent's (genesis for the second block)"
+}

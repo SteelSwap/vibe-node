@@ -1,0 +1,93 @@
+[
+ {
+  "dir": "header",
+  "battery": "infra/devnet/batteries/injector-m7713.toml",
+  "step": "injector-m7713",
+  "project": "vibe-devnet-<session>-20270101t055934-2f53",
+  "commit": "7a31ed759e3c",
+  "vibe_image": "vibe-devnet-vibe-node sha256:bd5d4b5d55f66dde9bbb14378f1abb681e10afa6d2366eff84def02329ded769 (built from 7a31ed759e3c by the battery)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "toolbox_image": "vibe-devnet-init:11.2.4 sha256:8d32a661825c9345da9778652f0b967a9ee31d845fa79b5511513bbc6886b436 (built from 7a31ed759e3c)",
+  "judge_args": [
+   "--landed",
+   "M7.7.13",
+   "--after-c2"
+  ],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 0,
+   "fail": 0,
+   "pass": 39,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "aligned_valid_flags_dup",
+   "body_swap",
+   "control",
+   "dup_header_repeat",
+   "dup_rollback_reserve",
+   "foreign_tx_ledger",
+   "fork_beyond_k",
+   "fork_shorter_depth3",
+   "fork_switch_depth3",
+   "kes_sig_bitflip",
+   "kes_sig_truncated",
+   "known_invalid_header",
+   "leader_value_too_big",
+   "ocert_counter_minus1",
+   "rs_block_no",
+   "rs_block_size",
+   "rs_body_hash",
+   "rs_body_size",
+   "rs_header_size",
+   "rs_issuer_unregistered",
+   "rs_ocert_n1",
+   "rs_ocert_n2",
+   "rs_ocert_period",
+   "rs_ocert_unsigned",
+   "rs_prev_hash",
+   "rs_pv_minor",
+   "rs_slot_parent",
+   "rs_slot_stale_vrf",
+   "rs_vrf_key_unregistered",
+   "rs_vrf_output_foreign",
+   "rs_vrf_vk_other",
+   "tie_outside_window_keep_first",
+   "tie_outside_window_keep_first_rev",
+   "tie_same_slot_higher_issue_no",
+   "tie_same_slot_lower_issue_no",
+   "tie_vrf_keep_lower",
+   "tie_vrf_switch_lower",
+   "wrong_era_block",
+   "wrong_era_header"
+  ]
+ },
+ {
+  "dir": "live",
+  "battery": "infra/devnet/batteries/injector-m7713.toml",
+  "step": "injector-m7713-live",
+  "project": "vibe-devnet-<session>-20270101t055934-2f53",
+  "commit": "7a31ed759e3c",
+  "vibe_image": "vibe-devnet-vibe-node sha256:bd5d4b5d55f66dde9bbb14378f1abb681e10afa6d2366eff84def02329ded769 (built from 7a31ed759e3c by the battery)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "toolbox_image": "vibe-devnet-init:11.2.4 sha256:8d32a661825c9345da9778652f0b967a9ee31d845fa79b5511513bbc6886b436 (built from 7a31ed759e3c)",
+  "judge_args": [
+   "--landed",
+   "M7.7.13",
+   "--after-c2"
+  ],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 0,
+   "fail": 0,
+   "pass": 2,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "far_future_header",
+   "near_future_header"
+  ]
+ }
+]

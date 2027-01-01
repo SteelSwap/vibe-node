@@ -1,0 +1,63 @@
+{
+ "case": "rs_header_size",
+ "end": "2027-01-01T06:08:25.171Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "HeaderSizeTooLarge"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "0ba3f9385d972c4d24f146f05dd5900226cade7d52ad29ebef96f7531f067286",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Protocol/EnvelopeChecks.hs:76-91 envelopeCheck",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "HeaderSizeTooLarge": 2
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:42980-127.0.0.1:3015\",\"exception\":\"HeaderError(Point(slot=73, hash=0ba3f9385d972c4d...), HeaderEnvelopeFailure(error=OtherHeaderEnvelopeError(error=HardForkEnvelopeErrFromEra('HardForkEnvelopeErrFromEra CONWAY: HeaderSizeTooLarge(header_size=1102, max_header_size=1100)'))), Tip(point=Point(slot=65, hash=ee58a05c2e77dab8...), block_number=4), Ti; WARNING Peer 127.0.0.1:3015: connection ended: HeaderError: (Point(slot=73, hash=0ba3f9385d972c4d...), HeaderEnvelopeFailure(error=OtherHeaderEnvelopeError(error=HardForkEnvelopeErrFromEra('HardForkEnvelopeErrFromEra CONWAY: HeaderSizeTooLarge(header_size=1102, max_header_size=1100)'))), Tip(point=Point(slot=65, hash=ee58a05c2e77dab8...), block_number=4), Tip(point=Point(slot=73, hash=0ba3f9385d97",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with HeaderSizeTooLarge; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:08:16.391Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "VRF output + 253 zero bytes: the header one past maxBlockHeaderSize 1100"
+}

@@ -1,0 +1,57 @@
+{
+ "case": "tie_vrf_keep_lower",
+ "end": "2027-01-01T06:12:17.005Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": null,
+  "phases": 2,
+  "served_tip": "abffa4805d61a24f021259a239e7783ef6a197b0484ba8e98a0d41e175f14341",
+  "stage": "",
+  "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+  "tip_block_no": 6,
+  "verdict": "accept",
+  "wait": null
+ },
+ "findings": [
+  "CPH-3",
+  "VNODE-554"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Protocol/Abstract.hs:376-385 preferCandidate (SelectView); ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos/Common.hs:125-168 comparePraos; ouroboros-consensus-cardano/src/shelley/Ouroboros/Consensus/Shelley/Ledger/Config.hs:87-93 RestrictedVRFTiebreaker 5; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Util/AnchoredFragment.hs:186-203 preferAnchoredCandidate; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/Storage/ChainDB/Impl/ChainSel.hs:780-781 ((False, _, True, GT): ShouldNotSwitch)",
+ "module": "M7.3.5",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 8,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": null,
+  "needles": {},
+  "other_drops": 0,
+  "phase": 1,
+  "tip": {
+   "block": 6,
+   "hash": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+   "slot": 95
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "kept pool[6] #6, no rejection logged",
+  "tip": "9402f24c5603d744ede3153a5598f3364cacb7b684eb8a5a86dbd38b921a9933",
+  "tip_name": "pool[6] #6",
+  "verdict": "rejected"
+ },
+ "reason": "ended on the expected tip 9402f24c5603d744 with no rejection logged",
+ "start": "2027-01-01T06:12:08.242Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "blocks 0-6, then blocks 0-5 and block 7 as block 6: block 6's VRF is lower, the victim keeps it"
+}

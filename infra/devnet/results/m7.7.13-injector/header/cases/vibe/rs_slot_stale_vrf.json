@@ -1,0 +1,60 @@
+{
+ "case": "rs_slot_stale_vrf",
+ "end": "2027-01-01T06:10:12.021Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "VRFKeyBadProof"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "4d439f41e39b1930d4119a2e02ee5027edc2aa717a0b661f7aebc1e475eca52b",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-683"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:576-606 doValidateVRFSignature",
+ "module": "M7.3.9",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "VRFKeyBadProof": 2
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:38854-127.0.0.1:3039\",\"exception\":\"HeaderError(Point(slot=74, hash=4d439f41e39b1930...), HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: VRFKeyBadProof(slot=74, epoch_nonce=Nonce(hash=b\\\\'P89Y\\\\\\\\xd6\\\\\\\\x1a\\\\\\\\xcc\\\\\\\\xf9\\\\\\\\x9b\\\\\\\\xce\\\\\\\\xc1\\\\\\\\xe2\\\\\\\\xea$Q\\\\\\\\xbeNAo\\\\\\\\x04\\\\\\\\xeb\\\\\\\\xd1\\\\\\\\x13\\\\\\\\xf; WARNING Peer 127.0.0.1:3039: connection ended: HeaderError: (Point(slot=74, hash=4d439f41e39b1930...), HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: VRFKeyBadProof(slot=74, epoch_nonce=Nonce(hash=b\\'P89Y\\\\xd6\\\\x1a\\\\xcc\\\\xf9\\\\x9b\\\\xce\\\\xc1\\\\xe2\\\\xea$Q\\\\xbeNAo\\\\x04\\\\xeb\\\\xd1\\\\x13\\\\xf2F\\\\xb8\\\\xc71\\\\x80^[-\\'), vrf_res=CertifiedVRF(output=b\"5\\\\x03\\\\xf79\\\\x",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with VRFKeyBadProof; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:10:03.304Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "the slot moved as rs_slot, the VRF proof of the original slot kept"
+}

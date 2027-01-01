@@ -1,0 +1,63 @@
+{
+ "case": "rs_block_no",
+ "end": "2027-01-01T06:07:50.192Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "UnexpectedBlockNo"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "0d8d35715813732940143474897a9fc01460fb5723c5e21d77b6e2a6a0e67373",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/HeaderValidation.hs:368-387 validateEnvelope",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "UnexpectedBlockNo": 2
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:39298-127.0.0.1:3007\",\"exception\":\"HeaderError(Point(slot=73, hash=0d8d357158137329...), HeaderEnvelopeFailure(error=UnexpectedBlockNo(expected=5, actual=1005)), Tip(point=Point(slot=65, hash=ee58a05c2e77dab8...), block_number=4), Tip(point=Point(slot=73, hash=0d8d357158137329...), block_number=1005))\"}; WARNING Peer 127.0.0.1:3007: connection ended: HeaderError: (Point(slot=73, hash=0d8d357158137329...), HeaderEnvelopeFailure(error=UnexpectedBlockNo(expected=5, actual=1005)), Tip(point=Point(slot=65, hash=ee58a05c2e77dab8...), block_number=4), Tip(point=Point(slot=73, hash=0d8d357158137329...), block_number=1005))",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with UnexpectedBlockNo; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:07:41.441Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "block number + 1000"
+}

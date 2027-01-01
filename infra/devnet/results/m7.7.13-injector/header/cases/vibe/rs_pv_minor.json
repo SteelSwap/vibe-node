@@ -1,0 +1,59 @@
+{
+ "case": "rs_pv_minor",
+ "end": "2027-01-01T06:07:34.768Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+  "stage": "",
+  "tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+  "tip_block_no": 5,
+  "verdict": "accept",
+  "wait": null
+ },
+ "findings": [
+  "CPH-2",
+  "CPH-15",
+  "BHFC-M3",
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:626-674 doValidateKESSignature",
+ "module": "M7.3.8",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": null,
+  "needles": {},
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 5,
+   "hash": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+   "slot": 73
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "ae862f9aa1d2df231430b9fc5639ddd393a5010a961a6e903564443d36b3ac1a",
+  "tip_name": "pool[5] #5",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip ae862f9aa1d2df23 with no rejection logged",
+ "start": "2027-01-01T06:07:27.999Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "protocol version minor + 1 (accepted: a re-signed control)"
+}

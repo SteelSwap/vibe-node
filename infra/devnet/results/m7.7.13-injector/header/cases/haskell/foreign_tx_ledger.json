@@ -1,0 +1,65 @@
+{
+ "case": "foreign_tx_ledger",
+ "end": "2027-01-01T06:06:17.847Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "LedgersFailure"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "22c50fee370254a5ae33257d328485c042fa7ffc79462a1962880292282fcc3a",
+  "stage": "ledger",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "cardano-ledger eras/shelley/impl/src/Cardano/Ledger/Shelley/Rules/Bbody.hs bbodyTransition (LEDGERS)",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": true,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "LedgersFailure": 1
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65,
+   "slotInEpoch": 65,
+   "slotsToEpochEnd": 435,
+   "syncProgress": "0.20"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "LedgersFailure",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with LedgersFailure; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:06:11.485Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "the body of a preview block with a transaction, the header re-signed to name its hash and size: the transaction spends inputs the devnet never had"
+}

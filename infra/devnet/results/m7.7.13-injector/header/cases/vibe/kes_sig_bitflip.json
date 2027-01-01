@@ -1,0 +1,61 @@
+{
+ "case": "kes_sig_bitflip",
+ "end": "2027-01-01T06:10:29.415Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "InvalidKesSignatureOCERT"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "d711ea558de469e22029f9f39e0cb9dfcf0a9e3b4b1ee1a1ab04ddd5af388a6d",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-804",
+  "VNODE-574"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:646 doValidateKESSignature",
+ "module": "M7.3.8h",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "InvalidKesSignatureOCERT": 2
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:44600-127.0.0.1:3043\",\"exception\":\"HeaderError(Point(slot=73, hash=d711ea558de469e2...), HeaderProtocolError(error=HardForkValidationErrFromEra(\\\"HardForkValidationErrFromEra CONWAY: InvalidKesSignatureOCERT(current_period=0, start_period=0, expected_evolutions=0, max_kes_evolutions=60, message='Verification failed')\\\")), Tip(point=Point(slot=6; WARNING Peer 127.0.0.1:3043: connection ended: HeaderError: (Point(slot=73, hash=d711ea558de469e2...), HeaderProtocolError(error=HardForkValidationErrFromEra(\"HardForkValidationErrFromEra CONWAY: InvalidKesSignatureOCERT(current_period=0, start_period=0, expected_evolutions=0, max_kes_evolutions=60, message='Verification failed')\")), Tip(point=Point(slot=65, hash=ee58a05c2e77dab8...), block_number",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with InvalidKesSignatureOCERT; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:10:20.730Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "the KES signature at full length, the first bit of its Ed25519 signature flipped"
+}

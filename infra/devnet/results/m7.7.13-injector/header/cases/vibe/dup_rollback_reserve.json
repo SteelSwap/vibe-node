@@ -1,0 +1,56 @@
+{
+ "case": "dup_rollback_reserve",
+ "end": "2027-01-01T06:11:36.124Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [],
+  "pending": null,
+  "phases": 3,
+  "served_tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "stage": "",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_block_no": 5,
+  "verdict": "accept",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1495-1590 rollForward / rollBackward",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": null,
+  "needles": {},
+  "other_drops": 0,
+  "phase": 2,
+  "tip": {
+   "block": 5,
+   "hash": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+   "slot": 73
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "the served chain's tip, no rejection logged",
+  "tip": "3a6dc33394385a978ea8e5816e828d61fc4ed8954cc051724c9162d24c29a6f4",
+  "tip_name": "pool[5] #5",
+  "verdict": "adopted"
+ },
+ "reason": "ended on the expected tip 3a6dc33394385a97 with no rejection logged",
+ "start": "2027-01-01T06:11:25.451Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "blocks 0-5, a rollback to block 3, then blocks 4-5 served again: nothing changes"
+}

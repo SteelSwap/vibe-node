@@ -1,0 +1,197 @@
+{
+ "aligned_valid_flags_dup": {
+  "end": "2027-01-01T06:11:58.491Z",
+  "start": "2027-01-01T06:06:17.847Z",
+  "verdict": "pass"
+ },
+ "body_swap": {
+  "end": "2027-01-01T06:08:34.958Z",
+  "start": "2027-01-01T06:03:53.737Z",
+  "verdict": "pass"
+ },
+ "control": {
+  "end": "2027-01-01T06:07:27.999Z",
+  "start": "2027-01-01T06:03:09.946Z",
+  "verdict": "pass"
+ },
+ "dup_header_repeat": {
+  "end": "2027-01-01T06:11:25.451Z",
+  "start": "2027-01-01T06:05:56.846Z",
+  "verdict": "pass"
+ },
+ "dup_rollback_reserve": {
+  "end": "2027-01-01T06:11:36.124Z",
+  "start": "2027-01-01T06:06:03.145Z",
+  "verdict": "pass"
+ },
+ "foreign_tx_ledger": {
+  "end": "2027-01-01T06:11:44.735Z",
+  "start": "2027-01-01T06:06:11.485Z",
+  "verdict": "pass"
+ },
+ "fork_beyond_k": {
+  "end": "2027-01-01T06:11:16.734Z",
+  "start": "2027-01-01T06:05:50.578Z",
+  "verdict": "pass"
+ },
+ "fork_shorter_depth3": {
+  "end": "2027-01-01T06:11:06.304Z",
+  "start": "2027-01-01T06:05:44.279Z",
+  "verdict": "pass"
+ },
+ "fork_switch_depth3": {
+  "end": "2027-01-01T06:10:57.503Z",
+  "start": "2027-01-01T06:05:38.000Z",
+  "verdict": "pass"
+ },
+ "kes_sig_bitflip": {
+  "end": "2027-01-01T06:10:29.415Z",
+  "start": "2027-01-01T06:05:17.046Z",
+  "verdict": "pass"
+ },
+ "kes_sig_truncated": {
+  "end": "2027-01-01T06:09:02.116Z",
+  "start": "2027-01-01T06:04:14.569Z",
+  "verdict": "pass"
+ },
+ "known_invalid_header": {
+  "end": "2027-01-01T06:10:48.898Z",
+  "start": "2027-01-01T06:05:29.621Z",
+  "verdict": "pass"
+ },
+ "leader_value_too_big": {
+  "end": "2027-01-01T06:10:38.160Z",
+  "start": "2027-01-01T06:05:23.332Z",
+  "verdict": "pass"
+ },
+ "ocert_counter_minus1": {
+  "end": "2027-01-01T06:09:28.461Z",
+  "start": "2027-01-01T06:04:33.311Z",
+  "verdict": "pass"
+ },
+ "rs_block_no": {
+  "end": "2027-01-01T06:07:50.192Z",
+  "start": "2027-01-01T06:03:22.442Z",
+  "verdict": "pass"
+ },
+ "rs_block_size": {
+  "end": "2027-01-01T06:08:16.391Z",
+  "start": "2027-01-01T06:03:41.185Z",
+  "verdict": "pass"
+ },
+ "rs_body_hash": {
+  "end": "2027-01-01T06:08:44.640Z",
+  "start": "2027-01-01T06:04:01.026Z",
+  "verdict": "pass"
+ },
+ "rs_body_size": {
+  "end": "2027-01-01T06:08:53.367Z",
+  "start": "2027-01-01T06:04:08.303Z",
+  "verdict": "pass"
+ },
+ "rs_header_size": {
+  "end": "2027-01-01T06:08:25.171Z",
+  "start": "2027-01-01T06:03:47.471Z",
+  "verdict": "pass"
+ },
+ "rs_issuer_unregistered": {
+  "end": "2027-01-01T06:10:03.304Z",
+  "start": "2027-01-01T06:04:58.301Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_n1": {
+  "end": "2027-01-01T06:07:41.441Z",
+  "start": "2027-01-01T06:03:18.283Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_n2": {
+  "end": "2027-01-01T06:09:19.602Z",
+  "start": "2027-01-01T06:04:27.064Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_period": {
+  "end": "2027-01-01T06:09:54.614Z",
+  "start": "2027-01-01T06:04:52.052Z",
+  "verdict": "pass"
+ },
+ "rs_ocert_unsigned": {
+  "end": "2027-01-01T06:09:45.921Z",
+  "start": "2027-01-01T06:04:45.765Z",
+  "verdict": "pass"
+ },
+ "rs_prev_hash": {
+  "end": "2027-01-01T06:08:07.687Z",
+  "start": "2027-01-01T06:03:34.937Z",
+  "verdict": "pass"
+ },
+ "rs_pv_minor": {
+  "end": "2027-01-01T06:07:34.768Z",
+  "start": "2027-01-01T06:03:14.115Z",
+  "verdict": "pass"
+ },
+ "rs_slot_parent": {
+  "end": "2027-01-01T06:07:58.991Z",
+  "start": "2027-01-01T06:03:28.677Z",
+  "verdict": "pass"
+ },
+ "rs_slot_stale_vrf": {
+  "end": "2027-01-01T06:10:12.021Z",
+  "start": "2027-01-01T06:05:04.551Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_key_unregistered": {
+  "end": "2027-01-01T06:09:37.190Z",
+  "start": "2027-01-01T06:04:39.538Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_output_foreign": {
+  "end": "2027-01-01T06:09:10.915Z",
+  "start": "2027-01-01T06:04:20.816Z",
+  "verdict": "pass"
+ },
+ "rs_vrf_vk_other": {
+  "end": "2027-01-01T06:10:20.729Z",
+  "start": "2027-01-01T06:05:10.777Z",
+  "verdict": "pass"
+ },
+ "tie_outside_window_keep_first": {
+  "end": "2027-01-01T06:12:25.726Z",
+  "start": "2027-01-01T06:06:41.834Z",
+  "verdict": "pass"
+ },
+ "tie_outside_window_keep_first_rev": {
+  "end": "2027-01-01T06:12:34.523Z",
+  "start": "2027-01-01T06:06:48.103Z",
+  "verdict": "pass"
+ },
+ "tie_same_slot_higher_issue_no": {
+  "end": "2027-01-01T06:12:43.251Z",
+  "start": "2027-01-01T06:06:54.331Z",
+  "verdict": "pass"
+ },
+ "tie_same_slot_lower_issue_no": {
+  "end": "2027-01-01T06:12:51.971Z",
+  "start": "2027-01-01T06:07:00.560Z",
+  "verdict": "pass"
+ },
+ "tie_vrf_keep_lower": {
+  "end": "2027-01-01T06:12:17.005Z",
+  "start": "2027-01-01T06:06:35.555Z",
+  "verdict": "pass"
+ },
+ "tie_vrf_switch_lower": {
+  "end": "2027-01-01T06:12:08.241Z",
+  "start": "2027-01-01T06:06:29.306Z",
+  "verdict": "pass"
+ },
+ "wrong_era_block": {
+  "end": "2027-01-01T06:13:10.518Z",
+  "start": "2027-01-01T06:07:13.101Z",
+  "verdict": "pass"
+ },
+ "wrong_era_header": {
+  "end": "2027-01-01T06:13:00.718Z",
+  "start": "2027-01-01T06:07:06.830Z",
+  "verdict": "pass"
+ }
+}

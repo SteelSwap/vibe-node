@@ -1,0 +1,60 @@
+{
+ "case": "fork_beyond_k",
+ "end": "2027-01-01T06:11:16.734Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "NoMoreIntersection"
+  ],
+  "pending": null,
+  "phases": 2,
+  "served_tip": "d87e24badeb4a35a6854a03f44d74226d56df41cc14da8d7f2d77ca1a862f8c0",
+  "stage": "header",
+  "tip": "cbb7b231ef8a418df14e0f99eea9fd105a6d297c23b055f9f3118cf57b2f2a21",
+  "tip_block_no": 7,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-645"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1476-1515 rollForward (checkTime: NoLongerIntersects), 1000-1081 findIntersectionTop (MsgIntersectNotFound), 2213-2218 NoMoreIntersection",
+ "module": "M7.3.8c",
+ "observed": {
+  "connections": 1,
+  "drops": 0,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 11,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": false,
+  "live": null,
+  "needles": {
+   "NoMoreIntersection": 1
+  },
+  "other_drops": 0,
+  "phase": 1,
+  "tip": {
+   "block": 7,
+   "hash": "cbb7b231ef8a418df14e0f99eea9fd105a6d297c23b055f9f3118cf57b2f2a21",
+   "slot": 99
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": false,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "NoMoreIntersection",
+  "tip": "cbb7b231ef8a418df14e0f99eea9fd105a6d297c23b055f9f3118cf57b2f2a21",
+  "tip_name": "pool[7] #7",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with NoMoreIntersection; tip stays at cbb7b231ef8a418d",
+ "start": "2027-01-01T06:11:06.304Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "blocks 0-7 adopted, then a longer fork after block 0 (1'-8'): a rollback of 7 blocks, past k = 5; the victim keeps block 7"
+}

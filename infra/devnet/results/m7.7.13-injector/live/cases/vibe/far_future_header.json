@@ -1,0 +1,70 @@
+{
+ "case": "far_future_header",
+ "end": "2027-01-01T06:15:35.574Z",
+ "expect": {
+  "disconnect": "FarFutureHeaderException",
+  "needles": [
+   "FarFutureHeaderException"
+  ],
+  "pending": "M7.7.13",
+  "phases": 1,
+  "served_tip": "563918396e58ecd69231660429c2479cd20aa9605193eb325497734c790535f6",
+  "stage": "header",
+  "tip": "a234aa5b6f453d163f16b66ef0a59c3b9e844f0eb44b68c0f870d7c06774b992",
+  "tip_block_no": 66,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-805",
+  "VNODE-574"
+ ],
+ "haskell": "ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client/InFutureCheck.hs:115,168 FarFutureHeaderException, 206-207 defaultClockSkew; ouroboros-consensus/src/ouroboros-consensus/Ouroboros/Consensus/MiniProtocol/ChainSync/Client.hs:1781 InFutureHeaderExceedsClockSkew",
+ "module": "M7.3.8i",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 68,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": {
+   "fetched_before_onset_s": null,
+   "hash": "563918396e58ecd69231660429c2479cd20aa9605193eb325497734c790535f6",
+   "lead_s": 4.998883962631226,
+   "onset": 1798784136.7,
+   "parent": "a234aa5b6f453d163f16b66ef0a59c3b9e844f0eb44b68c0f870d7c06774b992",
+   "slot": 1297,
+   "target": 67
+  },
+  "needles": {
+   "FarFutureHeaderException": 2
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 66,
+   "hash": "a234aa5b6f453d163f16b66ef0a59c3b9e844f0eb44b68c0f870d7c06774b992",
+   "slot": 1231
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:47700-127.0.0.1:3001\",\"exception\":\"InFutureHeaderExceedsClockSkew(FarFutureHeaderException('FarFutureHeaderException ageUponArrival=-499791/100000 arrivedPoint=RealPoint(slot=1297, hash=563918396e58ecd6...) arrivalTime=RelativeTime(seconds=Fraction(12470209, 100000)) tolerableClockSkew=2'))\"}",
+  "tip": "a234aa5b6f453d163f16b66ef0a59c3b9e844f0eb44b68c0f870d7c06774b992",
+  "tip_name": "pool[66] #66",
+  "tip_role": "parent",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with FarFutureHeaderException and dropped the connection; tip stays at a234aa5b6f453d16",
+ "start": "2027-01-01T06:14:52.844Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "a forged block's header 5 s before its slot's onset (past the 2 s clock skew, inside the time horizon): the victim drops the connection"
+}

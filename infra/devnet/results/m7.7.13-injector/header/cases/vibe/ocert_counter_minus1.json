@@ -1,0 +1,60 @@
+{
+ "case": "ocert_counter_minus1",
+ "end": "2027-01-01T06:09:28.461Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "CounterTooSmallOCERT"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "62452ab6a03910027ebe3417dea09ac250cbce4c5b1fa6575df0b749c617c1c2",
+  "stage": "header",
+  "tip": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-683"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:626-674 doValidateKESSignature",
+ "module": "M7.3.9",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "CounterTooSmallOCERT": 2
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "hash": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+   "slot": 65
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "WARNING ChainSync.Client.Exception {\"peer\":\"127.0.0.1:49290-127.0.0.1:3029\",\"exception\":\"HeaderError(Point(slot=73, hash=62452ab6a0391002...), HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: CounterTooSmallOCERT(last_counter=1, current_counter=0)')), Tip(point=Point(slot=65, hash=4fc02e2acca9f7fb...), block_number=4), Tip(point=Point(slot=73, hash=62452; WARNING Peer 127.0.0.1:3029: connection ended: HeaderError: (Point(slot=73, hash=62452ab6a0391002...), HeaderProtocolError(error=HardForkValidationErrFromEra('HardForkValidationErrFromEra CONWAY: CounterTooSmallOCERT(last_counter=1, current_counter=0)')), Tip(point=Point(slot=65, hash=4fc02e2acca9f7fb...), block_number=4), Tip(point=Point(slot=73, hash=62452ab6a0391002...), block_number=5))",
+  "tip": "4fc02e2acca9f7fbeb124de64dfb6c0b1a463528c8e5a5824262218e77dd246d",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with CounterTooSmallOCERT; tip stays at 4fc02e2acca9f7fb",
+ "start": "2027-01-01T06:09:19.603Z",
+ "verdict": "pass",
+ "victim": "vibe",
+ "what": "block 4 with opcert counter + 1 (accepted), then block 5 by the same pool with the old counter"
+}

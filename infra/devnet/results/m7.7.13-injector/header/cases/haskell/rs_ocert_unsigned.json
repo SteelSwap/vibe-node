@@ -1,0 +1,65 @@
+{
+ "case": "rs_ocert_unsigned",
+ "end": "2027-01-01T06:04:52.051Z",
+ "expect": {
+  "disconnect": null,
+  "needles": [
+   "InvalidSignatureOCERT"
+  ],
+  "pending": null,
+  "phases": 1,
+  "served_tip": "bd1a5de17b0fc077e94e9203cd7a003101a23d27b352dee3d482e0ee204c0784",
+  "stage": "header",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_block_no": 4,
+  "verdict": "reject",
+  "wait": null
+ },
+ "findings": [
+  "VNODE-683"
+ ],
+ "haskell": "ouroboros-consensus-protocol/src/ouroboros-consensus-protocol/Ouroboros/Consensus/Protocol/Praos.hs:626-674 doValidateKESSignature",
+ "module": "M7.3.9",
+ "observed": {
+  "connections": 1,
+  "drops": 1,
+  "early_drops": 0,
+  "equivalents": {},
+  "headers_sent": 6,
+  "invalid_block_fetched": false,
+  "invalid_header_sent": true,
+  "live": null,
+  "needles": {
+   "InvalidSignatureOCERT": 3
+  },
+  "other_drops": 0,
+  "phase": 0,
+  "tip": {
+   "block": 4,
+   "epoch": 0,
+   "era": "Conway",
+   "hash": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+   "slot": 65,
+   "slotInEpoch": 65,
+   "slotsToEpochEnd": 435,
+   "syncProgress": "0.20"
+  },
+  "victim_exit": null
+ },
+ "outcome": {
+  "disconnected": true,
+  "dropped_early": false,
+  "dropped_other": false,
+  "early_fetch": null,
+  "exited": false,
+  "reason": "InvalidSignatureOCERT",
+  "tip": "ee58a05c2e77dab86cda84a2e43f93aca05a29d0a66bb0be72a40c8b383681b2",
+  "tip_name": "pool[4] #4",
+  "verdict": "rejected"
+ },
+ "reason": "rejected with InvalidSignatureOCERT; tip stays at ee58a05c2e77dab8",
+ "start": "2027-01-01T06:04:45.765Z",
+ "verdict": "pass",
+ "victim": "haskell",
+ "what": "opcert counter + 1, the old cold signature kept"
+}
