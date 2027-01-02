@@ -17,7 +17,12 @@ from pathlib import Path
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
-from vibe.cardano.binary.decoding import DecoderError, DecoderErrorDeserialiseFailure, Version
+from vibe.cardano.binary.decoding import (
+    DecoderError,
+    DecoderErrorDeserialiseFailure,
+    Version,
+    show_decoder_error,
+)
 from vibe.cardano.binary.encoder import serialize_encoding
 from vibe.cardano.ledger.core.base_types import (
     MAX_VERSION,
@@ -362,8 +367,12 @@ _BM_ORACLE = Path(__file__).resolve().parents[1] / "golden" / "blocks_made_decod
 def test_blocks_made_pins_agree_with_haskell_oracle():
     """Every ``test_blocks_made_decoding`` pin against Haskell's own decode.
 
-    The accept/reject verdict at the pin's version, and on acceptance the whole map
-    (pool hash to count, duplicates resolved as Haskell resolved them). The pins'
+    The accept/reject verdict at the pin's version; on acceptance the whole map
+    (pool hash to count, duplicates resolved as Haskell resolved them); on refusal
+    the whole ``show DecoderError`` text, offset included. The outer label is the
+    caller's argument to ``decodeFullDecoder`` (Decoding.hs:109-127): the oracle
+    passes its request type name ``blocks_made``, ``BlocksMade.from_cbor`` passes
+    ``BlocksMade``, so that label alone is swapped before comparing. The pins'
     bytes and versions are the frozen rows', in order, so a new pin needs a new
     Haskell row.
     """
@@ -376,3 +385,8 @@ def test_blocks_made_pins_agree_with_haskell_oracle():
         if row["ok"]:
             bm = BlocksMade.from_cbor(H(hexs), version)
             assert {k.hex(): v for k, v in bm.un_blocks_made.items()} == row["value"]
+        else:
+            with pytest.raises(DecoderError) as e:
+                BlocksMade.from_cbor(H(hexs), version)
+            haskell = row["error"].replace('"blocks_made"', '"BlocksMade"', 1)
+            assert show_decoder_error(e.value) == haskell, (version, hexs)
