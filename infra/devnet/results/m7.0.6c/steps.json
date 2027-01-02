@@ -1,0 +1,332 @@
+[
+  {
+    "ended_utc": "2026-12-30T06:42:25.704Z",
+    "exit": 0,
+    "group": "",
+    "index": 1,
+    "kind": "destructive",
+    "marks": {},
+    "name": "vibe-follows",
+    "needles": {},
+    "reason": "vibe-relay follows the Haskell nodes: at a Haskell tip, block >= 20",
+    "started_utc": "2026-12-30T06:40:38.309Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-30T06:42:27.817Z",
+    "exit": 0,
+    "group": "",
+    "index": 2,
+    "kind": "passive",
+    "marks": {},
+    "name": "chain-at-20",
+    "needles": {
+      "haskell-node-1": {
+        "Exception": 0
+      },
+      "haskell-node-2": {
+        "Exception": 0
+      }
+    },
+    "reason": "both Haskell nodes at one tip, block >= 20",
+    "started_utc": "2026-12-30T06:42:25.815Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-30T06:52:29.628Z",
+    "exit": 0,
+    "group": "",
+    "index": 3,
+    "kind": "state-changing",
+    "marks": {},
+    "name": "tx-load",
+    "needles": {
+      "haskell-node-1": {
+        "Exception": 0
+      },
+      "haskell-node-2": {
+        "Exception": 0
+      }
+    },
+    "reason": "tx load to haskell-node-1,haskell-node-2: submitted 1200, accepted 1200, rejected 0, orphaned 0, errors 0, starved 0, confirmed 1190",
+    "started_utc": "2026-12-30T06:42:27.972Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-30T07:05:02.944Z",
+    "exit": 0,
+    "group": "",
+    "index": 4,
+    "kind": "passive",
+    "marks": {
+      "aligned_valid_flags_dup": {
+        "end": "2026-12-30T07:03:05.702Z",
+        "start": "2026-12-30T06:55:22.864Z",
+        "verdict": "pass"
+      },
+      "body_swap": {
+        "end": "2026-12-30T06:58:37.092Z",
+        "start": "2026-12-30T06:53:15.997Z",
+        "verdict": "pass"
+      },
+      "control": {
+        "end": "2026-12-30T06:56:39.557Z",
+        "start": "2026-12-30T06:52:30.836Z",
+        "verdict": "pass"
+      },
+      "dup_header_repeat": {
+        "end": "2026-12-30T07:02:18.754Z",
+        "start": "2026-12-30T06:55:01.362Z",
+        "verdict": "expected-pending"
+      },
+      "dup_rollback_reserve": {
+        "end": "2026-12-30T07:02:34.062Z",
+        "start": "2026-12-30T06:55:07.855Z",
+        "verdict": "pass"
+      },
+      "foreign_tx_ledger": {
+        "end": "2026-12-30T07:02:47.382Z",
+        "start": "2026-12-30T06:55:16.420Z",
+        "verdict": "pass"
+      },
+      "fork_beyond_k": {
+        "end": "2026-12-30T07:02:02.420Z",
+        "start": "2026-12-30T06:54:55.008Z",
+        "verdict": "pass"
+      },
+      "fork_shorter_depth3": {
+        "end": "2026-12-30T07:01:48.032Z",
+        "start": "2026-12-30T06:54:48.532Z",
+        "verdict": "pass"
+      },
+      "fork_switch_depth3": {
+        "end": "2026-12-30T07:01:34.721Z",
+        "start": "2026-12-30T06:54:42.048Z",
+        "verdict": "pass"
+      },
+      "kes_sig_truncated": {
+        "end": "2026-12-30T06:59:21.739Z",
+        "start": "2026-12-30T06:53:37.518Z",
+        "verdict": "pass"
+      },
+      "ocert_counter_minus1": {
+        "end": "2026-12-30T07:00:01.615Z",
+        "start": "2026-12-30T06:53:56.780Z",
+        "verdict": "pass"
+      },
+      "rs_block_no": {
+        "end": "2026-12-30T06:57:15.580Z",
+        "start": "2026-12-30T06:52:43.709Z",
+        "verdict": "pass"
+      },
+      "rs_block_size": {
+        "end": "2026-12-30T06:58:18.809Z",
+        "start": "2026-12-30T06:53:09.503Z",
+        "verdict": "pass"
+      },
+      "rs_body_hash": {
+        "end": "2026-12-30T06:58:55.336Z",
+        "start": "2026-12-30T06:53:23.521Z",
+        "verdict": "pass"
+      },
+      "rs_body_size": {
+        "end": "2026-12-30T06:59:08.529Z",
+        "start": "2026-12-30T06:53:31.073Z",
+        "verdict": "pass"
+      },
+      "rs_header_size": {
+        "end": "2026-12-30T06:58:00.490Z",
+        "start": "2026-12-30T06:53:03.020Z",
+        "verdict": "pass"
+      },
+      "rs_issuer_unregistered": {
+        "end": "2026-12-30T07:00:54.761Z",
+        "start": "2026-12-30T06:54:22.628Z",
+        "verdict": "pass"
+      },
+      "rs_ocert_n1": {
+        "end": "2026-12-30T06:57:02.248Z",
+        "start": "2026-12-30T06:52:39.365Z",
+        "verdict": "pass"
+      },
+      "rs_ocert_n2": {
+        "end": "2026-12-30T06:59:48.336Z",
+        "start": "2026-12-30T06:53:50.346Z",
+        "verdict": "pass"
+      },
+      "rs_ocert_period": {
+        "end": "2026-12-30T07:00:41.412Z",
+        "start": "2026-12-30T06:54:16.123Z",
+        "verdict": "pass"
+      },
+      "rs_ocert_unsigned": {
+        "end": "2026-12-30T07:00:28.129Z",
+        "start": "2026-12-30T06:54:09.649Z",
+        "verdict": "pass"
+      },
+      "rs_prev_hash": {
+        "end": "2026-12-30T06:57:47.226Z",
+        "start": "2026-12-30T06:52:56.606Z",
+        "verdict": "pass"
+      },
+      "rs_pv_minor": {
+        "end": "2026-12-30T06:56:50.895Z",
+        "start": "2026-12-30T06:52:35.161Z",
+        "verdict": "pass"
+      },
+      "rs_slot_parent": {
+        "end": "2026-12-30T06:57:28.960Z",
+        "start": "2026-12-30T06:52:50.123Z",
+        "verdict": "pass"
+      },
+      "rs_slot_stale_vrf": {
+        "end": "2026-12-30T07:01:08.086Z",
+        "start": "2026-12-30T06:54:29.092Z",
+        "verdict": "pass"
+      },
+      "rs_vrf_key_unregistered": {
+        "end": "2026-12-30T07:00:14.840Z",
+        "start": "2026-12-30T06:54:03.195Z",
+        "verdict": "pass"
+      },
+      "rs_vrf_output_foreign": {
+        "end": "2026-12-30T06:59:35.034Z",
+        "start": "2026-12-30T06:53:43.932Z",
+        "verdict": "pass"
+      },
+      "rs_vrf_vk_other": {
+        "end": "2026-12-30T07:01:21.351Z",
+        "start": "2026-12-30T06:54:35.565Z",
+        "verdict": "pass"
+      },
+      "tie_outside_window_keep_first": {
+        "end": "2026-12-30T07:03:45.570Z",
+        "start": "2026-12-30T06:55:47.626Z",
+        "verdict": "pass"
+      },
+      "tie_outside_window_keep_first_rev": {
+        "end": "2026-12-30T07:03:58.888Z",
+        "start": "2026-12-30T06:55:54.000Z",
+        "verdict": "pass"
+      },
+      "tie_same_slot_higher_issue_no": {
+        "end": "2026-12-30T07:04:12.213Z",
+        "start": "2026-12-30T06:56:00.484Z",
+        "verdict": "pass"
+      },
+      "tie_same_slot_lower_issue_no": {
+        "end": "2026-12-30T07:04:25.592Z",
+        "start": "2026-12-30T06:56:06.967Z",
+        "verdict": "pass"
+      },
+      "tie_vrf_keep_lower": {
+        "end": "2026-12-30T07:03:32.300Z",
+        "start": "2026-12-30T06:55:41.121Z",
+        "verdict": "pass"
+      },
+      "tie_vrf_switch_lower": {
+        "end": "2026-12-30T07:03:18.960Z",
+        "start": "2026-12-30T06:55:34.668Z",
+        "verdict": "pass"
+      },
+      "wrong_era_block": {
+        "end": "2026-12-30T07:05:02.193Z",
+        "start": "2026-12-30T06:56:19.869Z",
+        "verdict": "pass"
+      },
+      "wrong_era_header": {
+        "end": "2026-12-30T07:04:43.898Z",
+        "start": "2026-12-30T06:56:13.393Z",
+        "verdict": "pass"
+      }
+    },
+    "name": "inject-blocks",
+    "needles": {},
+    "reason": "35 pass, 0 expected-before-C2, 1 expected-pending, 0 void, 0 fail",
+    "started_utc": "2026-12-30T06:52:30.175Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-30T07:05:04.047Z",
+    "exit": 0,
+    "group": "",
+    "index": 5,
+    "kind": "passive",
+    "marks": {},
+    "name": "wait-slot-8000",
+    "needles": {},
+    "reason": "wall-clock slot 14536 reached (WAIT_SLOT 8000, waited 0.0 s)",
+    "started_utc": "2026-12-30T07:05:03.045Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-30T07:06:25.463Z",
+    "exit": 0,
+    "group": "",
+    "index": 6,
+    "kind": "destructive",
+    "marks": {},
+    "name": "vibe-relay-synced",
+    "needles": {},
+    "reason": "vibe-relay follows the Haskell nodes: at a Haskell tip, block >= 300; left running",
+    "started_utc": "2026-12-30T07:05:04.337Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-30T07:06:28.568Z",
+    "exit": 0,
+    "group": "",
+    "index": 7,
+    "kind": "state-changing",
+    "marks": {},
+    "name": "submit-to-vibe",
+    "needles": {
+      "haskell-node-1": {
+        "Exception": 4,
+        "Traceback": 0
+      },
+      "vibe-relay": {
+        "Exception": 0,
+        "Traceback": 0
+      }
+    },
+    "reason": "15 transactions: every verdict, every rejection's bytes and every mempool answer are haskell-node-1's",
+    "started_utc": "2026-12-30T07:06:25.567Z",
+    "verdict": "pass",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-30T08:17:36.782Z",
+    "exit": 1,
+    "group": "",
+    "index": 8,
+    "kind": "state-changing",
+    "marks": {},
+    "name": "scenarios-seed-7",
+    "needles": {},
+    "reason": "scenario.sh --all --seed 7 exited 1",
+    "started_utc": "2026-12-30T07:06:28.992Z",
+    "verdict": "fail",
+    "voided_by": null
+  },
+  {
+    "ended_utc": "2026-12-30T09:52:54.957Z",
+    "exit": 0,
+    "group": "",
+    "index": 9,
+    "kind": "destructive",
+    "marks": {},
+    "name": "kill-218-rerun",
+    "needles": {},
+    "reason": "killcycle process-kill of vibe-relay: report ok, unlinked <= 0",
+    "started_utc": "2026-12-30T08:17:39.784Z",
+    "verdict": "pass",
+    "voided_by": null
+  }
+]

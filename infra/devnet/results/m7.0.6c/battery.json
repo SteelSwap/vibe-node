@@ -1,0 +1,87 @@
+{
+  "commit": "0b49299961ae261079d94377f0106f560ffb2012",
+  "compose_files": [
+    {
+      "path": "infra/devnet/docker-compose.yml",
+      "sha256": "007dd0f7cab4a557e0ccf984fc41c7da4eb0ed51b817915f5a4eaa0984e8ddfe"
+    },
+    {
+      "path": "infra/devnet/chaos/docker-compose.chaos.yml",
+      "sha256": "9c5c75ae2b20b7e8e827ee388a7ecc16eb6ac5e19fce191dd862923f85852af1"
+    },
+    {
+      "path": "infra/devnet/injector/docker-compose.injector.yml",
+      "sha256": "2fb15c0870b4d59579d7ec6d466208b6f807fc033059486987ca0f34727737d8"
+    }
+  ],
+  "ended_utc": "2026-12-30T09:52:55.105Z",
+  "exit": 1,
+  "name": "c2-rest",
+  "setup_error": null,
+  "started_utc": "2026-12-30T06:40:34.198Z",
+  "steps": [
+    {
+      "kind": "destructive",
+      "name": "vibe-follows",
+      "reason": "vibe-relay follows the Haskell nodes: at a Haskell tip, block >= 20",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "passive",
+      "name": "chain-at-20",
+      "reason": "both Haskell nodes at one tip, block >= 20",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "state-changing",
+      "name": "tx-load",
+      "reason": "tx load to haskell-node-1,haskell-node-2: submitted 1200, accepted 1200, rejected 0, orphaned 0, errors 0, starved 0, confirmed 1190",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "passive",
+      "name": "inject-blocks",
+      "reason": "35 pass, 0 expected-before-C2, 1 expected-pending, 0 void, 0 fail",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "passive",
+      "name": "wait-slot-8000",
+      "reason": "wall-clock slot 14536 reached (WAIT_SLOT 8000, waited 0.0 s)",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "destructive",
+      "name": "vibe-relay-synced",
+      "reason": "vibe-relay follows the Haskell nodes: at a Haskell tip, block >= 300; left running",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "state-changing",
+      "name": "submit-to-vibe",
+      "reason": "15 transactions: every verdict, every rejection's bytes and every mempool answer are haskell-node-1's",
+      "verdict": "pass",
+      "voided_by": null
+    },
+    {
+      "kind": "state-changing",
+      "name": "scenarios-seed-7",
+      "reason": "scenario.sh --all --seed 7 exited 1",
+      "verdict": "fail",
+      "voided_by": null
+    },
+    {
+      "kind": "destructive",
+      "name": "kill-218-rerun",
+      "reason": "killcycle process-kill of vibe-relay: report ok, unlinked <= 0",
+      "verdict": "pass",
+      "voided_by": null
+    }
+  ]
+}

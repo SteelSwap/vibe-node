@@ -1,0 +1,93 @@
+{
+  "argv": [
+    "infra/devnet/scripts/battery_steps/killcycle_step.sh"
+  ],
+  "commit": "0b49299961ae261079d94377f0106f560ffb2012",
+  "ended_utc": "2026-12-30T09:52:54.957Z",
+  "env": {
+    "active_slots_coeff": 0.05,
+    "epoch_length": 500,
+    "era_fork_slots": {},
+    "era_triggers": {
+      "allegra": 0,
+      "alonzo": 0,
+      "babbage": 0,
+      "conway": 0,
+      "mary": 0,
+      "shelley": 0
+    },
+    "expected_header_protocol_version": [
+      11,
+      6
+    ],
+    "genesis_protocol_version": {
+      "major": 10,
+      "minor": 0
+    },
+    "ledger_snapshots": {
+      "Interval": 100,
+      "MaxDelay": 0,
+      "MinDelay": 0,
+      "RateLimit": 0
+    },
+    "max_kes_evolutions": 60,
+    "profile": "conway",
+    "security_param": 5,
+    "slot_length": 0.1,
+    "slots_per_kes_period": 129600,
+    "start_era": "conway",
+    "system_start": "2026-12-30T06:40:50Z",
+    "testnet_magic": 42
+  },
+  "exit": 0,
+  "group": "",
+  "images": {
+    "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+  },
+  "index": 9,
+  "kind": "destructive",
+  "marks": {},
+  "name": "kill-218-rerun",
+  "needles": {},
+  "reason": "killcycle process-kill of vibe-relay: report ok, unlinked <= 0",
+  "started_utc": "2026-12-30T08:17:39.784Z",
+  "summary": {
+    "detail": {
+      "counts": {
+        "check_errors": 0,
+        "check_failed": 0,
+        "check_passed": 100,
+        "cycles_planned": 100,
+        "cycles_run": 100,
+        "died_on_its_own": 0,
+        "resync_timeouts": 0,
+        "traced_events": 3866,
+        "untraced_runs": 0
+      },
+      "cycles_planned": 100,
+      "failure_count": 0,
+      "failures": [],
+      "killcycle_exit": 0,
+      "mode": "process-kill",
+      "ok": true,
+      "problems": [],
+      "report": "$DEVNET_LOG_DIR/vibe-devnet-<session>-20261230t063944-2dac.battery-c2-rest/09-kill-218-rerun/vibe-devnet-<session>-20261230t063944-2dac.killcycle/report.json",
+      "restore_skipped": false,
+      "restored": null,
+      "seed": 2117046936,
+      "service": "vibe-relay",
+      "unlinked": {
+        "cycles_counted": 100,
+        "last": 0,
+        "limit": 0,
+        "max": 0
+      },
+      "void": false
+    },
+    "reason": "killcycle process-kill of vibe-relay: report ok, unlinked <= 0",
+    "verdict": "pass"
+  },
+  "verdict": "pass",
+  "voided_by": null
+}

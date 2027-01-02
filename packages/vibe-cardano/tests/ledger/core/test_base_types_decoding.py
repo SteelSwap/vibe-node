@@ -3,19 +3,26 @@
 These pin our reading of the Haskell decoders (cited per case) for inputs no
 Haskell golden covers: non-normalised and negative rationals, indefinite
 arrays, bignums, wrong tags, out-of-range words, trailing bytes. They are
-regression pins, not Haskell evidence: each one is confirmed against the
-11.2.4 node by the oracle test at the bottom once the oracle harness (m7.0.8)
-exists.
+regression pins of our reading of the cited Haskell decoders. The
+``BlocksMade`` pins are also Haskell evidence: the test at the bottom checks
+them against the 11.2.4 ledger oracle's frozen answers
+(``blocks_made_decode.oracle.jsonl``, M7.4.1).
 """
 
 from __future__ import annotations
 
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
 from vibe.cardano.binary.decoder import VersionedDecoder
-from vibe.cardano.binary.decoding import DecoderError, DecoderErrorDeserialiseFailure, Version
+from vibe.cardano.binary.decoding import (
+    DecoderError,
+    DecoderErrorDeserialiseFailure,
+    Version,
+    show_decoder_error,
+)
 from vibe.cardano.binary.encoder import serialize_encoding
 from vibe.cardano.ledger.core.base_types import (
     MAX_VERSION,
@@ -312,21 +319,21 @@ _PA, _PB = "581c" + "01" * 28, "581c" + "02" * 28
 # decodeMap doctests (Decoder.hs:783-790: v1 refuses an indefinite map, v2
 # accepts it) and prop_shouldFailMapWithDupKeys (duplicates fail from v9,
 # vendor/cardano-ledger/libs/cardano-ledger-binary/test/Test/Cardano/Ledger/Binary/Failure.hs:54-60).
-@pytest.mark.parametrize(
-    ("version", "hexs", "expected"),
-    [
-        (10, f"a2{_PA}01{_PB}02", {1, 2}),
-        (10, f"bf{_PA}01{_PB}02ff", {1, 2}),
-        (9, f"a2{_PA}01{_PA}02", None),  # duplicate key, from v9
-        (8, f"a2{_PA}01{_PA}02", {2}),  # Map.fromList: last wins
-        (1, f"a2{_PA}01{_PB}02", {1, 2}),
-        (1, f"a2{_PB}02{_PA}01", None),  # keys not increasing
-        (1, f"bf{_PA}01ff", None),  # decodeMapLen: definite only
-        (10, "a1581b" + "01" * 27 + "01", None),  # 27-byte key hash
-        (10, f"a1{_PA}20", None),  # negative Natural
-        (10, f"a1{_PA}c249010000000000000000", {2**64}),  # bignum Natural
-    ],
-)
+_BLOCKS_MADE_PINS = [
+    (10, f"a2{_PA}01{_PB}02", {1, 2}),
+    (10, f"bf{_PA}01{_PB}02ff", {1, 2}),
+    (9, f"a2{_PA}01{_PA}02", None),  # duplicate key, from v9
+    (8, f"a2{_PA}01{_PA}02", {2}),  # Map.fromList: last wins
+    (1, f"a2{_PA}01{_PB}02", {1, 2}),
+    (1, f"a2{_PB}02{_PA}01", None),  # keys not increasing
+    (1, f"bf{_PA}01ff", None),  # decodeMapLen: definite only
+    (10, "a1581b" + "01" * 27 + "01", None),  # 27-byte key hash
+    (10, f"a1{_PA}20", None),  # negative Natural
+    (10, f"a1{_PA}c249010000000000000000", {2**64}),  # bignum Natural
+]
+
+
+@pytest.mark.parametrize(("version", "hexs", "expected"), _BLOCKS_MADE_PINS)
 def test_blocks_made_decoding(version, hexs, expected):
     if expected is None:
         with pytest.raises(DecoderError):
@@ -350,10 +357,36 @@ def test_blocks_made_encoding_switches_to_indefinite_above_23():
         bm(1).un_blocks_made[bytes(28)] = 1  # type: ignore[index]
 
 
-@pytest.mark.oracle
-@pytest.mark.skip(
-    reason="oracle: needs the live 11.2.4 decode oracle (m7.0.8, not on main yet); "
-    "confirms every accept/reject pin in this module against Haskell decodeFullDecoder"
-)
-def test_decoding_pins_agree_with_haskell_oracle():
-    raise AssertionError("unreachable until the oracle harness lands")
+#: Haskell's answers to the BlocksMade pins (the 11.2.4 ledger oracle's ``encode`` op
+#: with ``value_cbor``: ``decodeFullDecoder version`` of ``decCBOR @BlocksMade``, then
+#: the value's ``ToJSON``), frozen by ``python -m vibe.tools.oracle.blocks_made_decode_vectors``;
+#: the meta beside it names the pinned image.
+_BM_ORACLE = Path(__file__).resolve().parents[1] / "golden" / "blocks_made_decode.oracle.jsonl"
+
+
+def test_blocks_made_pins_agree_with_haskell_oracle():
+    """Every ``test_blocks_made_decoding`` pin against Haskell's own decode.
+
+    The accept/reject verdict at the pin's version; on acceptance the whole map
+    (pool hash to count, duplicates resolved as Haskell resolved them); on refusal
+    the whole ``show DecoderError`` text, offset included. The outer label is the
+    caller's argument to ``decodeFullDecoder`` (Decoding.hs:109-127): the oracle
+    passes its request type name ``blocks_made``, ``BlocksMade.from_cbor`` passes
+    ``BlocksMade``, so that label alone is swapped before comparing. The pins'
+    bytes and versions are the frozen rows', in order, so a new pin needs a new
+    Haskell row.
+    """
+    import json
+
+    rows = [json.loads(line) for line in _BM_ORACLE.read_text().splitlines() if line]
+    assert [(r["version"], r["cbor"]) for r in rows] == [(v, h) for v, h, _ in _BLOCKS_MADE_PINS]
+    for (version, hexs, expected), row in zip(_BLOCKS_MADE_PINS, rows, strict=True):
+        assert (expected is not None) == row["ok"], (version, hexs, row)
+        if row["ok"]:
+            bm = BlocksMade.from_cbor(H(hexs), version)
+            assert {k.hex(): v for k, v in bm.un_blocks_made.items()} == row["value"]
+        else:
+            with pytest.raises(DecoderError) as e:
+                BlocksMade.from_cbor(H(hexs), version)
+            haskell = row["error"].replace('"blocks_made"', '"BlocksMade"', 1)
+            assert show_decoder_error(e.value) == haskell, (version, hexs)

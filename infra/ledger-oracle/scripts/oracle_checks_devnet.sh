@@ -56,6 +56,18 @@
 # and "=== GT-TAR-END". The writer refuses any family whose data differs from
 # its first freeze (genesis_traces.FIRST_FREEZE_FILES), and that step fails.
 #
+# EDGE_N2N_FREEZE=1 (M7.0.8c, VNODE-488) asks the decode-edge probes' GenTx bytes
+# over node-to-node (vibe.tools.oracle.decode_edge_vectors --freeze-n2n, the
+# oracle's gentx kind) with that image, runs its --check-n2n, and prints
+# n2n-answers.jsonl.gz and n2n-answers.meta.json as a base64 tar between
+# "=== EDGE-N2N-TAR-BEGIN" and "=== EDGE-N2N-TAR-END". The frozen N2C answers
+# are not touched. SKIP_CHECKS=1 runs it alone.
+#
+# BM_FREEZE=1 (M7.4.1, VNODE-445) freezes vibe.tools.oracle.blocks_made_decode_vectors
+# (the BlocksMade decode pins, through the encode op's value_cbor) with that
+# image, runs its --check, and prints blocks_made_decode.oracle.jsonl and its
+# meta as a base64 tar between "=== BM-TAR-BEGIN" and "=== BM-TAR-END".
+#
 # ALLOW_UNPINNED=1 lets an image that is not pinned answer the --check modes and
 # the tests (VIBE_LEDGER_ORACLE_ALLOW_UNPINNED=1): a cross-architecture reading
 # of a build that cannot be pinned yet. Nothing can be frozen then (the client's
@@ -78,8 +90,9 @@ set -euo pipefail
 IMAGE="${VIBE_LEDGER_ORACLE_IMAGE:-vibe-node/ledger-oracle:11.2.4-e7}"
 UNPINNED="${ALLOW_UNPINNED:-0}"
 if [ "$UNPINNED" = 1 ] && { [ "${BBODY_FREEZE:-0}" = 1 ] || [ "${HFPV11_FREEZE:-0}" = 1 ] \
-    || [ "${RP_FREEZE:-0}" = 1 ] || [ "${LOE_FREEZE:-0}" = 1 ] || [ "${GT_FREEZE:-0}" = 1 ]; }; then
-    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE, RP_FREEZE, LOE_FREEZE and GT_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
+    || [ "${RP_FREEZE:-0}" = 1 ] || [ "${LOE_FREEZE:-0}" = 1 ] || [ "${GT_FREEZE:-0}" = 1 ] \
+    || [ "${EDGE_N2N_FREEZE:-0}" = 1 ] || [ "${BM_FREEZE:-0}" = 1 ]; }; then
+    echo "oracle_checks: BBODY_FREEZE, HFPV11_FREEZE, RP_FREEZE, LOE_FREEZE, GT_FREEZE, EDGE_N2N_FREEZE and BM_FREEZE need a pinned image; ALLOW_UNPINNED=1 is set" >&2
     exit 2
 fi
 C=(docker compose -f infra/devnet/docker-compose.yml -p "$PROJECT")
@@ -252,6 +265,26 @@ if [ "${RP_FREEZE:-0}" = 1 ]; then
     tar -C "$G" -czf - real_point.oracle.jsonl real_point.oracle.meta.json | base64 -w 0
     echo
     echo "=== RP-TAR-END"
+fi
+
+if [ "${EDGE_N2N_FREEZE:-0}" = 1 ]; then
+    E=tests/conformance/vectors/oracle-decode/edges
+    step edge-n2n-freeze -m vibe.tools.oracle.decode_edge_vectors --freeze-n2n
+    step edge-n2n-check -m vibe.tools.oracle.decode_edge_vectors --check-n2n
+    echo "=== EDGE-N2N-TAR-BEGIN"
+    tar -C "$E" -czf - n2n-answers.jsonl.gz n2n-answers.meta.json | base64 -w 0
+    echo
+    echo "=== EDGE-N2N-TAR-END"
+fi
+
+if [ "${BM_FREEZE:-0}" = 1 ]; then
+    G=packages/vibe-cardano/tests/ledger/golden
+    step bm-freeze -m vibe.tools.oracle.blocks_made_decode_vectors
+    step bm-check -m vibe.tools.oracle.blocks_made_decode_vectors --check
+    echo "=== BM-TAR-BEGIN"
+    tar -C "$G" -czf - blocks_made_decode.oracle.jsonl blocks_made_decode.oracle.meta.json | base64 -w 0
+    echo
+    echo "=== BM-TAR-END"
 fi
 
 if [ -n "${LOE_DRY:-}" ]; then
