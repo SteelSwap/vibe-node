@@ -21,8 +21,8 @@ pass alike for every case and are covered elsewhere. The comparison, per case:
 * a rejection is the one ``UtxosFailure`` of the hard-fork ``ApplyTxErr``; for
   ``CollectErrors [BadTranslation e]`` the ``ConwayContextError`` constructor (its
   sum tag, the Babbage tag inside tag 8) and its payload decoded from Haskell's bytes
-  equal vibe's. vibe's own encoder of that payload is held for M7.8.10
-  (``encode_conway_context_error`` raises), so no bytes of vibe's are compared there;
+  equal vibe's, and since M7.8.10c the whole reason is the fixed header and vibe's
+  ``encode_conway_context_error`` of the error, byte for byte;
 * the debug blob: the ``PlutusFailure`` base64 is vibe's
   :func:`~vibe.cardano.ledger.core.plutus.evaluate.encode_plutus_with_context` byte for
   byte, its ``ScriptContext`` ``Data`` is vibe's byte for byte, and its text starts
@@ -279,6 +279,32 @@ def test_vibe_ref_input_and_phase2_verdict_matches_haskell(name: str) -> None:
     assert accepted is (_cases()[name]["outcome"] == "MsgAcceptTx")
 
 
+#: ``[[6, [[1, [0, [0, [1, [[3, ...`` : the HFC's Conway ``ApplyTxErr`` of one
+#: ``ConwayUtxowFailure (UtxoFailure (UtxosFailure (CollectErrors [BadTranslation e])))``,
+#: so the reason is this header and ``e``'s bytes.
+_BAD_TRANSLATION_HEAD = bytes.fromhex("818206818201820082008201818203")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "v1_mint_with_inline_datum_reference_input",  # [8, [4, [0, txIn]]]
+        "v2_mint_with_drep_vote",  # [12, VotingProcedures]
+        "v3_spend_input_also_referenced",  # [15, NonEmpty TxIn]
+    ],
+)
+def test_vibe_encodes_haskells_bad_translation_bytes(name: str) -> None:
+    """The ``BadTranslation`` rejections: Haskell's reason is the header and vibe's
+    ``encode_conway_context_error`` of vibe's error (Conway/TxInfo.hs:244-268), exactly.
+    """
+    from vibe.cardano.ledger.eras.conway.tx_info import encode_conway_context_error
+
+    reason = bytes.fromhex(_cases()[name]["reason_hex"])
+    assert reason.startswith(_BAD_TRANSLATION_HEAD), reason[:16].hex()
+    _haskell, err = _bad_translation(name)
+    assert reason == _BAD_TRANSLATION_HEAD + encode_conway_context_error(err)
+
+
 def test_v2_with_votes_is_voting_procedures_field_not_supported() -> None:
     """TxInfo.hs:375-404: a V2 script's context refuses the transaction's votes (tag 12)."""
     haskell, vibe = _bad_translation("v2_mint_with_drep_vote")
@@ -287,8 +313,8 @@ def test_v2_with_votes_is_voting_procedures_field_not_supported() -> None:
     assert isinstance(vibe, conway.VotingProceduresFieldNotSupported)
     tx = bytes.fromhex(_cases()["v2_mint_with_drep_vote"]["tx"])
     # The payload is the transaction's VotingProcedures, as Haskell re-encodes them,
-    # and vibe's error carries the same ones (EncCBOR VotingProcedures, not the
-    # ContextError encoder held for M7.8.10).
+    # and vibe's error carries the same ones (the whole reason's bytes are checked by
+    # test_vibe_encodes_haskells_bad_translation_bytes).
     assert payload == cbor2.loads(tx)[0][19]
     assert enc_voting_procedures(vibe.voting_procedures) == cbor2.dumps(payload)
 

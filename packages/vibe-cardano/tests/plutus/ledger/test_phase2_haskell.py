@@ -11,9 +11,8 @@ earlier failed, so every rejection must be the UTXOS failure alone, and is compa
 part by part:
 
 * the verdict: accepted when the scripts' outcome matches ``is_valid``;
-* ``CollectErrors``: the errors, in order (``NoCostModel`` byte for byte; the
-  payload of ``BadTranslation`` is the ``ContextError`` encoder held for M7.8.10,
-  so only its constructor);
+* ``CollectErrors``: the errors, in order, each as Haskell encodes it (``NoCostModel``,
+  and ``BadTranslation`` with its ``ContextError`` since M7.8.10c);
 * ``ValidationTagMismatch _ (FailedUnexpectedly fs)``: per failure, in order, the
   ``PlutusFailure`` bytes (base64 of ``serialize' pwc``) equal vibe's
   :func:`~vibe.cardano.ledger.core.plutus.evaluate.encode_plutus_with_context`,
@@ -341,11 +340,8 @@ def test_phase2_verdict_and_failure_match_haskell(env: Env, name: str) -> None:
         haskell = utxos[1]
         assert len(haskell) == len(vibe.collect.errors)
         for h, v in zip(haskell, vibe.collect.errors, strict=True):
-            if isinstance(v, BadTranslation):
-                assert h[0] == 3, h  # the ContextError payload encoder is held (M7.8.10)
-            else:
-                assert isinstance(v, NoCostModel)
-                assert h == cbor2.loads(encode_collect_error(v)), h
+            assert isinstance(v, (BadTranslation, NoCostModel)), v
+            assert h == cbor2.loads(encode_collect_error(v)), h
         return
     assert utxos[0] == 0, utxos  # ValidationTagMismatch
     _, is_valid, description = utxos

@@ -197,8 +197,8 @@ def test_vibe_eval_timelock_matches_haskell() -> None:
 
 
 #: Haskell's ``NoRedeemer`` of a certificate or voter purpose: vibe builds the same
-#: ``CollectErrors``, but its ``EncCBOR (ConwayPlutusPurpose AsItem)`` of a certificate
-#: or voter item is held with M7.8.10's TxCert/Voter encoders (``_enc_purpose_as_item``).
+#: ``CollectErrors``, and since M7.8.10c its ``EncCBOR (ConwayPlutusPurpose AsItem)`` of
+#: a certificate or voter item is UTXOW's (``_enc_purpose_as_item``), so the bytes agree.
 _HELD_PURPOSE = re.compile(r"NoRedeemer \((ConwayCertifying|ConwayVoting)")
 
 

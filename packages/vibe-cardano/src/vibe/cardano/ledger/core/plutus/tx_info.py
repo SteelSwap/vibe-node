@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from vibe.cardano.core_types import (
     Budget,
@@ -62,6 +62,7 @@ __all__ = [
     "PastHorizon",
     "TxOutFromInput",
     "TxOutFromOutput",
+    "encode_tx_out_source",
     "TxOutSource",
     "ada_symbol",
     "ada_token",
@@ -112,6 +113,22 @@ class TxOutFromOutput:
 
 TxOutSource = TxOutFromInput | TxOutFromOutput
 """Haskell: ``data TxOutSource`` (TxInfo.hs:90-93); CBOR sum tags 0 and 1 (:98-102)."""
+
+
+def encode_tx_out_source(e: Any, src: TxOutSource) -> None:
+    """``EncCBOR TxOutSource`` (TxInfo.hs:99-102): ``[0, txIn]`` or ``[1, txIx]``.
+
+    The ``TxIx`` is a ``Word16`` (``encodeWord16``).
+    """
+    from vibe.cardano.ledger.core.tx_in import encode_tx_in
+
+    e.encode_list_len(2)
+    if isinstance(src, TxOutFromInput):
+        e.encode_word(0)
+        encode_tx_in(e, src.tx_in)
+    else:
+        e.encode_word(1)
+        e.encode_word16(src.tx_ix)
 
 
 def tx_in_to_text(tx_in: TxIn) -> str:

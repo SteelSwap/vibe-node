@@ -1214,9 +1214,9 @@ entry, set order, past-horizon injection) are pinned by unit tests.
 
 **Node-path reachability:** text only: a transaction whose validity bound is past the horizon fails phase 1 in both nodes; the text reaches a client only inside an N2C `ApplyTxErr` (M7.8.10).
 
-**Implications:** the reject text differs (and the CBOR of the error, once the `ContextError` encoder exists: module 5.9b held it for M7.8.10, see "the `ConwayContextError` CBOR encoder is not ported" below).
+**Implications:** the reject text differs, and so do that text's bytes inside the error's CBOR; every other byte is Haskell's since M7.8.10c ported the `ContextError` encoder (see "the `ConwayContextError` CBOR encoder is not ported" below).
 
-**Status:** open, text only; recorded for M7.8.10 with the `ContextError` encoder (held by 5.9b).
+**Status:** open, text only. Since M7.8.10c's `ContextError` encoder every other byte of the error is Haskell's; the two utxo-order strict xfails (`divergences/ledger-tx.toml`) now hold the text alone.
 
 **Discovered during:** M7.5.9a
 
@@ -1350,6 +1350,8 @@ Evidence (`packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v3.py`):
 
 ## Plutus — the `ConwayContextError` CBOR encoder is not ported
 
+**Resolved (M7.8.10c, 2027-01-02).** `encode_conway_context_error` writes Conway's, Babbage's and Alonzo's sums as Haskell does, and a `BadTranslation` rejection reaches an N2C client as `MsgRejectTx` with Haskell's bytes. The record below is kept as it was found.
+
 **Spec reference:** none. Haskell: `EncCBOR (ConwayContextError era)` (Conway/TxInfo.hs:244-268): `[tag, payload]` with tags 8 to 15, the Babbage error under tag 8.
 
 **Era:** Conway
@@ -1366,6 +1368,6 @@ Evidence (`packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v3.py`):
 
 **Implications:** until the encoder exists, an N2C client gets a closed connection instead of Haskell's `MsgRejectTx` for every Conway transaction whose rejection holds a `BadTranslation`. Two examples are a PlutusV1/V2 script next to a Conway-only body field, certificate, Byron output or unknown input, and a redeemer pointing at nothing.
 
-**Status:** held off (M7.8.10, with M7.1.9's encoders; milestones.md, wave K, M7.5.9b).
+**Status:** resolved in M7.8.10c (VNODE-819, 2027-01-02). The 38 V1/V2 rejections now agree on the whole `ApplyTxError` on all three paths, as do the gate corpus's `plutus_extra_redeemer`, M7.4.7's 48 certificate and voter `NoRedeemer` purposes and the v3-reject battery's three `BadTranslation` reasons; their 13 strict xfails are deleted. What is left is text only: the past-horizon case's `TimeTranslationPastHorizon` text, Haskell's `show` of `PastHorizonException` (the call stack names one build's GHC unit IDs), in `divergences/ledger-tx.toml`.
 
 **Discovered during:** M7.5.9b

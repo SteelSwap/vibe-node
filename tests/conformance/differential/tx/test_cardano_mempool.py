@@ -9,8 +9,8 @@ the HFC tick, the UTxO tables) on frozen Haskell states
   for a local client, the FIFOs, the timeouts on a simulated clock;
   Mempool/Update.hs:60-454): every decodable non-Plutus case gives Haskell's stage,
   TxId and era-local ``ApplyTxError`` bytes; since M7.4.9b (the phase-2 rules) so does
-  every Plutus case, except the ``BadTranslation`` bytes of ``plutus_extra_redeemer``
-  (held with the context-error encoder, M7.8.10, PLU-1);
+  every Plutus case, ``plutus_extra_redeemer``'s ``BadTranslation`` bytes included
+  since M7.8.10c (the context-error encoder);
 * revalidation (``implSyncWithLedger``, Update.hs:529-692; ``revalidateTxsFor``,
   Mempool/Impl/Common.hs:423-528): after the LedgerDB tip moves to a state Haskell
   froze, vibe keeps and drops exactly the transactions Haskell accepts and rejects
@@ -172,63 +172,36 @@ def test_the_n2c_chunks_cover_every_version_3_row() -> None:
         assert all(vs[r["n"]]["stage"] != "undecodable" for r in V3), pv
 
 
-_PHASE2: dict[int, tuple[list[Any], int, Counter[str]]] = {}
+_PHASE2: dict[int, tuple[list[Any], int]] = {}
 
 
-def _phase2(pv: int) -> tuple[list[Any], int, Counter[str]]:
-    """The Plutus kinds through the mempool: wrong verdicts, fail-closed cases, held cases.
-
-    A case is held when its error bytes need ``encode_conway_context_error``
-    (``EncCBOR (ConwayContextError era)``, TxInfo.hs:244-268), which raises until
-    M7.8.10 ports the ``TxCert``/``Voter`` purpose encoders.
-    """
+def _phase2(pv: int) -> tuple[list[Any], int]:
+    """The Plutus kinds through the mempool: wrong verdicts and fail-closed cases."""
     if pv in _PHASE2:
         return _PHASE2[pv]
     sink = _sink(pv)
-    wrong, closed, held = [], 0, Counter[str]()
+    wrong, closed = [], 0
     for r, v in tx_corpus.iter_rows(pv):
         if r["kind"] not in PHASE2 or v["stage"] == "undecodable":
             continue
-        try:
-            got = sink.judge(r)
-        except NotImplementedError as e:
-            if not str(e).startswith("encode_conway_context_error"):
-                raise
-            held[r["kind"]] += 1
-            continue
+        got = sink.judge(r)
         if got[0] == "fail_closed":
             closed += 1
         elif got != _want(v):
             wrong.append((r["n"], r["kind"], _want(v), got))
-    _PHASE2[pv] = (wrong, closed, held)
+    _PHASE2[pv] = (wrong, closed)
     return _PHASE2[pv]
 
 
 @pytest.mark.parametrize("pv", PVS)
 def test_plutus_kinds_match_haskell(pv: int) -> None:
     """The 430 Plutus cases per PV through the mempool since M7.4.9b: Haskell's stage, TxId
-    and bytes, none fails closed. Only ``plutus_extra_redeemer``'s 20 cases are held (their
-    ``BadTranslation`` bytes, the next test).
+    and bytes, none fails closed. ``plutus_extra_redeemer``'s ``BadTranslation`` payload
+    included since M7.8.10c (``encode_conway_context_error``).
     """
-    wrong, closed, held = _phase2(pv)
+    wrong, closed = _phase2(pv)
     assert not wrong, wrong[:3]
     assert closed == 0, closed
-    assert held == Counter({"plutus_extra_redeemer": 20}), held
-
-
-@pytest.mark.parametrize("pv", PVS)
-def test_plutus_extra_redeemer_bytes_wait_on_m7_8_10(pv: int) -> None:
-    """``plutus_extra_redeemer`` through the mempool: the ``BadTranslation`` payload's
-    ``EncCBOR (ConwayContextError)`` (TxInfo.hs:244-268) is held with M7.8.10's purpose
-    encoders. Strict xfail (mempool-forge.toml, PLU-1), as test_tx_corpus.py's library-sink
-    rows.
-    """
-    _wrong, _closed, held = _phase2(pv)
-    if held:
-        raise NotImplementedError(
-            f"encode_conway_context_error: {sum(held.values())} plutus_extra_redeemer cases "
-            f"at pv{pv} (M7.8.10)"
-        )
 
 
 # ---------------------------------------------------------------------------

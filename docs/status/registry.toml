@@ -1523,6 +1523,14 @@ findings = ["LTX-13", "SER-6", "N2C-08", "N2C-09", "N2C-SUBMIT-CODEC", "MEMP-7",
 labels = []
 
 [[module]]
+id = "m7.8.10c"
+slug = "conway-context-error-encoder"
+session = "S4a"
+kind = "repair"
+findings = []
+labels = []
+
+[[module]]
 id = "m7.8.11"
 slug = "local-txmonitor"
 session = "S8a"

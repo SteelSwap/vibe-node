@@ -41,6 +41,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.binary.decoder import VersionedDecoder, allow_tag
 from vibe.cardano.binary.decoding import ERA_PROT_VER_LOW, TokenType, Version
@@ -91,6 +92,8 @@ from vibe.cardano.ledger.eras.alonzo.plutus.context import (
 
 __all__ = [
     "ALONZO_CONTEXT_ERROR_TAGS",
+    "EncodeInto",
+    "encode_alonzo_context_error",
     "AlonzoContextError",
     "CertificateNotSupported",
     "ImpossibleContextError",
@@ -199,6 +202,36 @@ ALONZO_CONTEXT_ERROR_TAGS: dict[type, int] = {
     PlutusPurposeNotSupported: 10,
     ImpossibleContextError: 11,
 }
+
+#: ``encCBOR`` of an era's ``TxCert`` and ``PlutusPurpose AsItem`` onto an encoder: the
+#: payload encoders a context-error sum needs (the era's own, e.g. Conway's).
+EncodeInto = Callable[[Any, Any], None]
+
+
+def encode_alonzo_context_error(
+    e: Any,
+    err: AlonzoContextError,
+    *,
+    enc_tx_cert: EncodeInto,
+    enc_purpose_item: EncodeInto,
+) -> None:
+    """``EncCBOR (AlonzoContextError era)`` (Plutus/TxInfo.hs:266-281): ``[tag, payload]``.
+
+    ``Sum`` with :data:`ALONZO_CONTEXT_ERROR_TAGS`: a ``TxIn``, a ``Text`` (``encodeString``),
+    the era's ``TxCert``, the era's ``PlutusPurpose AsItem``, a ``Text``.
+    """
+    from vibe.cardano.ledger.core.tx_in import encode_tx_in
+
+    e.encode_list_len(2)
+    e.encode_word(ALONZO_CONTEXT_ERROR_TAGS[type(err)])
+    if isinstance(err, TranslationLogicMissingInput):
+        encode_tx_in(e, err.tx_in)
+    elif isinstance(err, (TimeTranslationPastHorizon, ImpossibleContextError)):
+        e.encode_string(err.text)
+    elif isinstance(err, CertificateNotSupported):
+        enc_tx_cert(e, err.tx_cert)
+    else:
+        enc_purpose_item(e, err.purpose)
 
 
 # --- the lenses, over the facade's types ---------------------------------------------
