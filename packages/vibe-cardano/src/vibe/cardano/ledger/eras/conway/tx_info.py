@@ -15,9 +15,9 @@ PlutusV1/V2 translations (module 5.9a, ``m7.5.9a-txinfo-common-v1v2``), which ru
 :mod:`vibe.cardano.ledger.eras.conway.tx_info_v3` (both imported inside the functions,
 so this contract imports no implementation). Verified on all 100 Conway
 ``translations.cbor`` goldens (V1, V2 and V3) against the pinned 11.2.4 oracle.
-Still a stub: the CBOR encoder (``encode_conway_context_error``), held with its owner
-in docs/development/milestones.md; it raises, which ends an N2C client's connection
-where Haskell sends ``MsgRejectTx`` (docs/specs/gaps/plutus.md).
+The CBOR encoder (``encode_conway_context_error``, M7.8.10c) writes Conway's,
+Babbage's and Alonzo's sums as Haskell does, so a ``BadTranslation`` rejection
+reaches an N2C client as ``MsgRejectTx`` with Haskell's bytes.
 
 Translation results are the plutus-ledger-api values of the language version
 (``PlutusLedgerApi.V<n>.TxInfo`` etc.: the facade's ``ledger_api_v1`` and
@@ -175,21 +175,63 @@ CONWAY_CONTEXT_ERROR_TAGS: dict[type, int] = {
 }
 
 
-def encode_conway_context_error(err: ConwayContextError) -> bytes:
+def encode_conway_context_error(err: ConwayContextError, version: int = 9) -> bytes:
     """``EncCBOR (ConwayContextError era)`` (TxInfo.hs:244-268): ``[tag, payload]``.
 
-    Held, owner M7.8.10 (N2C error text), with M7.1.9's certificate and voter
-    encoders; docs/development/milestones.md, wave K, M7.5.9b. Never a verdict, but
-    the node's N2C ``MsgRejectTx`` encoding reaches this function, so until it is
-    ported a ``BadTranslation`` rejection ends the client's connection where Haskell
-    replies (docs/specs/gaps/plutus.md; M7.5.9d's
-    ``test_vibe_gives_haskells_whole_error``). The payload encoders exist
-    (``governance/_wire.py``; ``rules/utxow.py``'s ``PlutusPurpose AsItem``); the
-    Babbage and Alonzo sum encoders under tag 8 do not.
+    ``Sum`` with :data:`CONWAY_CONTEXT_ERROR_TAGS` (8 to 15). The payloads are Conway's:
+    the Babbage error (``EncCBOR (BabbageContextError era)``, which writes Alonzo's
+    below it), a ``TxCert`` (:func:`governance._wire.encode_conway_tx_cert`), a
+    ``ConwayPlutusPurpose AsItem`` (UTXOW's ``_enc_purpose_item``), a ``Coin``, the
+    ``VotingProcedures`` map, the ``OSet (ProposalProcedure era)`` (``encodeTag
+    setTag <> encodeStrictSeq``, Data/OSet/Strict.hs:112-113, in the body's order), a
+    ``Coin``, and the ``NonEmpty TxIn`` (``encodeList``). ``version`` is the encoding
+    version: an ``ApplyTxErr`` of Conway is written at ``eraProtVerLow`` (9), where
+    Babbage's sum still writes Alonzo's tags 1 and 7 flat.
     """
-    raise NotImplementedError(
-        "encode_conway_context_error: held for M7.8.10 (needs M7.1.9's TxCert/Voter encoders)"
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import encode_list, serialize_encoding
+    from vibe.cardano.ledger.core.tx_in import encode_tx_in
+    from vibe.cardano.ledger.eras.babbage.tx_info import encode_babbage_context_error
+    from vibe.cardano.ledger.eras.conway.governance._wire import (
+        SET_TAG,
+        enc_coin,
+        enc_proposal_procedure,
+        enc_seq,
+        enc_voting_procedures,
+        encode_conway_tx_cert,
     )
+    from vibe.cardano.ledger.eras.conway.rules.utxow import _enc_purpose_item
+
+    def purpose_item(e: object, purpose: object) -> None:
+        _enc_purpose_item(e, int(purpose.tag), purpose.item)  # type: ignore[arg-type,attr-defined]
+
+    def write(e: object) -> None:
+        e.encode_list_len(2)  # type: ignore[attr-defined]
+        e.encode_word(CONWAY_CONTEXT_ERROR_TAGS[type(err)])  # type: ignore[attr-defined]
+        if isinstance(err, BabbageContextError):
+            encode_babbage_context_error(
+                e,
+                err.error,  # type: ignore[arg-type]
+                enc_tx_cert=encode_conway_tx_cert,  # type: ignore[arg-type]
+                enc_purpose_item=purpose_item,
+            )
+        elif isinstance(err, CertificateNotSupported):
+            encode_conway_tx_cert(e, err.tx_cert)  # type: ignore[arg-type]
+        elif isinstance(err, PlutusPurposeNotSupported):
+            purpose_item(e, err.purpose)
+        elif isinstance(
+            err, (CurrentTreasuryFieldNotSupported, TreasuryDonationFieldNotSupported)
+        ):
+            e.encode_pre_encoded(enc_coin(err.coin))  # type: ignore[attr-defined]
+        elif isinstance(err, VotingProceduresFieldNotSupported):
+            e.encode_pre_encoded(enc_voting_procedures(err.voting_procedures))  # type: ignore[attr-defined]
+        elif isinstance(err, ProposalProceduresFieldNotSupported):
+            e.encode_tag(SET_TAG)  # type: ignore[attr-defined]
+            e.encode_pre_encoded(enc_seq(err.proposal_procedures, enc_proposal_procedure))  # type: ignore[attr-defined]
+        else:
+            encode_list(e, encode_tx_in, err.common)  # type: ignore[arg-type]
+
+    return serialize_encoding(Version(version), write)  # type: ignore[arg-type]
 
 
 # --- Translation (EraPlutusTxInfo l ConwayEra, TxInfo.hs:420-547) ------------

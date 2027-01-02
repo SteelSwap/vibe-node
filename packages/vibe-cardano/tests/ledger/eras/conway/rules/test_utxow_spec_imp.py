@@ -63,8 +63,8 @@ identical certificates" (an ``OSet`` drops them; on the wire they do not decode)
 rule's verdict on the value Imp submits is checked, and so is the decoder's rejection,
 which is Haskell's.
 
-``BadTranslation`` failures (BI :46-60, :98-112) are compared typed only: the
-``ConwayContextError`` CBOR encoder is held for M7.8.10.
+``BadTranslation`` failures (BI :46-60, :98-112) are compared typed and as CBOR, like
+the rest, since M7.8.10c's ``ConwayContextError`` encoder.
 """
 
 from __future__ import annotations
@@ -451,19 +451,6 @@ def produce(imp: TxImp, script: F.Script, *, datum: bool = True, coin: int = 20 
 def utxow(f: Any) -> ConwayUtxowFailure:
     """``injectFailure`` of a ``ConwayUtxowPredFailure`` into LEDGER."""
     return ConwayUtxowFailure(f)
-
-
-def ledger_fails_typed(imp: TxImp, cbor: bytes, expected: Sequence[Any]) -> None:
-    """:func:`ledger_fails` without the CBOR: the ``ConwayContextError`` encoder is held for
-    M7.8.10 (``encode_conway_context_error``), so a ``BadTranslation`` is compared typed.
-    """
-    from vibe.cardano.ledger.api import mempool
-
-    before = imp.state
-    got = imp.apply_ledger(cbor)
-    assert isinstance(got, mempool.ApplyTxError), "LEDGER accepted the transaction"
-    assert list(got.failures) == list(expected)
-    assert imp.state is before
 
 
 def collect(*errors: Any) -> ConwayUtxowFailure:
@@ -985,7 +972,7 @@ def test_bi_inline_datum_with_plutus_v1() -> None:
     script = SUCCEEDS[V1]
     (txin,) = send(imp, [out(script_addr(script.hash), 5 * ADA, inline=PlutusInteger(0))])
     tx = mk(imp, [txin], scripts=[script], redeemers=[spend(txin)])
-    ledger_fails_typed(
+    ledger_fails(
         imp,
         tx,
         [
@@ -1011,7 +998,7 @@ def test_bi_extra_redeemers_redeemer_pointer_points_to_nothing(lang: Language) -
         redeemers=[spend(txin), (MINT, 2, PlutusInteger(5), (0, 0))],
     )
     prp = PlutusPurpose(PurposeTag.MINTING, 2, None)
-    ledger_fails_typed(
+    ledger_fails(
         imp,
         tx,
         [

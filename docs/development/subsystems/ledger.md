@@ -4904,10 +4904,11 @@ Evidence, all against the Haskell node (cardano-node 11.2.4, cardano-ledger 8af7
   unextended epoch info, and Haskell rejects it with `CollectErrors [BadTranslation
   (TimeTranslationPastHorizon _)]`. vibe gives that failure when it is given the epoch
   info Haskell's ledger has (the devnet HFC `Summary`, horizon slot 2000); its bytes
-  carry Haskell's `show` of the exception and wait on M7.8.10. Since M7.4.21 the byte
+  carry Haskell's `show` of the exception. Since M7.4.21 the byte
   test runs on all 23, and this case's two (PV 10 and 11) are strict xfails in the
-  ledger-tx divergence registry on M7.8.10 (`encode_conway_context_error`), not an inline
-  exclusion. The gate sink once had a
+  ledger-tx divergence registry, not an inline exclusion; since M7.8.10c
+  (`encode_conway_context_error`) they agree up to that text, and the entries hold the
+  text only. The gate sink once had a
   fixed epoch info with no horizon and would have accepted this transaction (a harness
   gap, not a rule gap). *Fixed in wave V (M7.4.21):* `txdiff.devnet_globals` now builds
   the HFC summary's epoch info (`devnet_summary`, equal to Haskell's `devnet-1349`

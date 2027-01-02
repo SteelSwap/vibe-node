@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from vibe.cardano.core_types import (
     PlutusData,
@@ -62,6 +63,7 @@ from vibe.cardano.ledger.eras.alonzo.plutus.context import (
 __all__ = [
     "BABBAGE_CONTEXT_ERROR_TAGS",
     "BABBAGE_ERA",
+    "encode_babbage_context_error",
     "AlonzoContextError",
     "BabbageContextError",
     "ByronTxOutInContext",
@@ -161,6 +163,62 @@ BABBAGE_CONTEXT_ERROR_TAGS: dict[type, int] = {
     ReferenceInputsNotSupported: 6,
     AlonzoContextError: 8,
 }
+
+
+def encode_babbage_context_error(
+    e: Any,
+    err: BabbageContextError,
+    *,
+    enc_tx_cert: alonzo.EncodeInto,
+    enc_purpose_item: alonzo.EncodeInto,
+) -> None:
+    """``EncCBOR (BabbageContextError era)`` (TxInfo.hs:288-317): ``[tag, payload]``.
+
+    ``withCurrentEncodingVersion`` (the encoder's version, ``e.version``): before
+    version 12 an Alonzo
+    ``TranslationLogicMissingInput`` (tag 1, a ``TxIn``) and
+    ``TimeTranslationPastHorizon`` (tag 7, a ``Text``) are written at Babbage's level;
+    any other Alonzo error, and from version 12 those two as well, is tag 8 around
+    ``EncCBOR (AlonzoContextError era)``. The ``AsIx`` purpose is ``[tag, Word32]``;
+    the reference inputs are a ``Set TxIn`` (``encodeSet``: tag 258 from version 9).
+    """
+    from vibe.cardano.binary.decoding import Version
+    from vibe.cardano.binary.encoder import encode_set
+    from vibe.cardano.ledger.core.plutus.tx_info import encode_tx_out_source
+    from vibe.cardano.ledger.core.tx_in import encode_tx_in
+
+    pre_dijkstra = e.version < Version(12)
+    if isinstance(err, AlonzoContextError):
+        inner = err.error
+        if pre_dijkstra and isinstance(inner, alonzo.TranslationLogicMissingInput):
+            e.encode_list_len(2)
+            e.encode_word(1)
+            encode_tx_in(e, inner.tx_in)
+        elif pre_dijkstra and isinstance(inner, alonzo.TimeTranslationPastHorizon):
+            e.encode_list_len(2)
+            e.encode_word(7)
+            e.encode_string(inner.text)
+        else:
+            e.encode_list_len(2)
+            e.encode_word(8)
+            alonzo.encode_alonzo_context_error(
+                e, inner, enc_tx_cert=enc_tx_cert, enc_purpose_item=enc_purpose_item
+            )
+        return
+    e.encode_list_len(2)
+    e.encode_word(BABBAGE_CONTEXT_ERROR_TAGS[type(err)])
+    if isinstance(
+        err, (ByronTxOutInContext, InlineDatumsNotSupported, ReferenceScriptsNotSupported)
+    ):
+        encode_tx_out_source(e, err.source)
+    elif isinstance(err, RedeemerPointerPointsToNothing):
+        e.encode_list_len(2)
+        e.encode_word8(int(err.ptr.tag))
+        assert err.ptr.index is not None, "an AsIx purpose carries its index"
+        e.encode_word32(err.ptr.index)
+    else:
+        encode_set(e, encode_tx_in, err.tx_ins)
+
 
 #: Babbage's instances: ``Inject (AlonzoContextError era) (BabbageContextError era) =
 #: AlonzoContextError`` (:257-258); a Babbage error is the era's own.

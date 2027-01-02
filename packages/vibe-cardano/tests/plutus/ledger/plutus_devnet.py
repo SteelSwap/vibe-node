@@ -440,34 +440,20 @@ def _collect_disagreements(haskell: list, vibe: CollectErrors) -> list[str]:
     """``CollectErrors`` element by element, as :mod:`.test_phase2_haskell` compares them.
 
     ``EncCBOR (CollectError era)`` (Alonzo/Plutus/Context.hs): ``NoRedeemer`` 0,
-    ``NoWitness`` 1, ``NoCostModel`` 2, ``BadTranslation`` 3. Byte for byte where
-    vibe has the encoder; the constructor alone for the payloads held for M7.8.10
-    (``BadTranslation``'s context error, purposes without an encoder).
+    ``NoWitness`` 1, ``NoCostModel`` 2, ``BadTranslation`` 3, each as Haskell encodes
+    it (``BadTranslation``'s context error and every purpose since M7.8.10c).
     """
     from vibe.cardano.ledger.core.plutus.evaluate import (
-        BadTranslation,
-        NoCostModel,
-        NoRedeemer,
-        NoWitness,
         encode_collect_error,
     )
 
-    tags = {NoRedeemer: 0, NoWitness: 1, NoCostModel: 2, BadTranslation: 3}
     if not isinstance(haskell, list) or len(haskell) != len(vibe.errors):
         return ["CollectErrors: the number of errors differs"]
     bad = []
     for i, (h, v) in enumerate(zip(haskell, vibe.errors, strict=True)):
-        want = None
-        if not isinstance(v, BadTranslation):
-            try:
-                want = cbor2.loads(encode_collect_error(v))
-            except NotImplementedError:
-                want = None
-        if want is not None:
-            if h != want:
-                bad.append(f"CollectErrors {i}: Haskell {h!r}, vibe {want!r}"[:300])
-        elif not (isinstance(h, list) and h[:1] == [tags[type(v)]]):
-            bad.append(f"CollectErrors {i}: constructor differs ({type(v).__name__})")
+        want = cbor2.loads(encode_collect_error(v))
+        if h != want:
+            bad.append(f"CollectErrors {i}: Haskell {h!r}, vibe {want!r}"[:300])
     return bad
 
 

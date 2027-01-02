@@ -493,39 +493,19 @@ class CollectErrors:
 def _enc_purpose_as_item(e: object, purpose: object) -> None:
     """``EncCBOR (ConwayPlutusPurpose AsItem era)``: ``[tag, item]`` (Conway/Scripts.hs:262-283).
 
-    ``AsItem`` encodes its item (Alonzo/Scripts.hs:289). Spending (``TxIn`` as
-    ``[txid, ix]``), minting (the policy id bytes) and withdrawing (the account
-    address bytes) are written; the certificate, voter and proposal items need
-    encoders that do not exist yet (held, text only, owner M7.8.10).
+    UTXOW's encoder (``conway.rules.utxow._enc_purpose_item``): every purpose, the
+    certificate, voter and proposal items included.
     """
-    tag = int(purpose.tag)  # type: ignore[attr-defined]
-    item = purpose.item  # type: ignore[attr-defined]
-    e.encode_list_len(2)  # type: ignore[attr-defined]
-    e.encode_word8(tag)  # type: ignore[attr-defined]
-    if tag == 0:
-        e.encode_list_len(2)  # type: ignore[attr-defined]
-        e.encode_bytes(bytes(item.transaction_id))  # type: ignore[attr-defined]
-        e.encode_word16(int(item.index))  # type: ignore[attr-defined]
-    elif tag == 1:
-        e.encode_bytes(bytes(item))  # type: ignore[attr-defined]
-    elif tag == 3:
-        from vibe.cardano.ledger.core.address import serialise_account_address
+    from vibe.cardano.ledger.eras.conway.rules.utxow import _enc_purpose_item
 
-        e.encode_bytes(serialise_account_address(item))  # type: ignore[attr-defined]
-    else:
-        raise NotImplementedError(
-            f"EncCBOR of a purpose with tag {tag}: held for M7.8.10 (TxCert/Voter/"
-            "ProposalProcedure encoders)"
-        )
+    _enc_purpose_item(e, int(purpose.tag), purpose.item)  # type: ignore[arg-type,attr-defined]
 
 
 def encode_collect_error(err: CollectError) -> bytes:
     """``EncCBOR (CollectError era)`` (Context.hs:412-416), for ``ApplyTxErr`` bytes on N2C.
 
     ``Sum`` with tags 0-3: ``[0, purpose]``, ``[1, script hash]``, ``[2, language]``
-    (``encodeEnum``), ``[3, context error]``. Held (text only, owner M7.8.10): the
-    ``BadTranslation`` payload (``encode_conway_context_error``) and the purposes of
-    :func:`_enc_purpose_as_item` without an encoder; both raise ``NotImplementedError``.
+    (``encodeEnum``), ``[3, context error]`` (``encode_conway_context_error``, M7.8.10c).
     """
     from vibe.cardano.binary.decoding import Version
     from vibe.cardano.binary.encoder import serialize_encoding

@@ -25,22 +25,6 @@
 # m7.8.9d gate corpus through MempoolImpl over CardanoMempoolInstances
 # (tests/conformance/differential/tx/test_cardano_mempool.py). Since M7.4.9b's
 # script collection and evaluation every Plutus kind agrees with Haskell (the
-# m7.8.9d LTX-12 entries are deleted); plutus_extra_redeemer's verdict agrees
-# but its BadTranslation payload's EncCBOR is held with M7.8.10's purpose
-# encoders, as test_tx_corpus.py's library-sink rows (ledger-tx.toml, PLU-1).
+# m7.8.9d LTX-12 entries are deleted), and since M7.8.10c's context-error encoder
+# plutus_extra_redeemer's BadTranslation bytes too (its two entries deleted).
 
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_cardano_mempool.py::test_plutus_extra_redeemer_bytes_wait_on_m7_8_10[10]"
-finding = "PLU-1"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-match = "encode_conway_context_error"
-note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"
-
-[[divergence]]
-test_id = "tests/conformance/differential/tx/test_cardano_mempool.py::test_plutus_extra_redeemer_bytes_wait_on_m7_8_10[11]"
-finding = "PLU-1"
-owner_branch = "m7.8.10-local-txsubmission"
-raises = ["NotImplementedError"]
-match = "encode_conway_context_error"
-note = "verdict agrees; only the BadTranslation payload's EncCBOR (ConwayContextError, TxInfo.hs:244-268) is held (text only)"

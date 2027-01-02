@@ -19,8 +19,8 @@ the pinned image) by::
 
 and the tests (``test_context_error_live`` of ``test_txinfo_v1v2.py`` and
 ``test_txinfo_v3.py``) check that vibe's translation gives the same verdict and the
-same error, constructor and payload, decoded from Haskell's bytes (vibe's own
-``ContextError`` encoder is held for M7.8.10). The derived snapshots and the
+same error: Haskell's bytes are the fixed header and vibe's
+``encode_conway_context_error`` of it (M7.8.10c). The derived snapshots and the
 transactions are rebuilt and compared byte for byte with the frozen ones first, so a
 change to :mod:`.phase2_cases` cannot leave a stale answer behind.
 """
@@ -36,14 +36,11 @@ from pathlib import Path
 
 import cbor2
 
-from vibe.cardano.core_types import TxIn
 from vibe.cardano.ledger.core.plutus.evaluate import BadTranslation, CollectErrors, Passes
-from vibe.cardano.ledger.core.plutus.tx_info import TxOutFromInput, TxOutFromOutput
 from vibe.cardano.ledger.eras.alonzo.plutus.collect import (
     collect_plutus_scripts_with_context,
     eval_plutus_scripts,
 )
-from vibe.cardano.ledger.eras.babbage import tx_info as babbage
 from vibe.cardano.ledger.eras.conway import tx_info as conway
 
 from . import phase2_cases as C
@@ -153,30 +150,9 @@ def vibe(snap: F.Snapshot, tx: bytes) -> Vibe:
     return Vibe(isinstance(result, Passes) == cbor2.loads(tx)[2], None, result)
 
 
-def _txin(t: TxIn) -> list[object]:
-    return [bytes(t.transaction_id), int(t.index)]
-
-
-def _source(s: object) -> list[object]:
-    """``TxOutSource`` (Plutus/TxInfo.hs:98-102): tag 0 ``TxOutFromInput``, 1 ``TxOutFromOutput``."""
-    if isinstance(s, TxOutFromInput):
-        return [0, _txin(s.tx_in)]
-    assert isinstance(s, TxOutFromOutput), s
-    return [1, s.tx_ix]
-
-
-def expected_cbor(err: object) -> list[object]:
-    """Vibe's ``ConwayContextError`` as the CBOR structure Haskell's ``EncCBOR`` writes.
-
-    Only the constructors these cases reach; vibe's own byte encoder is held for M7.8.10.
-    """
-    tag = conway.CONWAY_CONTEXT_ERROR_TAGS[type(err)]
-    if isinstance(err, conway.BabbageContextError):
-        inner = err.error
-        assert isinstance(inner, babbage.InlineDatumsNotSupported), inner
-        return [tag, [babbage.BABBAGE_CONTEXT_ERROR_TAGS[type(inner)], _source(inner.source)]]
-    assert isinstance(err, conway.ReferenceInputsNotDisjointFromInputs), err
-    return [tag, [_txin(t) for t in err.common]]
+#: ``[[6, [[1, [0, [0, [1, [[3, ...`` : the HFC's Conway ``ApplyTxErr`` of one
+#: ``ConwayUtxowFailure (UtxoFailure (UtxosFailure (CollectErrors [BadTranslation e])))``.
+BAD_TRANSLATION_HEAD = bytes.fromhex("818206818201820082008201818203")
 
 
 # --- Haskell's side --------------------------------------------------------------------
@@ -234,8 +210,11 @@ def check_case(name: str, row: dict, snap: F.Snapshot) -> None:
         assert len(got.result.pwcs) == n_redeemers, name  # type: ignore[union-attr]
         return
     assert got.context_error is not None, name
-    assert expected_cbor(got.context_error) == haskell_context_error(
-        bytes.fromhex(row["err_cbor"])
+    # Haskell's reason is the header and vibe's EncCBOR of vibe's error, byte for byte.
+    err_cbor = bytes.fromhex(row["err_cbor"])
+    assert haskell_context_error(err_cbor) is not None, name
+    assert err_cbor == BAD_TRANSLATION_HEAD + conway.encode_conway_context_error(
+        got.context_error  # type: ignore[arg-type]
     ), name
 
 

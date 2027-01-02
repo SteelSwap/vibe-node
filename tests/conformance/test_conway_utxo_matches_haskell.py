@@ -97,9 +97,8 @@ NOT_IN_CORPUS = {
     "OutsideForecast": "unreachable through applyTx and applyBlock",
 }
 
-#: The kind whose failure is a phase-2 ``CollectErrors`` vibe cannot encode yet
-#: (``encode_conway_context_error``, M7.8.10): a UTXOS failure, judged by the gate's
-#: registered strict xfail in tests/conformance/divergences/ledger-tx.toml.
+#: The kind whose failure is a phase-2 ``CollectErrors`` (``BadTranslation``): a UTXOS
+#: failure, judged with its bytes by the gate corpus's phase-2 tests (test_tx_corpus.py).
 UTXOS_ONLY = frozenset({"plutus_extra_redeemer"})
 
 
@@ -437,16 +436,28 @@ def test_order_cases_give_haskells_verdict_and_bytes(name: str, pv: int) -> None
     case. ``plutus-upper-bound-past-horizon``'s ``CollectErrors`` holds a
     ``TimeTranslationPastHorizon`` whose text is ``show`` of the ``PastHorizonException``
     (call stack and summary): vibe gives the same failure
-    (:func:`test_upper_bound_past_the_horizon_is_a_collect_error`), and its bytes wait on
-    ``encode_conway_context_error`` (M7.8.10, VNODE-531): a strict xfail in the ledger-tx
-    divergence registry.
+    (:func:`test_upper_bound_past_the_horizon_is_a_collect_error`) and, since M7.8.10c's
+    ``encode_conway_context_error``, the same bytes up to that text (byte 16, the text's
+    head after ``[3, [8, [7, ...``). The text names GHC unit IDs of one build: a strict
+    xfail in the ledger-tx divergence registry.
     """
     row = {r["name"]: r for r in _order_rows()}[name]
     h = row[f"pv{pv}"]
     got = _order_sink(pv).judge({"cbor": row["cbor"], "base_n": None})
     assert got.stage.value == h["stage"]
     assert got.txid is not None and got.txid.hex() == h["txid"]
-    assert (None if got.err_cbor is None else got.err_cbor.hex()) == h["err"]
+    have = None if got.err_cbor is None else got.err_cbor.hex()
+    if have != h["err"] and have is not None and h["err"] is not None:
+        at = next(
+            (
+                i
+                for i, (a, b) in enumerate(zip(bytes.fromhex(have), bytes.fromhex(h["err"])))
+                if a != b
+            ),
+            min(len(have), len(h["err"])) // 2,
+        )
+        raise AssertionError(f"ApplyTxError bytes first differ at byte {at}: {have[:80]}…")
+    assert have == h["err"]
 
 
 @pytest.mark.parametrize("pv", PVS)

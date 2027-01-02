@@ -35,24 +35,16 @@ ticked pre-state (:data:`PATHS`):
 and the N2C ``MsgSubmitTx`` frame of every case through the codec the node runs
 (``node_codec_local_tx_submission``, the production ``GenTx`` decoder).
 
-vibe's ``ConwayContextError`` encoder is held for M7.8.10 (PLU-1, VNODE-531): it raises
-``NotImplementedError``, so the whole ``ApplyTxError`` of the 38 rejected cases cannot be
-written today, and over N2C the exception ends the client's connection where Haskell
-replies ``MsgRejectTx`` (``docs/specs/gaps/plutus.md``, "the ``ConwayContextError`` CBOR
-encoder is not ported"). :func:`test_vibe_gives_haskells_whole_error` compares the
-whole bytes on every path and is a registered strict xfail per path and version
-(``divergences/plutus.toml``). :func:`test_vibe_gives_haskells_answer` checks the rest
-now: the held encoder is replaced by a sentinel, as ``test_tx_corpus.py``'s
-``test_plutus_extra_redeemer_is_haskells_but_the_payload`` does, every byte of vibe's
-``ApplyTxError`` around the sentinels must be Haskell's, and each gap in Haskell's bytes
-must be the ``EncCBOR`` (Conway/TxInfo.hs:250-268, Babbage/TxInfo.hs:294-316) of the
-error vibe built, written here for the constructors these cases can reach.
+Since M7.8.10c vibe's ``ConwayContextError`` encoder (Conway/TxInfo.hs:244-268,
+Babbage/TxInfo.hs:288-317) writes the ``BadTranslation`` payload, so the 38 rejections are
+compared whole on every path (:func:`test_vibe_gives_haskells_answer`), and over N2C the
+node replies ``MsgRejectTx`` where it used to end the connection
+(``docs/specs/gaps/plutus.md``, "the ``ConwayContextError`` CBOR encoder is not ported").
 """
 
 from __future__ import annotations
 
 import functools
-import io
 import json
 from typing import Any
 
@@ -74,8 +66,6 @@ def _inputs() -> tuple[dict[str, Any], ...]:
 
 #: vibe's production paths a case is judged by (module docstring).
 PATHS = ("library", "instance", "mempool")
-#: The message of the held encoder's ``NotImplementedError`` (``conway/tx_info.py``).
-HELD = "encode_conway_context_error"
 
 
 @functools.cache
@@ -217,91 +207,6 @@ def test_case_bytes_hold_what_the_name_says(name: str) -> None:
         assert 18 not in b
 
 
-def _txin(t: Any) -> list[Any]:
-    return [bytes(t.transaction_id), int(t.index)]
-
-
-def _source(s: Any) -> list[Any]:
-    """``TxOutSource`` (Plutus/TxInfo.hs:98-102): 0 ``TxOutFromInput``, 1 ``TxOutFromOutput``."""
-    from vibe.cardano.ledger.core.plutus.tx_info import TxOutFromInput, TxOutFromOutput
-
-    if isinstance(s, TxOutFromInput):
-        return [0, _txin(s.tx_in)]
-    assert isinstance(s, TxOutFromOutput), s
-    return [1, s.tx_ix]
-
-
-def _enc_babbage(err: Any) -> list[Any]:
-    """``EncCBOR (BabbageContextError era)`` below PV 12 (Babbage/TxInfo.hs:294-316)."""
-    from vibe.cardano.ledger.eras.alonzo.plutus import tx_info as alonzo
-    from vibe.cardano.ledger.eras.babbage import tx_info as babbage
-
-    if isinstance(err, babbage.ByronTxOutInContext):
-        return [0, _source(err.source)]
-    if isinstance(err, babbage.InlineDatumsNotSupported):
-        return [4, _source(err.source)]
-    if isinstance(err, babbage.AlonzoContextError) and isinstance(
-        err.error, alonzo.TranslationLogicMissingInput
-    ):
-        return [1, _txin(err.error.tx_in)]
-    raise AssertionError(f"no test-side EncCBOR for {err!r}: add it with its Haskell site")
-
-
-def _enc_context_error(err: Any, tx_cbor: bytes) -> bytes:
-    """``EncCBOR (ConwayContextError era)`` (Conway/TxInfo.hs:250-268) of vibe's error,
-    as bytes: ``Sum`` writes a definite two-element array of the tag and the payload.
-
-    The body-field payloads (voting procedures, proposals, a certificate) are the
-    transaction's own bytes of that field, after checking that vibe's payload is vibe's
-    decoding of that same field: Haskell re-encodes the decoded field, and these cases
-    write every field in its canonical form, so a byte that differs is a finding (the
-    caller compares bytes, never decoded values, so a set's order, a map's key order and
-    an integer's width all count).
-    """
-    from vibe.cardano.ledger.eras.alonzo.plutus import tx_info as alonzo
-    from vibe.cardano.ledger.eras.conway import tx_info as conway
-    from vibe.cardano.ledger.eras.conway.tx_info_v1v2 import CONWAY_ERA
-
-    body_item = mutations.parse(tx_cbor).children[0]
-    body = txdiff._decode_conway_tx(tx_cbor).tx.transaction_body  # the view TxInfo reads
-
-    def field(key: int) -> bytes:
-        item = mutations.map_get(body_item, key)
-        assert item is not None, key
-        return mutations.encode(item)
-
-    def summed(tag: int, payload: bytes) -> bytes:
-        return mutations.cbor_head(4, 2) + mutations.cbor_head(0, tag) + payload
-
-    if isinstance(err, conway.BabbageContextError):
-        return summed(8, cbor2.dumps(_enc_babbage(err.error)))
-    if isinstance(err, conway.CertificateNotSupported):
-        certs = alonzo.certs_tx_body(body, CONWAY_ERA)
-        (ix,) = [i for i, c in enumerate(certs) if c == err.tx_cert][:1] or [None]
-        assert ix is not None, err
-        # The certificate as written, in wire order: cbor2 reads tag 258 into a Python
-        # set, whose iteration order is not the body's, so ``ix`` (vibe's position in
-        # the body's certificate list) must index the encoded items instead.
-        certs_item = mutations.map_get(body_item, 4)
-        assert certs_item is not None
-        if certs_item.major == 6:  # the set tag 258
-            certs_item = certs_item.children[0]
-        return summed(9, mutations.encode(certs_item.children[ix]))
-    if isinstance(err, conway.CurrentTreasuryFieldNotSupported):
-        return summed(11, cbor2.dumps(err.coin))
-    if isinstance(err, conway.VotingProceduresFieldNotSupported):
-        assert err.voting_procedures == alonzo.voting_procedures_tx_body(body, CONWAY_ERA)
-        return summed(12, field(19))
-    if isinstance(err, conway.ProposalProceduresFieldNotSupported):
-        assert list(err.proposal_procedures) == list(
-            alonzo.proposal_procedures_tx_body(body, CONWAY_ERA)
-        )
-        return summed(13, field(20))
-    if isinstance(err, conway.TreasuryDonationFieldNotSupported):
-        return summed(14, cbor2.dumps(err.coin))
-    raise AssertionError(f"no test-side EncCBOR for {err!r}: add it with its Haskell site")
-
-
 #: The live 11.2.4 node's N2C submit run (module m7.0.10b, NodeToClientV_23, the version
 #: of the codec ``_judge`` uses): its ``MsgRejectTx`` frames are Haskell's bytes.
 N2C_SUBMIT = v.REPO / "tests/conformance/vectors/ledger/n2c_submit.jsonl"
@@ -401,27 +306,16 @@ def test_the_node_decodes_the_n2c_frame_as_haskell(name: str) -> None:
 @pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize("pv", PVS, ids=[f"pv{pv}" for pv in PVS])
 @pytest.mark.parametrize("name", v.names())
-def test_vibe_gives_haskells_answer(
-    name: str, pv: int, path: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_vibe_gives_haskells_answer(name: str, pv: int, path: str) -> None:
     """Each production path gives Haskell's stage and TxId (and the instance Haskell's
-    mempool step), every ``ApplyTxError`` byte around the held ``ContextError``
-    payloads, and each payload's ``EncCBOR``.
+    mempool step) and, for a rejection, Haskell's whole era-local ``ApplyTxError``, the
+    ``BadTranslation`` payload included (M7.8.10c's ``encode_conway_context_error``). On
+    the ``mempool`` path the node's N2C ``MsgRejectTx`` frame is a live 11.2.4 node's
+    Conway envelope (:func:`_haskell_conway_reject_prefix`) around those bytes.
     """
-    from vibe.cardano.ledger.eras.conway import tx_info
-
-    sentinel = cbor2.dumps("m7.8.10: held ConwayContextError payload")
-    seen: list[object] = []
-
-    def held(err: object) -> bytes:
-        seen.append(err)
-        return sentinel
-
-    monkeypatch.setattr(tx_info, "encode_conway_context_error", held)
-    cbor = _cbor(name)
     want = _answers()[name][f"pv{pv}"]
     h = tx_corpus.frozen_verdict(want)
-    got = _judge(path, pv, cbor)
+    got = _judge(path, pv, _cbor(name))
     assert got["stage"] == want["stage"], (got["stage"], want["text"])
     assert got["txid"] == want["txid"]
     if "mempool_stage" in got:
@@ -430,36 +324,20 @@ def test_vibe_gives_haskells_answer(
         assert got["err"] is None
         return
     assert h.mempool_stage == "applyTx", h.mempool_stage
-    assert got["err"] is not None and h.err_cbor is not None
-    # The mempool path runs the encoder twice (era-local, then N2C): one error per run.
-    errs = seen[: len(seen) // 2] if path == "mempool" else seen
+    assert got["err"] == want["err"], want["text"]
     if path == "mempool":
-        assert seen[: len(errs)] == seen[len(errs) :]
-        # The whole frame: Haskell's envelope, then the era-local error compared below.
         assert bytes.fromhex(got["n2c"]) == _haskell_conway_reject_prefix() + bytes.fromhex(
-            got["err"]
+            want["err"]
         )
-    pieces = bytes.fromhex(got["err"]).split(sentinel)
-    assert len(pieces) == len(errs) + 1, (len(pieces), errs)
-    at = 0
-    for i, err in enumerate(errs):
-        assert h.err_cbor.startswith(pieces[i], at), (i, h.err_text)
-        at += len(pieces[i])
-        stream = io.BytesIO(h.err_cbor[at:])
-        cbor2.CBORDecoder(stream).decode()  # the extent of Haskell's payload
-        payload = h.err_cbor[at : at + stream.tell()]
-        at += stream.tell()
-        assert payload == _enc_context_error(err, bytes.fromhex(cbor)), (i, h.err_text)
-    assert h.err_cbor[at:] == pieces[-1], h.err_text
 
 
 def _rejected() -> list[str]:
     return [n for n in v.names() if _answers()[n]["pv10"]["stage"] == "ledger_reject"]
 
 
-def test_the_rejected_cases_are_the_held_ones() -> None:
+def test_the_rejected_cases_are_collect_errors() -> None:
     """38 of the 49 cases are rejected at both versions, each through ``CollectErrors``
-    (so each needs the held encoder); the 11 others are accepted at both.
+    (a ``BadTranslation``); the 11 others are accepted at both.
     """
     rejected = _rejected()
     assert len(rejected) == 38
@@ -469,46 +347,3 @@ def test_the_rejected_cases_are_the_held_ones() -> None:
         if n in rejected:
             for pv in PVS:
                 assert any(c.endswith(".CollectErrors") for c in a[f"pv{pv}"]["classes"]), n
-
-
-@pytest.mark.parametrize("path", PATHS)
-@pytest.mark.parametrize("pv", PVS, ids=[f"pv{pv}" for pv in PVS])
-def test_vibe_gives_haskells_whole_error(pv: int, path: str) -> None:
-    """Every rejected case through the path, the production encoder included: Haskell's
-    stage, TxId and whole era-local ``ApplyTxError``, and on the ``mempool`` path the
-    node's N2C ``MsgRejectTx`` frame is a live 11.2.4 node's Conway envelope
-    (:func:`_haskell_conway_reject_prefix`) around those bytes.
-
-    Strict xfail per path and version while ``encode_conway_context_error`` is held
-    (PLU-1, M7.8.10; ``divergences/plutus.toml``): a case whose bytes need it raises its
-    ``NotImplementedError``, which is collected and re-raised after the loop, so a wrong
-    verdict or a wrong byte elsewhere fails the test outright. When M7.8.10 ports the
-    encoder the XPASS says to delete the entries.
-    """
-    wrong, held = [], []
-    for name in _rejected():
-        want = _answers()[name][f"pv{pv}"]
-        try:
-            got = _judge(path, pv, _cbor(name))
-        except NotImplementedError as e:
-            if HELD not in str(e):
-                raise
-            held.append(name)
-            continue
-        same = (got["stage"], got["txid"], got["err"]) == (
-            want["stage"],
-            want["txid"],
-            want["err"],
-        )
-        if path == "mempool":
-            same = same and bytes.fromhex(got["n2c"]) == (
-                _haskell_conway_reject_prefix() + bytes.fromhex(want["err"])
-            )
-        if not same:
-            wrong.append((name, want, got))
-    assert not wrong, wrong[:3]
-    if held:
-        raise NotImplementedError(
-            f"{HELD}: {len(held)} of {len(_rejected())} rejected cases at pv{pv} through "
-            f"the {path} path (M7.8.10)"
-        )
