@@ -53,7 +53,12 @@ Files (``tests/conformance/vectors/oracle-decode/edges/``):
   left out (per kind and edit: candidates and kept) and the SHA-256 of every
   source;
 * after ``--freeze``: ``answers.jsonl.gz`` (one row per request) and
-  ``meta.json`` (the pinned image ID, the counts, the SHA-256 of each file).
+  ``meta.json`` (the pinned image ID, the counts, the SHA-256 of each file);
+* after ``--freeze-n2n``: ``n2n-answers.jsonl.gz`` and ``n2n-answers.meta.json``,
+  Haskell's node-to-node answer to every ``n2c-gentx`` request's bytes, asked as the
+  oracle's ``gentx`` kind (``decodeNodeToNode`` at ``CardanoNodeToNodeVersion2``, the
+  TxSubmission2 ``GenTx`` decoder). The N2C answers are not reused for it, and
+  ``answers.jsonl.gz`` is left as frozen.
 
 Usage::
 
@@ -61,6 +66,8 @@ Usage::
     python -m vibe.tools.oracle.decode_edge_vectors --check-inputs   # rebuild and compare
     python -m vibe.tools.oracle.decode_edge_vectors --freeze         # ask the pinned oracle
     python -m vibe.tools.oracle.decode_edge_vectors --check          # re-ask and compare
+    python -m vibe.tools.oracle.decode_edge_vectors --freeze-n2n     # ask N2N; write its answers
+    python -m vibe.tools.oracle.decode_edge_vectors --check-n2n      # re-ask N2N and compare
 """
 
 from __future__ import annotations
@@ -101,6 +108,8 @@ CASES = OUT_DIR / "cases.jsonl.gz"
 MANIFEST = OUT_DIR / "manifest.json"
 ANSWERS = OUT_DIR / "answers.jsonl.gz"
 META = OUT_DIR / "meta.json"
+N2N_ANSWERS = OUT_DIR / "n2n-answers.jsonl.gz"
+N2N_META = OUT_DIR / "n2n-answers.meta.json"
 
 #: The seed of every selection (stratified edit samples per kind).
 SEED = 20261229
@@ -892,6 +901,20 @@ def requests_of(row: dict) -> list[tuple[str, dict]]:
     return out
 
 
+def n2n_requests_of(row: dict) -> list[tuple[str, dict]]:
+    """The node-to-node question of a case: its ``n2c-gentx`` bytes as kind ``gentx``.
+
+    The same ``GenTx`` bytes, decoded by ``decodeNodeToNode`` at
+    ``CardanoNodeToNodeVersion2`` (``LedgerOracle.Decode``), TxSubmission2's decoder
+    (ouroboros-consensus ``Network/NodeToNode.hs``, ``cTxSubmission2Codec``).
+    """
+    return [
+        ("gentx", {**payload, "kind": "gentx"})
+        for name, payload in requests_of(row)
+        if name == "n2c-gentx"
+    ]
+
+
 def answer_row(cid: str, request: str, answer: dict) -> dict:
     """One frozen answer. A request-level error (an exception Haskell threw while forcing
     the value, LedgerOracle.Rpc) is kept as ``exception`` with ``ok`` null.
@@ -910,12 +933,17 @@ def answer_row(cid: str, request: str, answer: dict) -> dict:
     }
 
 
-def ask(oracle: object, rows: list[dict], batch: int = 2000) -> list[dict]:
+def ask(
+    oracle: object,
+    rows: list[dict],
+    batch: int = 2000,
+    requests: Callable[[dict], list[tuple[str, dict]]] = requests_of,
+) -> list[dict]:
     """Haskell's answer to every request of ``rows``, pipelined in batches."""
     names: list[tuple[str, str]] = []
     payloads: list[dict] = []
     for r in rows:
-        for name, p in requests_of(r):
+        for name, p in requests(r):
             names.append((r["id"], name))
             payloads.append(p)
     out: list[dict] = []
@@ -938,6 +966,14 @@ def main(argv: list[str] | None = None) -> int:
         "--freeze", action="store_true", help="ask the pinned oracle; write the answers"
     )
     g.add_argument("--check", action="store_true", help="re-ask the oracle; compare the answers")
+    g.add_argument(
+        "--freeze-n2n",
+        action="store_true",
+        help="ask the pinned oracle the N2N GenTx questions; write their answers",
+    )
+    g.add_argument(
+        "--check-n2n", action="store_true", help="re-ask the N2N questions; compare the answers"
+    )
     args = p.parse_args(argv)
     if args.write:
         m = write_inputs()
@@ -956,20 +992,22 @@ def main(argv: list[str] | None = None) -> int:
     if hashlib.sha256(CASES.read_bytes()).hexdigest() != manifest["cases_sha256"]:
         print("cases.jsonl.gz is not the manifest's", file=sys.stderr)
         return 1
+    n2n = args.freeze_n2n or args.check_n2n
+    answers_file, meta_file = (N2N_ANSWERS, N2N_META) if n2n else (ANSWERS, META)
     t0 = time.monotonic()
     with SubprocessLedgerOracle() as oracle:
         iid = oracle.image_id
-        answers = ask(oracle, rows)
+        answers = ask(oracle, rows, requests=n2n_requests_of if n2n else requests_of)
     blob = gzip_jsonl(answers)
-    if args.check:
-        if blob != ANSWERS.read_bytes():
+    if args.check or args.check_n2n:
+        if blob != answers_file.read_bytes():
             print("frozen answers differ from the oracle's", file=sys.stderr)
             return 1
         print(f"{len(answers)} answers agree with {DEFAULT_IMAGE}")
         return 0
     iid = require_freezable(iid)
-    ANSWERS.write_bytes(blob)
-    meta = {
+    answers_file.write_bytes(blob)
+    meta: dict[str, object] = {
         "module": "m7.0.8c",
         "image": DEFAULT_IMAGE,
         "image_id": iid,
@@ -984,10 +1022,13 @@ def main(argv: list[str] | None = None) -> int:
         "files": {
             "cases.jsonl.gz": manifest["cases_sha256"],
             "manifest.json": _sha256(MANIFEST),
-            "answers.jsonl.gz": hashlib.sha256(blob).hexdigest(),
+            answers_file.name: hashlib.sha256(blob).hexdigest(),
         },
     }
-    META.write_text(json.dumps(meta, indent=1, sort_keys=True) + "\n")
+    if n2n:
+        meta["kind"] = "gentx"
+        meta["decoder"] = "decodeNodeToNode at CardanoNodeToNodeVersion2"
+    meta_file.write_text(json.dumps(meta, indent=1, sort_keys=True) + "\n")
     print(f"froze {len(answers)} answers from {iid} in {meta['seconds']} s")
     return 0
 

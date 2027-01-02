@@ -1,0 +1,23 @@
+{
+  "what": "M7.0.14 run D (VNODE-482, finding EVID-10): the 50-cycle power-loss re-run at seed 1414 on the C2 train, as the C2 battery's power-loss-control and power-loss-vibe steps (infra/devnet/batteries/c2.toml, two batteries so that a devnet halt voids only one), through infra/devnet/devnet-run at commit bd82b8186e2fb2860efedc78bbc38c55d1309c65 (the m7.int.c2 re-cut of 2026-12-30, with 48 of the 57 commits of M7.7.12c's #354; not in it: docs-only status updates, merges of main, the uplc pin restore, and 9c2d57e25's fix to vibe-core STM's commit lock under an asynchronous exception), on devnets made with init_env.py --ledgerdb-snapshots 100,0 so ledger-snapshot cuts can fire. The Haskell control ran first, then vibe-relay, each on its own devnet; README.md, 'Run D', has the results",
+  "image_id": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+  "image": "vibe-node/haskell-oracle:11.2.4 (pinned; the two block producers, and the FROM image of the chaos Haskell relay)",
+  "built_images": {
+    "vibe-devnet-chaos-haskell:11.2.4 (both runs, tagged :bd82b8186e2f)": "sha256:171ad8a6619e4eb229014b1c7611283a7c057a42130d50ecf78e19508c353c77",
+    "vibe-devnet-chaos-vibe:local (vibe's run, tagged :bd82b8186e2f)": "sha256:921433d733d8c165da6431f14474fbd4ef48da3b869247d23b0fb9dcf298b7e5"
+  },
+  "built_images_note": "the IDs the runs' teardowns printed (host-run.sh, show_chaos_images), each with revision label bd82b8186e2fb2860efedc78bbc38c55d1309c65, the shipped commit. The control's run does not start a chaos vibe image; its teardown listed one left from an earlier run (revision 59c18a2b)",
+  "files": {
+    "run-d-haskell-relay.report.json": "the control's report.json (killcycle.sh), project session label replaced by <session>",
+    "run-d-haskell-relay.cycles.jsonl": "the control's 50 cycles, one line each",
+    "run-d-haskell-relay.final.json": "the control's final tip comparison",
+    "run-d-vibe-relay.report.json": "vibe's report.json: 50 cycles run, ok true",
+    "run-d-vibe-relay.cycles.jsonl": "vibe's 50 cycles, one line each",
+    "run-d-vibe-relay.final.json": "vibe's final tip comparison: converged with both Haskell nodes"
+  },
+  "producer_commands": [
+    "infra/devnet/devnet-run --ref bd82b818 --purpose \"C2 power-loss control\" --duration 5h -- infra/devnet/scripts/battery.sh infra/devnet/batteries/c2-powerloss-control.toml",
+    "infra/devnet/devnet-run --ref bd82b818 --purpose \"C2 power-loss vibe\" --duration 8h -- infra/devnet/scripts/battery.sh infra/devnet/batteries/c2-powerloss-vibe.toml"
+  ],
+  "producer_commands_note": "the two manifests exist at bd82b818 (the rehearsal branch); on main, the same power-loss-control and power-loss-vibe steps are in infra/devnet/batteries/c2.toml, with vibe-follows and chain-at-20 before them"
+}
