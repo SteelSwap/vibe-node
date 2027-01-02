@@ -1368,6 +1368,6 @@ Evidence (`packages/vibe-cardano/tests/plutus/ledger/test_txinfo_v3.py`):
 
 **Implications:** until the encoder exists, an N2C client gets a closed connection instead of Haskell's `MsgRejectTx` for every Conway transaction whose rejection holds a `BadTranslation`. Two examples are a PlutusV1/V2 script next to a Conway-only body field, certificate, Byron output or unknown input, and a redeemer pointing at nothing.
 
-**Status:** resolved in M7.8.10c (VNODE-819, 2027-01-02). The 38 V1/V2 rejections now agree on the whole `ApplyTxError` on all three paths, as do the gate corpus's `plutus_extra_redeemer`, M7.4.7's 48 certificate and voter `NoRedeemer` purposes and the v3-reject battery's three `BadTranslation` reasons; their 14 strict xfails are deleted. What is left is text only: the past-horizon case's `TimeTranslationPastHorizon` text, Haskell's `show` of `PastHorizonException` (the call stack names one build's GHC unit IDs), in `divergences/ledger-tx.toml`.
+**Status:** resolved in M7.8.10c (VNODE-819, 2027-01-02). The 38 V1/V2 rejections now agree on the whole `ApplyTxError` on all three paths, as do the gate corpus's `plutus_extra_redeemer`, M7.4.7's 48 certificate and voter `NoRedeemer` purposes and the v3-reject battery's three `BadTranslation` reasons; their 13 strict xfails are deleted. What is left is text only: the past-horizon case's `TimeTranslationPastHorizon` text, Haskell's `show` of `PastHorizonException` (the call stack names one build's GHC unit IDs), in `divergences/ledger-tx.toml`.
 
 **Discovered during:** M7.5.9b
