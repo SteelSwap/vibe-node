@@ -1,0 +1,16 @@
+{
+  "accepted": 5,
+  "files": {
+    "blocks_made_decode.oracle.jsonl": "8ac015c24a59fb7586a1a5c93fd0737753fdb87ee90917e84c801edf3c71b816"
+  },
+  "module": "m7.4.1",
+  "op": "encode (value_cbor: decodeFullDecoder version, decCBOR @BlocksMade)",
+  "oracle": {
+    "image": "vibe-node/ledger-oracle:11.2.4-e7",
+    "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+    "target": "cardano-node 11.2.4"
+  },
+  "regenerate": "python -m vibe.tools.oracle.blocks_made_decode_vectors",
+  "rejected": 5,
+  "rows": 10
+}
