@@ -483,9 +483,15 @@ def test_the_whole_node_serves_a_local_client_and_stops_cleanly_on_sigterm(
             signal.signal(signal.SIGTERM, previous)
         assert not failures, failures
         assert info.value.code == 0
-        # The kernel's decision loop is a linked thread of the node's registry
-        # (NodeKernel.hs:372-381), beside the receive and serve threads.
-        assert {"NodeKernel.blockFetchLogic", "vibe-receive", "vibe-serve"} <= seen["threads"]
+        # The kernel's GSM and decision loop are linked threads of the node's
+        # registry (NodeKernel.hs:331-334, :372-381), beside the receive and serve
+        # threads; SIGTERM ends the GSM too (its waits are interruptible).
+        assert {
+            "NodeKernel.GSM",
+            "NodeKernel.blockFetchLogic",
+            "vibe-receive",
+            "vibe-serve",
+        } <= seen["threads"]
         assert (db / "clean").exists()
         assert (db / "ledger" / "ledger-state-maps.sqlite").exists() == (backend == "sqlite")
         assert seen["handshake"][:2] == [1, _N2C_V23]

@@ -70,7 +70,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Generic, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeVar
 
 from vibe.cardano.binary.decoder import decode_full
 from vibe.cardano.consensus.header_validation import (
@@ -133,7 +133,11 @@ from vibe.core.protocols.agency import Message, PeerRole
 from vibe.core.protocols.codec import CodecError
 from vibe.core.protocols.limits import ProtocolTimeLimitsWithRnd
 from vibe.core.protocols.runner import ProtocolRunner
-from vibe.core.stm import atomically
+from vibe.core.stm import Transaction, atomically
+from vibe.core.timer import atomically_with_monotonic_time
+
+if TYPE_CHECKING:
+    from vibe.cardano.node.gsm import GsmState
 
 __all__ = [
     "ASSERTIONS",
@@ -971,6 +975,7 @@ async def bracket_chain_sync_client(
     *,
     tracer: Callable[[object], None],
     chain_db_view: ChainDbView,
+    get_gsm_state: Callable[[Transaction], GsmState],
     version: object,
     pipelining: Any,
 ) -> AsyncIterator[ChainSyncStateView]:
@@ -994,8 +999,19 @@ async def bracket_chain_sync_client(
     way (``RethrowPolicy.hs:117-122``,
     :func:`vibe.cardano.node.static_peers.shuts_down_node`).
 
-    The LoP bucket is disabled (``dummyConfig``) and CSJ is ``CSJDisabled``:
-    jumping state ``Disengaged DisengagedDone``, jump info ``Nothing``.
+    The handle is inserted as ``withCSJCallbacks``'s ``insertHandle`` does
+    (C:430-433): one ``atomicallyWithMonotonicTime`` that reads
+    ``get_gsm_state`` (the kernel's ``getGsmState``, "only used at startup",
+    C:356-357), updates the LoP bucket's configuration for that state and
+    time, and adds the handle. The handle's ``cschOnGsmStateChanged`` is the
+    same update (C:425), which the kernel's ``writeGsmState`` calls on every
+    transition (NodeKernel.hs:318-323).
+
+    The LoP bucket is disabled and CSJ is ``CSJDisabled``: jumping state
+    ``Disengaged DisengagedDone``, jump info ``Nothing``. With
+    ``ChainSyncLoPBucketDisabled`` (Praos mode) every GSM state gives
+    ``LeakyBucket.dummyConfig`` (C:495), so the LoP update is a no-op here;
+    the bucket itself is M7.7.14b's.
 
     Haskell: ``bracketChainSyncClient`` (C:342-497): ``withWatcher
     "ChainSync.Client.rejectInvalidBlocks"`` (C:381-384) inside the
@@ -1012,9 +1028,19 @@ async def bracket_chain_sync_client(
         """``throwTo tid DensityTooLow``: safe from any thread."""
         target.throw_to(DensityTooLow())
 
+    def update_lop_bucket_config(_tx: Transaction, _gsm_state: GsmState, _time: int) -> None:
+        """``updateLopBucketConfig lopBucket gsmState time`` (C:471-478).
+
+        ``LeakyBucket.updateConfig`` to ``lopBucketConfig gsmState``, which is
+        ``dummyConfig`` for every state when the bucket is disabled (C:482-497,
+        ``ChainSyncLoPBucketDisabled``, the Praos-mode default): the dummy
+        handlers ignore it (``execAgainstBucket'``, C:377). M7.7.14b ports the
+        enabled bucket.
+        """
+
     handle = ChainSyncClientHandle(
         csch_gdd_kill=gdd_kill,
-        csch_on_gsm_state_changed=lambda _tx, _gsm, _time: None,
+        csch_on_gsm_state_changed=update_lop_bucket_config,
         csch_state=state,
         csch_jumping=TVar(Disengaged(DisengagedInitState.DISENGAGED_DONE)),
         csch_jump_info=TVar(None),
@@ -1042,7 +1068,14 @@ async def bracket_chain_sync_client(
         get_is_invalid_block,
         lambda: atomically(lambda tx: tx.read(state).cs_candidate),
     )
-    atomically(lambda tx: var_handles.cschc_add_handle(tx, peer, handle))
+
+    def insert_handle(tx: Transaction, time: int) -> None:
+        """``insertHandle`` (C:430-433)."""
+        gsm_state = get_gsm_state(tx)
+        update_lop_bucket_config(tx, gsm_state, time)
+        var_handles.cschc_add_handle(tx, peer, handle)
+
+    atomically_with_monotonic_time(insert_handle)
     try:
         try:
             async with with_watcher_async(REJECT_INVALID_BLOCKS_LABEL, watcher, target):

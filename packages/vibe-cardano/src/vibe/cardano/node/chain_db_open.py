@@ -214,11 +214,13 @@ def delay_snapshots_once_caught_up(
     ``cdbsDelaySnapshots = atomically $ GSM.awaitHasBeenCaughtUp
     hasBeenCaughtUp`` (Args.hs:96, :137-138): the snapshot runner writes a
     requested snapshot at once until the node has been caught up, and waits
-    out the randomised delay from then on. Until the boot records the first
-    GSM state the runner blocks in that ``retry`` (``closeDB`` still cancels
-    it). No GSM is ported, so the boot records ``PreSyncing`` once, right
-    after the open, and snapshots are never delayed (gap entry,
-    docs/specs/gaps/consensus.md).
+    out the randomised delay from then on. Until the kernel records the
+    GSM's initial state (NodeKernel.hs:488-496,
+    :func:`~vibe.cardano.node.kernel_gsm.init_gsm_state`) the runner blocks
+    in that ``retry`` (``closeDB`` still cancels it); the GSM thread records
+    every later state (``writeGsmState``, NodeKernel.hs:318-323). The GSM
+    reaches ``CaughtUp`` once peer selection's trusted-state rule holds
+    (M7.7.17b) and its peers idle, or from a young marker.
     """
     from vibe.core import stm
 

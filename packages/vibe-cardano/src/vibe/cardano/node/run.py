@@ -1066,11 +1066,12 @@ def _open_node(
       entropy, ``newStdGen`` in ``stdLowLevelRunNodeArgsIO``, Node.hs:1080,
       :1101) split four times, in ``runWith``'s ``where`` order (Node.hs:481,
       :661-664): the GSM's anti thundering herd, peer selection, keep-alive,
-      the N2N apps, and the rest is ``snapshotDelayRng``. Three have users:
+      the N2N apps, and the rest is ``snapshotDelayRng``. Four have users:
+      the GSM's draws its 0-300 s bonus (``gsmAntiThunderingHerd``),
       peer selection's is the static-peer connector's redial fuzz, the N2N
       apps' goes to ``mkApps`` (:func:`~vibe.cardano.node.n2n_apps.mk_initiator_apps`),
-      the rest to the ChainDB's snapshot runner. The keep-alive and GSM
-      generators are drawn and unused;
+      the rest to the ChainDB's snapshot runner. The keep-alive generator is
+      drawn and unused;
     * ``hasBeenCaughtUp <- GSM.newHasBeenCaughtUp`` (GSM.hs:590-591; ``runWith``,
       Node.hs:481, :514);
     * ``sanityCheckSnapshotPolicyArgs`` (Snapshots.hs:875-876) of the configured
@@ -1089,13 +1090,14 @@ def _open_node(
     (``era_ledger``'s module-global registration), so the replay here and the
     ChainDB's background threads see the same ones.
 
-    The returned function records the kernel's initial GSM state
-    (``PreSyncing``: no GSM is ported, see :mod:`vibe.cardano.node.gsm`), as
-    ``initNodeKernel`` does first (NodeKernel.hs:229, :486-495), then starts the
-    node's threads with ``start_threads`` (default
-    :func:`_start_node_threads` with the N2N apps' and peer selection's
-    generators bound; tests pass a stub, called as
-    ``start_threads(config, chain_db, threads)``).
+    The returned function starts the node's threads with ``start_threads``
+    (default :func:`_start_node_threads` with the GSM's, the N2N apps' and
+    peer selection's generators, ``hasBeenCaughtUp`` and the complete ChainDB
+    arguments bound; tests pass a stub, called as
+    ``start_threads(config, chain_db, threads)``). The kernel records its
+    initial GSM state there (``initInternalState``, NodeKernel.hs:488-496,
+    :func:`~vibe.cardano.node.kernel_gsm.init_gsm_state`); until then the
+    ChainDB's snapshot runner waits, as Haskell's does (GSM.hs:603-605).
     """
     from vibe.cardano.consensus.hardfork.cardano.eras import CardanoEra
     from vibe.cardano.consensus.hardfork.combinator.ledger import era_ledger
@@ -1105,7 +1107,6 @@ def _open_node(
         display_sanity_check_issue,
         sanity_check_snapshot_policy_args,
     )
-    from vibe.core import stm
 
     from .chain_db_open import (
         cardano_storage_config,
@@ -1117,7 +1118,7 @@ def _open_node(
         update_chain_db_defaults,
     )
     from .chain_db_trace import node_chain_db_tracer
-    from .gsm import GsmState, new_has_been_caught_up, record_gsm_state
+    from .gsm import new_has_been_caught_up
 
     pinfo, params = config.protocol_info, config.cardano_protocol_params
     if pinfo is None or params is None:
@@ -1134,7 +1135,7 @@ def _open_node(
         len(config.peers),
     )
     root = random.Random() if rng is None else rng
-    _gsm_anti_thundering_herd, rng1 = split_gen(root)
+    gsm_anti_thundering_herd, rng1 = split_gen(root)
     peer_selection_rng, rng2 = split_gen(rng1)
     _keep_alive_rng, rng3 = split_gen(rng2)
     ntn_apps_rng, snapshot_delay_rng = split_gen(rng3)
@@ -1159,7 +1160,7 @@ def _open_node(
     )
     mk_has_fs = std_mk_chain_db_has_fs(config.db_path)
     era_ledger(CardanoEra.CONWAY)  # registers the real era ledgers on this thread
-    chain_db, _args = open_chain_db(
+    chain_db, final_args = open_chain_db(
         registry,
         pinfo.pinfo_config,
         pinfo.pinfo_init_ledger,
@@ -1176,13 +1177,15 @@ def _open_node(
             _start_node_threads,
             ntn_apps_rng=ntn_apps_rng,
             peer_selection_rng=peer_selection_rng,
+            gsm_anti_thundering_herd=gsm_anti_thundering_herd,
+            has_been_caught_up=has_been_caught_up,
+            chain_db_args=final_args,
         )
         if start_threads is None
         else start_threads
     )
 
     def start_node(threads: NodeThreads) -> None:
-        stm.atomically(lambda tx: record_gsm_state(tx, has_been_caught_up, GsmState.PRE_SYNCING))
         start(config, chain_db, threads)
 
     return chain_db, start_node
@@ -1432,6 +1435,95 @@ def _start_blockchain_time(config: NodeConfig, chain_db: Any, threads: NodeThrea
         raise value
 
 
+def _kernel_peer_selection(config: NodeConfig, kernel: Any) -> NodePeerSelection:
+    """The node's peer selection over its kernel: the GSM's hand-off point to diffusion.
+
+    Haskell's diffusion gets, in its ``LedgerPeersConsensusInterface``,
+    ``getLedgerStateJudgement = GSM.gsmStateToLedgerJudgement <$> getGsmState
+    nodeKernel`` (``Node.hs:620``), which peer selection reads, and
+    ``updateOutboundConnectionsState``, which writes the kernel's
+    ``getOutboundConnectionsState`` when the state changes
+    (``Node.hs:621-625``). The GSM reads that variable as its HAA signal
+    (``isHaaSatisfied``, ``NodeKernel.hs:324-330``).
+
+    The kernel owns the variable (``newTVarIO UntrustedState``,
+    ``NodeKernel.hs:275``) and hands it to peer selection, whose governor
+    writes it after every decision (M7.7.17b,
+    :func:`mk_update_outbound_connections_state`). The GSM reads the same
+    ``TVar`` (M7.3.19c), so it leaves ``PreSyncing`` once the governor's
+    trusted-state rule says ``TrustedStateWithExternalPeers``.
+    """
+    return new_node_peer_selection(
+        config, var_outbound_connections_state=kernel.get_outbound_connections_state
+    )
+
+
+def _use_bootstrap_peers(config: NodeConfig) -> Callable[[Any], bool]:
+    """``getUseBootstrapPeers``: whether the topology lists bootstrap peers, read in STM.
+
+    cardano-node keeps the topology's ``UseBootstrapPeers`` in
+    ``useBootstrapVar <- newTVarIO extraConfig`` (``Run.hs:387``) and hands
+    ``readTVar useBootstrapVar`` to the kernel (:430); the fetch mode reads
+    ``isBootstrapPeersEnabled`` of it (``requiresBootstrapPeers``,
+    ``Cardano/Network/PeerSelection/Bootstrap.hs:31-46``). vibe reads the
+    topology once (no ``SIGHUP`` reload), so the variable is never written.
+    No topology (the node dials only its configured peers) is
+    ``DontUseBootstrapPeers``.
+    """
+    from vibe.core.stm import TVar
+
+    from .topology import UseBootstrapPeers
+
+    extra = None if config.topology is None else config.topology.extra_config
+    use_bootstrap_var = TVar(isinstance(extra, UseBootstrapPeers))
+
+    def read(tx: Any) -> bool:
+        enabled: bool = tx.read(use_bootstrap_var)
+        return enabled
+
+    return read
+
+
+def _node_gsm_kernel_args(
+    config: NodeConfig,
+    chain_db: Any,
+    top_level_config: Any,
+    *,
+    gsm_anti_thundering_herd: random.Random | None,
+    has_been_caught_up: Any,
+    chain_db_args: Any,
+) -> Any:
+    """The node's ``GsmNodeKernelArgs`` (Node.hs:565-574, :982-989).
+
+    ``cdbsHasFSGsmDB`` of ``chain_db_args``; without them (a direct caller)
+    the ``gsm`` mount ``open_chain_db`` gives the node,
+    ``std_mk_chain_db_has_fs(db_path)`` of ``RelativeMountPoint "gsm"``
+    (``mkVolFS``, ChainDB/Impl/Args.hs:244).
+    """
+    from vibe.cardano.storage.chain_db.args import RelativeMountPoint
+
+    from .chain_db_open import std_mk_chain_db_has_fs
+    from .gsm import new_has_been_caught_up
+    from .kernel_gsm import node_gsm_kernel_args
+
+    if chain_db_args is not None:
+        gsm_has_fs = chain_db_args.specific.has_fs_gsm_db
+    else:
+        gsm_has_fs = std_mk_chain_db_has_fs(config.db_path)(RelativeMountPoint("gsm"))
+    return node_gsm_kernel_args(
+        chain_db,
+        gsm_has_fs,
+        top_level_config.ledger,
+        _system_start(config, top_level_config),
+        anti_thundering_herd=(
+            random.Random() if gsm_anti_thundering_herd is None else gsm_anti_thundering_herd
+        ),
+        has_been_caught_up=(
+            new_has_been_caught_up() if has_been_caught_up is None else has_been_caught_up
+        ),
+    )
+
+
 def _start_node_threads(
     config: NodeConfig,
     chain_db: Any,
@@ -1439,6 +1531,9 @@ def _start_node_threads(
     *,
     ntn_apps_rng: random.Random | None = None,
     peer_selection_rng: random.Random | None = None,
+    gsm_anti_thundering_herd: random.Random | None = None,
+    has_been_caught_up: Any = None,
+    chain_db_args: Any = None,
 ) -> None:
     """Fork the node's threads as linked threads of the registry.
 
@@ -1452,8 +1547,11 @@ def _start_node_threads(
     In ``initNodeKernel``'s order: the kernel's block-fetch state
     (``initInternalState``, NodeKernel.hs:463-532:
     :func:`~vibe.cardano.node.kernel_fetch.init_cardano_block_fetch_kernel`),
-    the mempool, the block-fetch decision loop on a linked thread of the
-    registry (forked by ``initNodeKernel``, NodeKernel.hs:229-381), then the
+    the mempool, the GSM on the registry's linked thread ``NodeKernel.GSM``
+    (NodeKernel.hs:277-334,
+    :func:`~vibe.cardano.node.kernel_gsm.start_cardano_gsm`), the block-fetch
+    decision loop on a linked thread of the registry (forked by
+    ``initNodeKernel``, NodeKernel.hs:229-381), then the
     diffusion layer's threads with the N2N initiator apps (``mkApps``,
     ``Ouroboros/Consensus/Network/NodeToNode.hs:759-797``, given the N2N
     apps' generator of ``runWith``, Node.hs:481, :661-664): ``vibe-receive`` dials
@@ -1477,6 +1575,16 @@ def _start_node_threads(
     block-fetch kernel's fetch mode reads ``getCurrentSlot btime``
     (``CurrentSlotUnknown`` is ``None``), as ``initNodeKernel``'s
     ``initInternalState`` does (NodeKernel.hs:463-532).
+    The GSM's arguments are built once ``btime`` exists, as ``runWith``
+    builds ``nodeKernelArgs`` (Node.hs:565-574, :982-989,
+    :func:`~vibe.cardano.node.kernel_gsm.node_gsm_kernel_args`): the age
+    limit over the ChainDB's current ledger and ``systemTime``, the marker
+    file on ``cdbsHasFSGsmDB`` of ``chain_db_args`` (the arguments the ChainDB
+    was opened with), ``gsm_anti_thundering_herd`` and ``has_been_caught_up``
+    (the one the snapshot runner waits on). The kernel then records the
+    initial GSM state (NodeKernel.hs:488-496). A direct caller (a test) that
+    passes none of these gets a fresh generator and ``HasBeenCaughtUp``, and
+    the marker on ``<db>/gsm``, the mount ``open_chain_db`` gives the node.
     Forge gate 1 reads the chain-sync candidates
     (:class:`~vibe.cardano.node.kernel_fetch.CandidatePeerTip`, gap FORGE-6),
     and its ``block_received_event`` is set by nothing: the forge loop ticks
@@ -1488,6 +1596,7 @@ def _start_node_threads(
         init_cardano_block_fetch_kernel,
         start_block_fetch_logic,
     )
+    from .kernel_gsm import start_cardano_gsm
     from .n2n_apps import mk_initiator_apps, node_tx_submission_reader
 
     btime = _start_blockchain_time(config, chain_db, threads)
@@ -1502,6 +1611,14 @@ def _start_node_threads(
     if config.protocol_info is None:
         raise ValueError("the node's kernel needs NodeConfig.protocol_info (protocolInfoCardano)")
     top_level_config = config.protocol_info.pinfo_config
+    gsm_args = _node_gsm_kernel_args(
+        config,
+        chain_db,
+        top_level_config,
+        gsm_anti_thundering_herd=gsm_anti_thundering_herd,
+        has_been_caught_up=has_been_caught_up,
+        chain_db_args=chain_db_args,
+    )
     kernel = init_cardano_block_fetch_kernel(
         chain_db,
         top_level_config,
@@ -1512,6 +1629,10 @@ def _start_node_threads(
         system_time=_system_time(config, top_level_config),
         # getCurrentSlot btime; CurrentSlotUnknown is None.
         get_current_slot=lambda _tx: _current_slot_or_none(btime.get_current_slot()),
+        # initInternalState's varGsmState (NodeKernel.hs:488-496).
+        gsm_args=gsm_args,
+        # getUseBootstrapPeers = readTVar useBootstrapVar (cardano-node Run.hs:387, :430).
+        get_use_bootstrap_peers=_use_bootstrap_peers(config),
     )
 
     # Mempool: initNodeKernel's ``openMempool registry (chainDBLedgerInterface
@@ -1542,6 +1663,10 @@ def _start_node_threads(
         tracer=_trace_mempool,
     )
 
+    # forkLinkedThread registry "NodeKernel.GSM" (NodeKernel.hs:277-334), after
+    # initInternalState (the kernel, the mempool) and before the block-fetch
+    # logic and the diffusion layer, as initNodeKernel forks it.
+    start_cardano_gsm(threads.registry, kernel, gsm_args, top_level_config.block)
     start_block_fetch_logic(
         threads.registry,
         kernel,
@@ -1563,7 +1688,7 @@ def _start_node_threads(
     # to the receive thread's outbound connections and the serve thread's
     # inbound ones alike; the governor publishes the share set on its own
     # thread (Haskell's "Peer selection governor").
-    peer_selection = new_node_peer_selection(config)
+    peer_selection = _kernel_peer_selection(config, kernel)
     threads.fork_linked_thread(
         "Peer selection governor", lambda: peer_selection.governor.run(shutdown)
     )

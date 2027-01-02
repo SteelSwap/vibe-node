@@ -221,11 +221,13 @@ Two consequences for vibe:
   (NET-15). If it establishes any other peer, such as a public root, a faithful GSM stays in
   PreSyncing, never writes the marker and never delays snapshots, while Haskell reaches CaughtUp.
   17b computes the rule faithfully over what the connector establishes, and records the
-  difference as a gap ([networking](../specs/gaps/networking.md#networking-the-governor-stand-in-keeps-the-outbound-connections-state-from-the-connectors-events));
-  19c must either connect only to the trusted set while `TooOld`, or keep that gap.
+  difference as a gap ([networking](../specs/gaps/networking.md#networking-the-governor-stand-in-keeps-the-outbound-connections-state-from-the-connectors-events)).
+  19c hands the kernel's variable to 17b's governor (`run._kernel_peer_selection`), so the GSM
+  reads what the governor writes; a node that also dials a public root while `TooOld` stays
+  untrusted, which is the networking gap, not a GSM one.
 - An Unrestricted PraosMode node with no bootstrap peers is never trusted, so its GSM stays in
   PreSyncing for good: no marker, no snapshot delay, LSJ `TooOld` for ever. 19c must reproduce
-  that too, not "fix" it.
+  that too, not "fix" it. It does (`test_without_an_haa_writer_the_gsm_stays_in_pre_syncing`).
 
 ### 2.3 GSM (GSM:181-437)
 
@@ -433,7 +435,7 @@ no status file. The parent's status file is written when its last part lands.
 | **M7.3.19 genesis-mode** (S3b, umbrella; findings RUN-19) | see parts | see parts | see parts | L overall | see parts |
 | 19a genesis-config | NG:57-198; ORPH:49-59; POM:398-410, :957-963; CCA:180-186, :282-295 | `node/pom.py`, `node/cardano_config.py`, `node/configuration.py`; new `node/genesis_config.py` (`GenesisConfigFlags`, `mk_genesis_config`, `LoEAndGDDConfig`, `CSJConfig`, `ChainSyncLoPBucketConfig`, `HistoricityCutoff`). Correct the false "11.2.4 runs Praos mode" text: `docs/specs/gaps/networking.md:1633-1647`, `blockfetch_state.py`'s `NotImplementedError` text (`:381`, `:422`), milestones.md:612 ("not in 11.2.4"); add the GenesisMode case to `miniprotocols-n2n.md:1130-1133` (accurate for Praos mode, silent on GenesisMode) | none | S | T9 config vectors (§5) |
 | 19b gsm-library | GSM:86-605, GsmState.hs:13-21 | `node/gsm.py` (already holds `GsmState` and the `HasBeenCaughtUp` record, GSM:575-605; extend it): `DurationFromNow`, `CandidateVersusSelection`, `GsmView`, `real_gsm_entry_points`, `initialization_gsm_state`, `real_duration_until_too_old`, `MarkerFileView`/`real_marker_file_view`, `TraceGsmEvent`; the Syncing transaction as one STM body (Q9) | M7.2.14 (clock) for its tests only | M | T1(c) frozen GSM runs |
-| 19c gsm-wiring (Praos-faithful) | NK:270-334, :488-496, :505-537; NODE:572-580, :896-907, :987, :1142 | `node/run.py` (replace the fixed `PRE_SYNCING` record), `node/kernel_api.py` (`get_gsm_state`, `var_gsm_state`, `get_outbound_connections_state`, `to_consensus_mode`), `node/kernel_fetch.py` (pass the live judgement and `UseBootstrapPeers`), `node/chain_db_open.py`; the chain-sync bracket's `csch_on_gsm_state_changed` signature `(state, time)` | **C2 train merged**; 19b; M7.7.17b | M | T1(c) replay; Praos devnet run comparing `Consensus.GSM` event order with a Haskell node in the same topology; closes the gap "ChainDB never delays its snapshots" |
+| 19c gsm-wiring (Praos-faithful) | NK:270-334, :488-496, :505-537; NODE:572-580, :896-907, :987, :1142 | `node/run.py` (replace the fixed `PRE_SYNCING` record), `node/kernel_api.py` (`get_gsm_state`, `var_gsm_state`, `get_outbound_connections_state`, `to_consensus_mode`), `node/kernel_fetch.py` (pass the live judgement and `UseBootstrapPeers`), `node/chain_db_open.py`; the chain-sync bracket's `csch_on_gsm_state_changed` signature `(state, time)` | **C2 train merged**; 19b; M7.7.17b | M | T1(c) replay; Praos devnet run comparing `Consensus.GSM` event order with a Haskell node in the same topology; closes the gap "ChainDB never delays its snapshots". **Built 2027-01-01** ([The GSM in the node](subsystems/consensus.md#the-gsm-in-the-node-m7319c)): the GSM runs, but nothing writes the trusted-state signal before M7.7.17b, so the gap is narrowed and renamed "The GSM cannot reach CaughtUp before the trusted-state signal"; the devnet comparison waits for 17b |
 | 19d genesis-node-kernel | NG:200-278; NODE:512-513, :541, :575-579; NK:347-365; NTN `mkApps` plumbing of the LoP and CSJ configs (NODE:690-703) | `node/chain_db_open.py` (`set_loe_in_chain_db_args`), `node/run.py`, `node/kernel_api.py` (`var_loe_fragment`, fork `"NodeKernel.GDD"`), `node/n2n_apps.py` (pass the LoP/CSJ configs and the historicity check into `bracket_chain_sync_client`) | M7.6.10, M7.3.20b, M7.7.14b, M7.7.15b, M7.7.16b, 19c | M | T7 node-level replays; T11 |
 | 19e genesis-mode-acceptance | node behaviour | `node/__main__.py:check_supported` (first narrowed, then lifted: Q2); `infra/preview-sync/docker-compose.preview-sync.yml` stops rewriting; the D1 gap entry in `docs/specs/gaps/consensus.md:1391-1407` rewritten; devnet GenesisMode profile | 19a-d, M7.7.17b (narrow lift), M7.7.18 (full lift) | L (mostly evidence) | T10/T11 devnet differential; a preview GenesisMode sync next to the Haskell relay |
 | **M7.6.10 chainsel-loe** (S6) | API:1122-1152, :616-633; ARGS:91-93, :136; IMPL:219-230, :282, :296; CS:115-266, :333-418, :707-850; CDBT:610-705, :744, :756, :772, :944; BG:682-720; PATHS:73-98 | `storage/chain_db/{args,types,chain_sel,chain_sel_types,background,impl,api}.py`: `LoE` type replacing the `"LoEDisabled"` string; `sanitize_loe_frag` and `trim_to_loe` before the preference filter; k-cap in `initial_chain_selection`; `ChainSelReprocessLoEBlocks` + `ChainSelectionPromise`, a point-less queue write, the reprocess arm of `chain_sel_sync`, `chain_sel_async` | none (Praos-neutral: `LoEDisabled` keeps today's behaviour) | M | T3 (M7.0.16c, VNODE-807): the ledger oracle's e8 LoE ChainDB session and `chainsel_diff`'s LoE extension; vectors from the ChainDB model's `trimToLoE` (`storage-test/.../ChainDB/Model.hs:599-640`) |
@@ -460,7 +462,7 @@ card, a child of VNODE-783:
 |---|---|---|---|
 | M7.3.19a genesis-config | S3b | VNODE-784 | In Progress |
 | M7.3.19b gsm-library | S3b | VNODE-785 | In Progress |
-| M7.3.19c gsm-wiring | S3b | VNODE-786 | Backlog |
+| M7.3.19c gsm-wiring | S3b | VNODE-786 | In Progress (built on `m7.3.19c-gsm-wiring`, with 17b) |
 | M7.3.19d genesis-node-kernel | S3b | VNODE-787 | Backlog |
 | M7.3.19e genesis-mode-acceptance | S3b | VNODE-788 | Backlog |
 | M7.6.10 chainsel-loe | S6 | VNODE-789 | In Progress |

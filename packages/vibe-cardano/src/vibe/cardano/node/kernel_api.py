@@ -102,8 +102,9 @@ class NodeKernel(Protocol):
     def get_gsm_state(self, stm: Any) -> Any:
         """``getGsmState`` (``STM m GsmState``) (NodeKernel.hs:167-169).
 
-        *NEW* (Genesis State Machine): without Genesis it is ``CaughtUp``
-        once synced; the repair does not port the GSM.
+        The Genesis State Machine's state (``readTVar varGsmState``,
+        NodeKernel.hs:401), which the kernel's ``NodeKernel.GSM`` thread
+        writes (M7.3.19c, :mod:`vibe.cardano.node.kernel_gsm`).
         """
         ...
 
@@ -228,9 +229,21 @@ def init_node_kernel(args: NodeKernelArgs) -> NodeKernel:
 def to_consensus_mode(loe_and_gdd_config: Any) -> Any:
     """``toConsensusMode``: ``PraosMode`` unless LoE/GDD (Genesis) is enabled.
 
-    *NEW* (Genesis); vibe runs in ``PraosMode``. Haskell: NodeKernel.hs:534-537.
+    ``LoEAndGDDDisabled`` is ``PraosMode`` and ``LoEAndGDDEnabled _`` is
+    ``GenesisMode``
+    (:class:`~vibe.cardano.node.genesis_config.LoEAndGDDDisabled`,
+    :class:`~vibe.cardano.node.genesis_config.LoEAndGDDEnabled`,
+    :class:`~vibe.cardano.node.configuration.ConsensusMode`). The fetch mode's
+    consensus mode (NK:513, M7.3.19c). Haskell: NodeKernel.hs:534-537.
     """
-    raise NotImplementedError("to_consensus_mode: Genesis mode is NEW (plan §7.2)")
+    from .configuration import ConsensusMode
+    from .genesis_config import LoEAndGDDDisabled, LoEAndGDDEnabled
+
+    if isinstance(loe_and_gdd_config, LoEAndGDDDisabled):
+        return ConsensusMode.PRAOS_MODE
+    if isinstance(loe_and_gdd_config, LoEAndGDDEnabled):
+        return ConsensusMode.GENESIS_MODE
+    raise TypeError(f"not a LoEAndGDDConfig: {loe_and_gdd_config!r}")
 
 
 def get_mempool_reader(mempool: Mempool, inst: Any, registry: Any) -> Any:

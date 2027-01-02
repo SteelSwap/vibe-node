@@ -25,11 +25,14 @@ from __future__ import annotations
 import enum
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from vibe.cardano.network.anchored_fragment import ANCHOR_GENESIS, AnchoredFragment
 from vibe.cardano.network.block import PointOrOrigin, SlotNo, WithOrigin
 from vibe.core.stm import Transaction, TVar
+
+if TYPE_CHECKING:
+    from vibe.cardano.node.gsm import GsmState
 
 __all__ = [
     "DYNAMO_STARTED",
@@ -334,14 +337,17 @@ class ChainSyncClientHandle:
     Attributes:
         csch_gdd_kill: ``cschGDDKill``: disconnect the peer (GDD: ``DensityTooLow``).
         csch_on_gsm_state_changed: ``cschOnGsmStateChanged``: ``GsmState -> Time -> STM m ()``,
-            here ``(tx, gsm_state, time)``.
+            here ``(tx, gsm_state, time)``: the
+            :class:`~vibe.cardano.node.gsm.GsmState` and the monotonic time in
+            nanoseconds that :func:`vibe.core.timer.atomically_with_monotonic_time`
+            read (the kernel's ``writeGsmState``, NodeKernel.hs:318-323).
         csch_state: ``cschState``: a :class:`TVar` of :class:`ChainSyncState`.
         csch_jumping: ``cschJumping``: a :class:`TVar` of the jumping state.
         csch_jump_info: ``cschJumpInfo``: a :class:`TVar` of ``Maybe (JumpInfo blk)``.
     """
 
     csch_gdd_kill: Callable[[], None]
-    csch_on_gsm_state_changed: Callable[[Transaction, object, float], None]
+    csch_on_gsm_state_changed: Callable[[Transaction, GsmState, int], None]
     csch_state: TVar
     csch_jumping: TVar
     csch_jump_info: TVar

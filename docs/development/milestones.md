@@ -413,7 +413,7 @@ registry row: the parent's status file is written when its last part lands.
 | M7.3.19 genesis-mode (umbrella, RUN-19) | S3b | VNODE-783 | `docs/status/m7.3.19.toml` | every row below |
 | M7.3.19a genesis-config | S3b | VNODE-784 (In Progress) | parent's | none |
 | M7.3.19b gsm-library | S3b | VNODE-785 (In Progress) | parent's | M7.2.14 (tests only) |
-| M7.3.19c gsm-wiring (Praos-faithful GSM in the node) | S3b | VNODE-786 (Backlog) | parent's | C2 train, 19b, M7.7.17b |
+| M7.3.19c gsm-wiring (Praos-faithful GSM in the node) | S3b | VNODE-786 (In Progress) | parent's | C2 train, 19b, M7.7.17b |
 | M7.3.19d genesis-node-kernel | S3b | VNODE-787 (Backlog) | parent's | M7.6.10, M7.3.20b, M7.7.14b, M7.7.15b, M7.7.16b, 19c |
 | M7.3.19e genesis-mode-acceptance (LocalRootsOnly first, then full) | S3b | VNODE-788 (Backlog) | parent's | 19a-19d, M7.7.17b, M7.0.16b; M7.7.18 for the full lift |
 | M7.6.10 chainsel-loe | S6 | VNODE-789 (In Progress) | `docs/status/m7.6.10.toml` | none (Praos-neutral) |

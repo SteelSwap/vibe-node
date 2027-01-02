@@ -620,3 +620,67 @@ def test_kernel_read_fetch_mode_is_read_fetch_mode_default() -> None:
         kernel.get_diffusion_pipelining_support
         is DiffusionPipeliningSupport.DIFFUSION_PIPELINING_ON
     )
+
+
+def test_the_gsm_judgement_reaches_the_kernel_fetch_mode() -> None:
+    """``readFetchModeDefault ... getUseBootstrapPeers (gsmStateToLedgerJudgement <$> readTVar
+    varGsmState)`` (NK:511-517) and ``getFetchMode = readFetchMode blockFetchInterface`` (NK:400).
+
+    With bootstrap peers on, a ``TooOld`` judgement (``PreSyncing``, ``Syncing``) is bulk sync
+    even at the current chain's head (``requiresBootstrapPeers``, CI:102-129); ``CaughtUp``
+    (``YoungEnough``) is the slot rule again. In Genesis mode (``toConsensusMode
+    (LoEAndGDDEnabled _)``, NK:534-537) ``TooOld`` is ``GenesisFetchMode`` and ``YoungEnough``
+    is deadline (``mkReadFetchMode``, FetchMode.hs:19-32).
+    """
+    from vibe.cardano.network.blockfetch.consensus_interface import (
+        GENESIS_FETCH_MODE,
+        LedgerStateJudgement,
+    )
+    from vibe.cardano.node.configuration import ConsensusMode
+    from vibe.cardano.node.genesis_config import LoEAndGDDDisabled, LoEAndGDDEnabled
+    from vibe.cardano.node.gsm import GsmState
+    from vibe.cardano.node.kernel_api import to_consensus_mode
+    from vibe.cardano.node.kernel_fetch import init_block_fetch_kernel
+    from vibe.cardano.testing.fakes.chainsync_header_checks import UnvalidatedHeaderChecks
+
+    assert to_consensus_mode(LoEAndGDDDisabled()) is ConsensusMode.PRAOS_MODE
+    assert to_consensus_mode(LoEAndGDDEnabled(None)) is ConsensusMode.GENESIS_MODE
+
+    def kernel(mode: ConsensusMode, bootstrap: TVar) -> Any:
+        return init_block_fetch_kernel(
+            None,
+            BCFG,
+            security_param=2,
+            block_fetch_size=lambda h: 0,
+            mk_pipelining_punishment=Pipelining(forgive=True).allocate,
+            chain_comparison=Comparison(),
+            system_start=SYSTEM_START,
+            get_current_slot=lambda _tx: 1,  # at the current chain's head (slot 1)
+            consensus_mode=mode,
+            get_use_bootstrap_peers=lambda tx: tx.read(bootstrap),
+            header_checks=UnvalidatedHeaderChecks(),
+            block_fetch_chain_db_view=View().record(),
+        )
+
+    def set_state(k: Any, st: GsmState) -> None:
+        atomically(lambda tx: tx.write(k.var_gsm_state, st))
+
+    bootstrap = TVar(True)
+    k = kernel(ConsensusMode.PRAOS_MODE, bootstrap)
+    seen = {}
+    for st in GsmState:
+        set_state(k, st)
+        seen[st] = (atomically(k.get_fetch_mode), atomically(k.get_ledger_state_judgement))
+    assert seen == {
+        GsmState.PRE_SYNCING: (PraosFetchMode.FetchModeBulkSync, LedgerStateJudgement.TOO_OLD),
+        GsmState.SYNCING: (PraosFetchMode.FetchModeBulkSync, LedgerStateJudgement.TOO_OLD),
+        GsmState.CAUGHT_UP: (PraosFetchMode.FetchModeDeadline, LedgerStateJudgement.YOUNG_ENOUGH),
+    }
+    atomically(lambda tx: tx.write(bootstrap, False))
+    set_state(k, GsmState.PRE_SYNCING)
+    assert atomically(k.get_fetch_mode) is PraosFetchMode.FetchModeDeadline
+
+    g = kernel(ConsensusMode.GENESIS_MODE, TVar(False))
+    assert atomically(g.get_fetch_mode) is GENESIS_FETCH_MODE  # PreSyncing: TooOld
+    set_state(g, GsmState.CAUGHT_UP)
+    assert atomically(g.get_fetch_mode) is PraosFetchMode.FetchModeDeadline

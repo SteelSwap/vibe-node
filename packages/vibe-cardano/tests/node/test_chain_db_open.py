@@ -1032,6 +1032,73 @@ def test_close_db_stops_a_snapshot_runner_waiting_for_the_gsm(
         assert g.on_disk() == []
 
 
+def test_the_first_snapshot_delay_is_0_before_caught_up_and_drawn_after(
+    pinfo_and_storage: tuple[ProtocolInfo, cdo.NodeStorageConfig],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The snapshot delay follows the GSM the kernel records (M7.3.19c).
+
+    The kernel records its initial state (``PreSyncing`` without a marker,
+    NodeKernel.hs:488-496) in the ``HasBeenCaughtUp`` that
+    ``delaySnapshotsOnceCaughtUp`` reads (Node.hs:896-907): the runner's first
+    request gets delay 0 (``cdbsDelaySnapshots`` is ``False`` while the node
+    has never been ``CaughtUp``, GSM.hs:593-605). Then the kernel's
+    ``writeGsmState CaughtUp`` (NodeKernel.hs:318-323) records ``CaughtUp``,
+    and every later request's delay is drawn from the range
+    (``SnapshotDelayRange 300 450``), sticky.
+    """
+    from vibe.cardano.network.chainsync_client_state import (
+        new_chain_sync_client_handle_collection,
+    )
+    from vibe.cardano.node.gsm import GsmState, new_has_been_caught_up, record_gsm_state
+    from vibe.cardano.node.kernel_gsm import mk_write_gsm_state
+    from vibe.cardano.storage.ledger_db.snapshot_policy import SnapshotRequestDelayed
+    from vibe.core import stm
+
+    from .test_gsm import delay_of
+
+    hbc = new_has_been_caught_up()
+    stm.atomically(lambda tx: record_gsm_state(tx, hbc, GsmState.PRE_SYNCING))
+    write = mk_write_gsm_state(
+        stm.TVar(GsmState.PRE_SYNCING), hbc, new_chain_sync_client_handle_collection()
+    )
+    policy = _policy(100, 0, 0, (300, 450), 40)
+    with with_registry() as reg:
+        g = _Grow(
+            pinfo_and_storage,
+            tmp_path,
+            monkeypatch,
+            reg,
+            policy=policy,
+            mode="sim",
+            rng=random.Random(19),
+            delay_snapshots=delay_of(hbc),
+        )
+
+        def delays() -> list[int]:
+            return [
+                ev.delay
+                for _t, ev in g.snapshot_events()
+                if isinstance(ev, SnapshotRequestDelayed)
+            ]
+
+        try:
+            i = 1
+            while not delays() and i < len(g.raw):
+                g.add(i)
+                i += 1
+            assert delays() == [0]
+            write(GsmState.CAUGHT_UP)
+            while i < len(g.raw):
+                g.add(i)
+                i += 1
+            later = delays()[1:]
+            assert later and all(300 <= d <= 450 for d in later)
+        finally:
+            asyncio.run(g.db.close_db())
+
+
 def test_int_try_take_snapshot_writes_what_the_ledger_dbs_own_try_take_snapshot_writes(
     pinfo_and_storage: tuple[ProtocolInfo, cdo.NodeStorageConfig],
     monkeypatch: pytest.MonkeyPatch,
