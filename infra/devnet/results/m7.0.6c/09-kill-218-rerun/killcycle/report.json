@@ -1,0 +1,72 @@
+{
+  "counts": {
+    "check_errors": 0,
+    "check_failed": 0,
+    "check_passed": 100,
+    "cycles_planned": 100,
+    "cycles_run": 100,
+    "died_on_its_own": 0,
+    "resync_timeouts": 0,
+    "traced_events": 3866,
+    "untraced_runs": 0
+  },
+  "failures": [],
+  "final_tips": {
+    "converged": true,
+    "haskell": {
+      "haskell-node-1": {
+        "block_no": 3886,
+        "hash": "fdd8f8a46afddf824a945686687a92ebce1a7aaa61cc34a2a6b0674929ece8b1",
+        "slot": 115193
+      },
+      "haskell-node-2": {
+        "block_no": 3886,
+        "hash": "fdd8f8a46afddf824a945686687a92ebce1a7aaa61cc34a2a6b0674929ece8b1",
+        "slot": 115193
+      }
+    },
+    "running_at_end": true,
+    "vibe": {
+      "node": "vibe-relay",
+      "tip": {
+        "block_no": 3886,
+        "hash": "fdd8f8a46afddf824a945686687a92ebce1a7aaa61cc34a2a6b0674929ece8b1",
+        "slot": 115193
+      },
+      "via": "probe"
+    }
+  },
+  "invariant": "every adopted block survives a process kill: data written before chain selection stays in the page cache (this is NOT the power-loss invariant)",
+  "loadavg_at_report": [
+    1.87,
+    1.24,
+    1.11
+  ],
+  "mode": "process-kill",
+  "ok": true,
+  "parameters": {
+    "check": "killcheck",
+    "cycles": 100,
+    "final_timeout_s": 600,
+    "initial_sync_s": "10.1",
+    "max_s": 60,
+    "min_s": 10,
+    "mode": "process-kill",
+    "profile": "conway",
+    "project": "vibe-devnet-<session>-20261230t063944-2dac",
+    "restart_timeout_s": 600,
+    "seed": 2117046936,
+    "service": "vibe-relay",
+    "signal": "KILL",
+    "warmup_blocks": 20
+  },
+  "restart_to_resync_s": {
+    "max": 20.2,
+    "mean": 9.01,
+    "min": 7.0,
+    "n": 100,
+    "p50": 8.8,
+    "p95": 10.2
+  },
+  "seed": 2117046936
+}
