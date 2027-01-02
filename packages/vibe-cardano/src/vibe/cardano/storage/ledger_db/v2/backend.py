@@ -67,7 +67,7 @@ from __future__ import annotations
 
 import enum
 import struct
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -189,6 +189,20 @@ class Resources[L](Protocol):
         """Release everything the backend holds (closing the LedgerDB).
 
         Haskell: ``Ouroboros.Consensus.Storage.LedgerDB.V2.Backend.releaseResources`` (Backend.hs:57-58).
+        """
+        ...
+
+    def maintenance(self) -> Callable[[], None] | None:
+        """The backend's own background job, or ``None`` (vibe-only).
+
+        The body of a thread the ChainDB forks in its registry next to
+        ``ledgerDbTaskWatcher`` and cancels with the other background threads before
+        the LedgerDB's resources are released (``launchBgTasks``, ``closeDB``). The
+        sqlite store's is its ``run_maintenance`` (the WAL folds and the reap of retired
+        groups, VNODE-780); in memory there is none.
+
+        Haskell: no counterpart method (``Backend``, V2/Backend.hs:36-86); the thread's
+        lifecycle is ``ledgerDbTaskWatcher``'s (ChainDB/Impl/Background.hs:107-115).
         """
         ...
 

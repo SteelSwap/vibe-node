@@ -894,6 +894,108 @@ def test_launch_bg_tasks_forks_in_haskell_order_copies_collects_and_kills() -> N
             wait_until(lambda t=t: t._done.is_set())
 
 
+class _StoreBackedLedgerDb:
+    """A LedgerDB whose backend has a job (vibe-only ``backend_maintenance``): a real store's
+    maintenance loop. Its ``close_db`` closes the LedgerDB and then the store, the order of
+    the sqlite backend's ``release_resources`` (``closeDB``, Impl.hs:430-466).
+    """
+
+    def __init__(
+        self, ldb: Any, body: Callable[[], None], close_store: Callable[[], None]
+    ) -> None:
+        self._ldb = ldb
+        self._body = body
+        self._close_store = close_store
+
+    def backend_maintenance(self) -> Callable[[], None]:
+        return self._body
+
+    def close_db(self) -> None:
+        self._ldb.close_db()
+        self._close_store()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._ldb, name)
+
+
+def test_a_backend_job_is_a_linked_thread_that_ends_before_the_store_closes(tmp_path: Any) -> None:
+    """VNODE-780: a LedgerDB backend's own job (the sqlite store's ``run_maintenance``) is
+    forked after ``ChainDB.ledgerDbTaskWatcher`` as a linked thread of ``cdbRegistry`` and
+    cancelled after it by ``cdbKillBgThreads``, so on ``closeDB`` the loop has ended, with
+    no driver left, before the store closes: Haskell's ``closeDB`` kills the background
+    threads before it closes the LedgerDB (Impl.hs:430-466), and ``closeRegistry``
+    releases threads before resources (``closeRegistry``, resource-registry 0.4.0.0 src/Control/ResourceRegistry.hs:648-701).
+    """
+    from vibe.cardano.ledger.state_store.store import StateStore
+
+    store = StateStore.open(tmp_path / "store")
+    exited = threading.Event()
+    order: list[Any] = []
+
+    def body() -> None:
+        try:
+            store.run_maintenance()
+        finally:
+            order.append("loop ended")
+            exited.set()
+
+    def close_store() -> None:
+        order.append(("store.close", exited.is_set(), bool(store._maint_drivers)))
+        store.close()
+
+    fs = Fs()
+    trace: list[Any] = []
+    with with_registry() as reg:
+        db, _ = open_internal(mk_args(reg, fs, trace))
+        env = env_of(db)
+        spy = _SpyRegistry(reg)
+        env.cdb_registry = spy
+        env.cdb_ledger_db = _StoreBackedLedgerDb(env.cdb_ledger_db, body, close_store)
+        bg.launch_bg_tasks(env)
+        forked = [*LABELS[:2], "LedgerDB.storeMaintenance", *LABELS[2:]]
+        assert spy.forked == forked
+        wait_until(lambda: bool(store._maint_drivers))  # the loop is the store's driver
+        impl.close_db(db.handle)
+        assert spy.cancelled == forked
+    assert order == ["loop ended", ("store.close", True, False)]
+
+
+def test_a_copy_onto_a_closed_immutable_db_fails_at_the_tip_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M7.6.9g: ``copyToImmutableDB`` reads the ImmutableDB's tip slot before each block
+    (``atomically $ ImmutableDB.getTipSlot``, Background.hs:194 at 88ae3dbc; only the
+    ``assert`` after it is dropped under ``-O``), so when the other writer's cancel has
+    closed the ImmutableDB (``modifyOpenState``, ImmutableDB/Impl/State.hs:191-226) the
+    copy fails there with ``ClosedDBError``, before it reads a block from the VolatileDB.
+    """
+    fs = Fs()
+    with with_registry() as reg:
+        db, internal = open_internal(mk_args(reg, fs, []))
+        runner = run_runner(reg, internal)
+        add_all(db, chain(K + 3))
+        runner.cancel_thread()
+        env = env_of(db)
+        assert env.cdb_chain.read().ic_without_time.length() > K  # blocks to copy
+        read: list[Any] = []
+        real = bg.get_known_block_component
+
+        def spy(*a: Any, **kw: Any) -> Any:
+            read.append(a)
+            return real(*a, **kw)
+
+        monkeypatch.setattr(bg, "get_known_block_component", spy)
+        from vibe.cardano.storage.immutable_db.api import ClosedDBError as ImmutableClosed
+
+        try:
+            env.cdb_immutable_db.close_db()
+            with pytest.raises(ImmutableClosed):
+                bg.copy_to_immutable_db(env)
+        finally:
+            impl.close_db(db.handle)
+        assert read == []
+
+
 def test_launch_needs_a_registry() -> None:
     fs = Fs()
     with with_registry() as reg:

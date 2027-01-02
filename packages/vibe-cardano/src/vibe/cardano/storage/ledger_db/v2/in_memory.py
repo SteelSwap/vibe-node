@@ -585,6 +585,10 @@ class InMemoryResources:
         self._trace_leaks()
         self.released = True
 
+    def maintenance(self) -> None:
+        """No background job in memory (vibe-only hook, :meth:`Resources.maintenance`)."""
+        return None
+
     def create_and_populate_state_ref_from_genesis[L](
         self, state: L, values: Mapping[Any, Any]
     ) -> StateRef[L]:

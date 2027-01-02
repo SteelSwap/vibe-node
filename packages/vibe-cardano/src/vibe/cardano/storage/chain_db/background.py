@@ -266,10 +266,13 @@ def copy_to_immutable_db(cdb: ChainDbEnv[Any, Any]) -> PointOrOrigin | int:
             # waits for blocks to copy (Background.hs:183-188).
             cdb.cdb_tracer(TraceCopyToImmutableDBEvent(NO_BLOCKS_TO_COPY_TO_IMMUTABLE_DB))
         for pt in to_copy:
-            # Haskell reads the tip slot here only for ``assert (pointSlot pt
-            # >= slotNoAtImmutableDBTip)`` (Background.hs:189-195,
-            # ``Control.Exception.assert``), which GHC drops under ``-O``;
-            # ``appendBlock`` refuses an append not newer than the tip.
+            # ``slotNoAtImmutableDBTip <- atomically $ ImmutableDB.getTipSlot``
+            # (Background.hs:194 at 88ae3dbc) is a statement of its own: only the
+            # ``assert (pointSlot pt >= slotNoAtImmutableDBTip)`` after it
+            # (:195, ``Control.Exception.assert``) is dropped under ``-O``. The read
+            # stays, so a closed ImmutableDB fails here with ``ClosedDBError``, as
+            # in Haskell, before the VolatileDB is read (M7.6.9g).
+            get_tip_slot(cdb.cdb_immutable_db)
             blk = get_known_block_component(
                 cdb.cdb_volatile_db, BlockComponent.GET_VERIFIED_BLOCK, pt.hash
             )
@@ -761,7 +764,10 @@ def launch_bg_tasks(cdb: ChainDbEnv[Any, Any], io: IOLike = REAL_IO) -> None:
     collecting with ``garbageCollectBlocks``),
     ``ChainDB.copyToImmutableDBRunner`` and ``ChainDB.snapshotRunner``; then
     ``cdbKillBgThreads`` becomes the action that cancels them in that order
-    (each ``cancelThread`` waits for its thread to end). A failure in any of
+    (each ``cancelThread`` waits for its thread to end). vibe-only: when the
+    LedgerDB's backend has a job of its own (``backend_maintenance``, the sqlite
+    store's maintenance loop), it is forked after the watcher as
+    ``LedgerDB.storeMaintenance`` and cancelled after it. A failure in any of
     them is re-raised in the registry's owner (``forkLinkedThread``).
 
     Haskell: ``launchBgTasks`` (Background.hs:96-143), ``launch = fmap
@@ -789,6 +795,18 @@ def launch_bg_tasks(cdb: ChainDbEnv[Any, Any], io: IOLike = REAL_IO) -> None:
         "ChainDB.ledgerDbTaskWatcher",
         ledger_db_task_watcher(cdb, ledger_db_tasks_trigger),
     )
+    # vibe-only: the LedgerDB backend's own job (the sqlite store's ``run_maintenance``:
+    # the WAL folds and the reap of retired groups, VNODE-780), a linked thread of
+    # ``cdbRegistry`` like the watcher whose work it finishes, cancelled with it, so
+    # ``closeDB`` stops it before the LedgerDB releases the store. None in memory.
+    # ``backend_maintenance`` is the V2 LedgerDB's own method, not a field of Haskell's
+    # ``LedgerDB`` record (API.hs:290-353), so the contract type leaves it out and a
+    # LedgerDB without it has no job.
+    backend = getattr(cdb.cdb_ledger_db, "backend_maintenance", None)
+    store_body = None if backend is None else backend()
+    store_maintenance_thread = (
+        None if store_body is None else launch("LedgerDB.storeMaintenance", store_body)
+    )
     gc_schedule = new_gc_schedule()
     gc_thread = launch(
         "ChainDB.gcBlocksAndPerasScheduleRunner",
@@ -805,6 +823,8 @@ def launch_bg_tasks(cdb: ChainDbEnv[Any, Any], io: IOLike = REAL_IO) -> None:
     def kill_bg_threads() -> None:
         add_block_thread()
         ledger_db_maintenance_thread.cancel_thread()
+        if store_maintenance_thread is not None:
+            store_maintenance_thread()
         gc_thread()
         copy_to_immutable_db_thread()
         snapshot_thread()

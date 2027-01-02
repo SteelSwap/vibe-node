@@ -1251,9 +1251,15 @@ tables wait in `dead_tables`: a restart within
 k blocks after an epoch boundary retires the boundary's new mark, and the replay
 rebuilds it before flushes have reaped the old tables (found by the M7.4.4c fidelity
 review, `test_stake_snapshot_fidelity.py`).
-A retired group's registry row goes at once; its tables join `dead_tables`, and every
-flush deletes up to `REAP_ROWS` (250,000) of their rows, in key order, and drops a table
-once it is empty. A `DROP TABLE` reads every page of the table: in the first benchmark
+A retired group's registry row goes at once; its tables join `dead_tables`, and each reap
+step deletes up to `REAP_ROWS` (250,000) of their rows, in key order, and drops a table
+once it is empty. *Since M7.4.4d (VNODE-780)* the reap step runs in the maintenance
+loop, not in the flush: `reap_step` takes the store lock and deletes in its own
+transaction, as Haskell's `garbageCollect` runs in the ChainDB's `ledgerDbTaskWatcher`
+(`ChainDB/Impl/Background.hs:321-342` at 88ae3dbc) and closes the pruned handles after
+the LedgerDB's lock (`implGarbageCollect`, `Storage/LedgerDB/V2.hs:348-355`). A flush
+that retires a group wakes the loop. A store with no loop attached still reaps in each
+flush, as it still folds the WAL there. A `DROP TABLE` reads every page of the table: in the first benchmark
 run (below) dropping the old go and pulser groups took 1.5 s at 1.3 M accounts and up
 to 24 s at 5.2 M, all inside one flush.
 
@@ -1949,7 +1955,16 @@ sequenceDiagram
   the WAL before content moves into the database, and syncs the database before the WAL
   is reset (wal.html, "Checkpoint"; `synchronous=FULL` on the step's connection too). A
   crash before the reset replays the WAL on the next open.
-* *Who calls it.* `state_store.driver.open_with_maintenance(registry, state_dir)`
+* *Who calls it.* *Since M7.4.4d (VNODE-780):* the ChainDB. The sqlite backend's
+  `SqliteResources.maintenance()` returns the store's `run_maintenance`, the V2 LedgerDB
+  passes it on (`backend_maintenance`, a vibe-only method, not a field of Haskell's
+  `LedgerDB` record, so not of the contract type), and `launch_bg_tasks` forks it as the linked
+  thread `LedgerDB.storeMaintenance` of `cdbRegistry`, right after
+  `ChainDB.ledgerDbTaskWatcher`, and cancels it right after the watcher in
+  `cdbKillBgThreads`. `closeDB` kills the background threads before it closes the
+  LedgerDB (`Impl.hs:430-466`), so the loop has ended before `release_resources` closes
+  the store. In memory there is no job. The text below is from before M7.4.4d.
+  `state_store.driver.open_with_maintenance(registry, state_dir)`
   (M7.8.16c, VNODE-613). It allocates the store in the LedgerDB's `ResourceRegistry`, with `close` as
   its release, and then forks `run_maintenance` as the linked thread `ledgerdb-maintenance`
   (`fork_linked_thread`, #177). Haskell's `launchBgTasks` forks

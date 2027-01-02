@@ -63,9 +63,13 @@ CBOR; only the containers behind their ``StateMap``/``StateSet`` fields change.
   previous mark, set and go. A flush records the anchor's groups (``meta`` ``groups``)
   in the same transaction as its rows and retires every registered group that neither
   the new anchor nor any live handle refers to: its registry row goes, its tables join
-  ``dead_tables``, and each flush then deletes up to ``REAP_ROWS`` of their rows (a
+  ``dead_tables``, and the reap deletes up to ``REAP_ROWS`` of their rows a step (a
   ``DROP TABLE`` reads every page of the table, seconds for millions of rows, so it is
-  spread over flushes instead of stalling one). On open, groups the anchor does not
+  spread over steps instead of stalling one). The reap is a step of the maintenance
+  loop (``run_maintenance``), off the tip path, as Haskell's ``garbageCollect`` runs in
+  the ChainDB's ``ledgerDbTaskWatcher`` and closes the pruned handles after it lets go
+  of the LedgerDB's lock (VNODE-780, M7.4.4d); a store with no loop attached reaps in
+  each flush instead, as it folds the WAL there (``_tip_fold``). On open, groups the anchor does not
   refer to (built by versions a crash discarded) are retired the same way. See
   ``snapshots``.
 * **Maintenance (follow-up 3, PR #208 question 17).** A scan open across the boundary's
@@ -227,7 +231,7 @@ FILE_NAME = "ledger-state-maps.sqlite"
 # pulser's ``accounts`` copy holds pool key hashes (Elder, 2026-12-23)
 SCHEMA_VERSION = 4
 STAGING_SUFFIX = ".loading"  # a fresh load's file, renamed over the store when complete
-REAP_ROWS = 250_000  # rows of retired group tables a flush deletes (``StateStore._reap``)
+REAP_ROWS = 250_000  # rows of retired group tables one reap step deletes (``StateStore._reap``)
 LOAD_CHUNK_ROWS = 100_000  # rows per commit of a fresh load (bounds SQLite's dirty pages)
 _LOAD_BATCH = 8192  # rows per executemany of a fresh load
 _SIDE_FILES = ("-wal", "-shm", "-journal")
@@ -1579,6 +1583,7 @@ class StateStore:
             self._drain_released()
             done: list[_Done] = []
             committed = False
+            retired: list[int] = []
             # review of part b: ``BEGIN`` inside the ``try`` (a throw landing at its return left
             # the write transaction open, holding SQLite's write lock, and every later flush
             # failed at its ``BEGIN``), and the masked commit section too (``committed``)
@@ -1603,8 +1608,14 @@ class StateStore:
                     self._set_label(label)
                 if groups is not None:
                     self._set_anchor_groups(groups)
-                self._collect_groups(set(self.anchor_groups()))
-                self._reap(REAP_ROWS)
+                retired = self._collect_groups(set(self.anchor_groups()))
+                # The reap is the maintenance loop's (``reap_step``) while one is attached, as
+                # Haskell's ``garbageCollect`` is the ``ledgerDbTaskWatcher``'s
+                # (ChainDB/Impl/Background.hs:107-115, 321-342 at 88ae3dbc), off the commit; a
+                # store with no loop reaps here, as it folds the WAL here (``_tip_fold``), so a
+                # store nobody maintains never keeps its retired rows for good.
+                if not self._maint_drivers:
+                    self._reap(REAP_ROWS)
                 # The commit and the move of the anchors as one masked section (m7.8.16b part b):
                 # once the commit is durable the anchors must move before anything can raise, or
                 # a version older than the new anchor would read its rows through stale diffs
@@ -1658,6 +1669,8 @@ class StateStore:
             # The boundary's WAL backlog is folded here only when no maintenance driver will
             # (none attached, or the WAL grew past ``MAINTENANCE_WAL_GROWTH``: ``_tip_fold``);
             # a partial ``checkpoint()`` with no backlog behind it is redone on the tip path.
+            if retired and self._maint_drivers:
+                self._maint_wake.set()  # a driver's next step reaps them (``reap_step``)
             drop = False
             if self._maint_pending:
                 drop = self._tip_fold(started)
@@ -1841,7 +1854,8 @@ class StateStore:
     def _reap(self, budget: int) -> int:
         """Delete up to ``budget`` rows of retired group tables; drop the emptied tables.
 
-        Runs inside the caller's write transaction. Rows go in primary-key order (a
+        Runs inside the caller's write transaction (``reap_step``'s, or a flush's when no
+        maintenance loop is attached). Rows go in primary-key order (a
         prefix of the b-tree, so its leaf pages are freed in order); a table with no
         more than the remaining budget is dropped. Returns the rows deleted.
         """
@@ -1876,6 +1890,62 @@ class StateStore:
         """Tables of retired groups whose rows are not all deleted yet."""
         with self._lock:
             return [r[0] for r in self._db.execute("SELECT name FROM dead_tables ORDER BY name")]
+
+    def reap_step(self, budget: int | None = None) -> bool:
+        """One reap step: delete up to ``budget`` rows (default ``REAP_ROWS``, read at the
+        call) of retired group tables in their own transaction; ``True`` when no retired
+        table is left.
+
+        Haskell: ``implGarbageCollect`` (Storage/LedgerDB/V2.hs:348-355 at 88ae3dbc) prunes the
+        ``LedgerSeq`` under ``ldbOpenHandlesLock`` and closes the pruned handles after it lets
+        go (``Monad.join``); the ChainDB runs it in ``ledgerDbTaskWatcher``
+        (ChainDB/Impl/Background.hs:107-115, 321-342), a linked watcher, never on the commit.
+        Here the pruning is the flush's (``_collect_groups``, in its transaction) and the
+        closing is this step, run by ``run_maintenance``. The rows are the store's, in one
+        SQLite file with one writer, so the step writes on the writer connection under the
+        store lock: a second connection would leave a tip flush behind SQLite's 5 s busy
+        handler while a step runs, and one chunk of a cold reap took 13.9-32.8 s (M7.4.4,
+        2026-12-29), so the flush would fail instead of waiting. The step's budget is the
+        flush's was; tuning it waits with the commit gates (VNODE-780). A crash in a step
+        loses nothing: the transaction is rolled back and the rows are reaped again.
+
+        Not during a load (the store's connection is the staging file's). An asynchronous
+        exception anywhere rolls the step back (the redo pattern, as ``flush``).
+        """
+        with self._lock:
+            if self._closed or self._in_load or self._staging:
+                return True
+            if self._db.execute("SELECT 1 FROM dead_tables LIMIT 1").fetchone() is None:
+                return True
+            committed = False
+            try:
+                self._db.execute("BEGIN IMMEDIATE")
+                self._reap(REAP_ROWS if budget is None else budget)
+                with self._lock.masked():
+                    self._db.execute("COMMIT")
+                    committed = True
+            except BaseException:
+                if not committed:
+                    landed: BaseException | None = None  # the redo pattern (top of the module)
+                    while True:
+                        try:
+                            with self._lock.masked():  # a ``bracket`` release (the redo pattern)
+                                if self._db.in_transaction:
+                                    self._db.execute("ROLLBACK")
+                        except Exception:
+                            if landed is None:
+                                raise
+                        except BaseException as e:
+                            landed = e
+                            continue
+                        break
+                    if landed is not None:
+                        try:
+                            raise landed
+                        finally:
+                            landed = None  # no cycle through this frame (the redo pattern)
+                raise
+            return self._db.execute("SELECT 1 FROM dead_tables LIMIT 1").fetchone() is None
 
     def bulk_section[T](self, body: Callable[[], T]) -> T:
         """Run ``body()`` with ``_release_bulk_pages`` deferred to its end; return its result.
@@ -2601,7 +2671,11 @@ class StateStore:
                     # this store must see the stop (or the close) at once too
                     self._maint_wake.set()
                     return
-                if self.maintain():
+                done = self.maintain()
+                # ``garbageCollect`` after the snapshot request (``wNotify``,
+                # Background.hs:337-342): the reap, a step at a time, between the folds
+                done = self.reap_step() and done
+                if done:
                     wait, retry = poll, _MAINTENANCE_RETRY_S
                 else:
                     wait, retry = retry, min(retry * 2, poll)

@@ -582,6 +582,18 @@ class SqliteResources:
         self.store.close()
         self.released = True
 
+    def maintenance(self) -> Callable[[], None]:
+        """The store's maintenance loop (``StateStore.run_maintenance``): the WAL folds and the
+        reap of retired groups, off the commit (VNODE-780, M7.4.4d).
+
+        The ChainDB runs it as a linked thread of its registry, next to
+        ``ledgerDbTaskWatcher`` (ChainDB/Impl/Background.hs:107-115 at 88ae3dbc), and
+        ``closeDB`` cancels it with the other background threads before
+        :meth:`release_resources` closes the store, so the loop has ended when the store
+        closes. Haskell: no counterpart (the LSM session has no such job).
+        """
+        return self.store.run_maintenance
+
     def create_and_populate_state_ref_from_genesis[L](
         self, state: L, values: Mapping[Any, Any]
     ) -> StateRef[L]:

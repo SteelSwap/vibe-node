@@ -1,8 +1,8 @@
 module = "m7.4.20c"
 vnode = "VNODE-572"
-state = "merged"
+state = "verified"
 closes = []
-summary = "EVID-4 for the state-query vectors: query.meta.json named the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which nothing pins. Re-frozen through their producer, infra/ledger-oracle/scripts/gen-query-vectors.sh, with the pinned deps stage vibe-node/ledger-oracle-deps:11.2.4-m7010 (sha256:3989755b..., the README pin of the Mempool traces): --check gave query.json byte for byte (1,593 answers on 70 states and 163 percentile' cases; raw output SHA-256 unchanged), so no Haskell answer moved and no vibe test changed. The write run recorded the pinned image ID and the current cases-module hash in query.meta.json, and the conformance.toml entry for it is gone: the evidence gate passes with it removed."
+summary = "EVID-4 for the state-query vectors: query.meta.json named the local ledger-oracle-deps:11.2.4 build (sha256:82d04f69...), which nothing pins. Re-frozen through their producer, infra/ledger-oracle/scripts/gen-query-vectors.sh, with the pinned deps stage vibe-node/ledger-oracle-deps:11.2.4-m7010 (sha256:3989755b..., the README pin of the Mempool traces): --check gave query.json byte for byte (1,593 answers on 70 states and 163 percentile' cases; raw output SHA-256 unchanged), so no Haskell answer moved and no vibe test changed. The write run recorded the pinned image ID and the current cases-module hash in query.meta.json, and the conformance.toml entry for it is gone: the evidence gate passes with it removed. Verified (Elder's ruling (a) on provenance-only EVID-4 modules, 2027-01-02): the pinned deps image regenerated query.json byte for byte (--check), so no Haskell answer moved."
 
 [[evidence]]
 label = "Re-frozen state-query vectors and their record naming the pinned deps image (tests/conformance/vectors/ledger/state_query/query.meta.json)"

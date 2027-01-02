@@ -821,7 +821,7 @@ sequenceDiagram
     Open->>Env: cdbChain (with slot times), cdbInvalid, queue, fuse
     Open->>Ldb: setGetCurrentChain: suffix = anchorNewest (length getCurrentChain)
     Open->>Env: handle, ChainDB record, Internal; trace OpenedDB anchor, head
-    Open->>Bg: addBlockRunner, ledgerDbTaskWatcher, GC schedule, copy runner, snapshot runner (6.7c)
+    Open->>Bg: addBlockRunner, ledgerDbTaskWatcher, (vibe: LedgerDB.storeMaintenance), GC schedule, copy runner, snapshot runner (6.7c)
     Open->>Env: allocate in cdbsRegistry (closing it runs closeDB)
 ```
 
