@@ -28,10 +28,11 @@ request, the failure offset on every refused ``GenTx`` and the whole failure tex
 of an envelope or block refusal (all agree). The text of a transaction's own
 failure is the pycardano fork's, so that comparison is a strict xfail (VNODE-686,
 ``divergences/serialization.toml``). Each disagreement is a conformance finding,
-registered as a strict xfail with a gap entry. Not compared yet: the node's N2N
-TxSubmission2 ``GenTx`` decoder, whose Haskell answer (the oracle's ``gentx`` kind,
-``decodeNodeToNode`` at ``CardanoNodeToNodeVersion2``) was not asked; the N2C answers
-are not reused for it (milestones, held-off).
+registered as a strict xfail with a gap entry. Over node-to-node the node's
+TxSubmission2 codec (``decode_node_to_node_gentx``, over a ``MsgReplyTxs`` frame) is
+compared with Haskell's own N2N answers (``n2n-answers.jsonl.gz``, the oracle's
+``gentx`` kind, ``decodeNodeToNode`` at ``CardanoNodeToNodeVersion2``; the N2C answers
+are not reused): the verdict, the TxId, every offset and every envelope text agree.
 
 Haskell sites: Alonzo ``TxWits.hs:569-614`` (redeemers), cardano-ledger-core
 ``Address.hs:459-475, 554-561, 655-700, 919-955`` (addresses and account

@@ -1,0 +1,20 @@
+{
+ "accepted": 4211,
+ "answers": 15558,
+ "cases": 15640,
+ "decoder": "decodeNodeToNode at CardanoNodeToNodeVersion2",
+ "exceptions": 0,
+ "files": {
+  "cases.jsonl.gz": "660397cff4c4e5497b3c232cedd0df06d8e85dfbf697f23cebb6ff77a1b9e3bb",
+  "manifest.json": "dcb4c953b06ffb11bf16c683ed0046c556cba8d11093e5dc34d30b3426e315eb",
+  "n2n-answers.jsonl.gz": "da42fcedc11012dcdb9891df1c008d52e6825865e7b9e128017d3e2aa1a49b86"
+ },
+ "image": "vibe-node/ledger-oracle:11.2.4-e7",
+ "image_id": "sha256:b6c7702c35b4dc253ff974958ed79f6a4be684693264bb46e2522add2fc8c173",
+ "kind": "gentx",
+ "module": "m7.0.8c",
+ "op": "decode",
+ "rejected": 11347,
+ "seconds": 1.5,
+ "target": "cardano-node 11.2.4"
+}
