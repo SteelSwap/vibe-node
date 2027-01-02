@@ -22,11 +22,13 @@ connection to a fixed peer goes through, each ported from Haskell
 * the governor's known-peer events for a static peer (M7.7.5f): the roots
   given to the node's
   :class:`~vibe.cardano.network.peer_selection.governor.governor.PeerSelectionGovernor`
-  with their advertise flags (:func:`_topology_root_flags`), a handshake that
-  succeeds as its cold-to-warm and warm-to-hot completions, a failed connect
-  as the cold-to-warm failure and an established connection that ends as the
-  asynchronous demotion to cold (:meth:`StaticPeerConnector._report_roots`
-  and the methods after it);
+  with their advertise flags and the local roots' ``LocalRootConfig``
+  (:func:`_topology_root_flags`), a handshake that succeeds as its
+  cold-to-warm and warm-to-hot completions, a connection going warm and hot
+  again as the asynchronous demotion to warm and the warm-to-hot completion
+  (M7.7.17b), a failed connect as the cold-to-warm failure and an
+  established connection that ends as the asynchronous demotion to cold
+  (:meth:`StaticPeerConnector._report_roots` and the methods after it);
 * the peer state actions' initiator side (``PeerStateActions``):
   :class:`~vibe.cardano.node.n2n_connection.InitiatorConnection`, run on a
   linked thread ``Connection <ConnectionId>`` of the node's registry, which
@@ -55,7 +57,9 @@ governor's targets, churn and peer discovery; forgetting a peer after
 as Haskell never forgets a local root); the outbound socket bound to the
 listening address and the reuse of one duplex connection both ways
 (``ConnectionManager/Core.hs``); the fail count's clear armed at every
-promotion to hot (here only at the connection's first); the governor's one
+promotion to hot (here the connector's own retry count clears only after
+the connection's first; the governor's known peers re-arm it at every
+re-promotion since M7.7.17b); the governor's one
 ``stdGen`` for every fuzz (here the warm fuzz of a connection comes from a
 generator split off at its start, see :meth:`StaticPeerConnector._warm_return_policy`).
 """
@@ -90,6 +94,7 @@ from vibe.cardano.node.n2n_connection import (
     REPROMOTE_ERROR_DELAY,
     InitiatorConnection,
     MiniProtocolOutcome,
+    PeerStatus,
     ReturnPolicy,
     node_to_node_return_policy,
 )
@@ -206,6 +211,7 @@ class _RootFlags:
     """A configured peer's root kinds, as the governor's root sets hold them."""
 
     local: Any = None  # the local root's PeerAdvertise, or None
+    local_config: Any = None  # the local root's LocalRootConfig, or None
     public: Any = None  # the public root's PeerAdvertise, or None
     bootstrap: bool = False
 
@@ -214,7 +220,9 @@ def _topology_root_flags(topology: Any) -> dict[str, _RootFlags]:
     """Each dialled peer (``host:port``, as :func:`_dial_address` spells it) with its root kinds.
 
     The local roots carry their group's ``advertise`` (``LocalRootConfig``'s
-    ``peerAdvertise``), the public roots theirs, and bootstrap peers none
+    ``peerAdvertise``) and the whole ``LocalRootConfig`` (its trustable flag
+    is what ``trustableKeysSet`` reads, M7.7.17b), the public roots their
+    ``advertise``, and bootstrap peers none
     (``toAdvertisePeersMap`` gives them ``DoNotAdvertisePeer``). Haskell
     inserts these into the known peers from the governor's local-roots
     monitor and public-roots job; ``producer_addresses`` is
@@ -250,7 +258,9 @@ def _topology_root_flags(topology: Any) -> dict[str, _RootFlags]:
         if warm_valency <= 0 or min(hot, warm_valency) <= 0:
             continue
         for k, cfg in kept.items():
-            out[k] = dataclasses.replace(out.get(k, _RootFlags()), local=cfg.peer_advertise)
+            out[k] = dataclasses.replace(
+                out.get(k, _RootFlags()), local=cfg.peer_advertise, local_config=cfg
+            )
     for ap, adv in public.items():
         if (k := key(ap)) is not None:
             out[k] = dataclasses.replace(out.get(k, _RootFlags()), public=adv)
@@ -397,6 +407,10 @@ class _PeerState:
     #: the configured IP, or the address a domain resolved to at the last
     #: connect; ``None`` until known.
     share_addr: SockAddr | None = None
+    #: the governor has been told the live connection is hot (its
+    #: ``activePeers`` hold the peer): set by the handshake's report, cleared
+    #: and set again by the connection's hot-to-warm and warm-to-hot changes.
+    reported_hot: bool = False
 
 
 class StaticPeerConnector:
@@ -562,6 +576,7 @@ class StaticPeerConnector:
         if self._governor is None:
             return
         local: dict[SockAddr, Any] = {}
+        local_configs: dict[SockAddr, Any] = {}
         public: dict[SockAddr, Any] = {}
         bootstrap: set[SockAddr] = set()
         for host_port, addr in self._resolved.items():
@@ -570,12 +585,14 @@ class StaticPeerConnector:
                 continue
             if flags.local is not None:
                 local[addr] = flags.local
+                if flags.local_config is not None:
+                    local_configs[addr] = flags.local_config
             if flags.public is not None:
                 public[addr] = flags.public
             if flags.bootstrap:
                 bootstrap.add(addr)
         self._governor.public_roots(public, bootstrap)
-        self._governor.local_roots(local)
+        self._governor.local_roots(local, local_configs)
 
     def _report_connection_success(self, state: _PeerState, conn: _Connection) -> None:
         """An outbound handshake succeeded: the governor's promotions of the peer.
@@ -603,6 +620,33 @@ class StaticPeerConnector:
         state.share_addr = addr
         self._governor.promote_cold_done(addr, conn.agreed_peer_sharing)
         self._governor.promote_warm_done(addr)
+        state.reported_hot = True
+
+    def _report_peer_status(self, state: _PeerState, old: Any, new: Any) -> None:
+        """The live connection's ``PeerStatus`` changed (on its ``Connection`` thread).
+
+        A hot connection whose hot protocols all returned is warm: the
+        asynchronous demotion to warm (the warm branch of
+        ``Monitor.connections``, Governor/Monitor.hs:114-257). A warm one the
+        runner re-promoted after its return policy's delay is hot again: the
+        warm-to-hot completion (``jobPromoteWarmPeer``,
+        Governor/ActivePeers.hs:560-595), which also re-arms the fail count's
+        120 s clear in the governor's known peers. The first promotion to hot
+        was reported with the handshake (:meth:`_report_connection_success`)
+        and the end of the connection is reported as the demotion to cold
+        (:meth:`_report_connection_failure`), so a change from or to
+        ``PeerCold`` is not reported here, nor a change while the node stops
+        (:meth:`stop`'s ``Terminate`` is the governor's own demotion in
+        Haskell, not an asynchronous one). ``governor.submit`` is thread-safe.
+        """
+        if self._governor is None or state.share_addr is None or self._stopped:
+            return
+        if new is PeerStatus.WARM and old is PeerStatus.HOT and state.reported_hot:
+            state.reported_hot = False
+            self._governor.demoted_to_warm(state.share_addr)
+        elif new is PeerStatus.HOT and old is PeerStatus.WARM and not state.reported_hot:
+            state.reported_hot = True
+            self._governor.promote_warm_done(state.share_addr)
 
     def _report_connection_failure(
         self, state: _PeerState, *, was_connected: bool, repromote_delay: float | None = None
@@ -881,6 +925,7 @@ class StaticPeerConnector:
             mux_loop=loop,
             peer_trustable=state.peer.trustable,
             return_policy=return_policy,
+            on_peer_status=functools.partial(self._report_peer_status, state),
         )
         state.connection, state.runner, state.runner_done = conn, runner, done
         self._report_connection_success(state, conn)
@@ -920,6 +965,7 @@ class StaticPeerConnector:
                 # mux on this loop, so wait here without blocking it
                 await _wait_bounded(done, STOP_GRACE)
             state.connection, state.runner, state.runner_done = None, None, None
+            state.reported_hot = False
             logger.info(
                 "Peer %s disconnected",
                 address,

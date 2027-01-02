@@ -1,0 +1,1 @@
+{"detail": {"tips": {"haskell-node-1": {"block_no": 25, "hash": "23d0631e80a78f602317ee219f682e460520042233917c62fb0c61f5ab219612", "slot": 942}, "haskell-node-2": {"block_no": 25, "hash": "23d0631e80a78f602317ee219f682e460520042233917c62fb0c61f5ab219612", "slot": 942}}}, "reason": "both Haskell nodes at one tip, block >= 20", "verdict": "pass"}

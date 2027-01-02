@@ -475,6 +475,8 @@ def runtime_config(
         query_batch_size=query_batch_size_from_config(nc.ledger_db_config.query_batch_size),
         mempool_capacity_override=mempool_capacity_override,
         mempool_timeout_config=mempool_timeout_config,
+        consensus_mode=nc.consensus_mode,
+        min_big_ledger_peers_for_trusted_state=nc.min_big_ledger_peers_for_trusted_state,
     )
 
 

@@ -1,0 +1,55 @@
+[
+ {
+  "dir": "live",
+  "step": "injector-live",
+  "project": "vibe-devnet-<session>-20270101t223008-218f",
+  "battery": "infra/devnet/batteries/injector-live.toml",
+  "commit": "8e25059442b765f1b8a7794fa5cf75fb594d3138",
+  "vibe_image": "vibe-devnet-vibe-node:m7.3.9g sha256:7a61797945ea9aeee3e12d8ae080c293902d3bee49a26829207310410662ac5b (built by the battery from 8e25059442b7)",
+  "init_image": "vibe-devnet-init:m7.3.9g sha256:0bdec2cfac4a941592c45a54128f8d3596cd7437cf790274e1f6d1c0f9f51f07 (built by the battery from 8e25059442b7)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)",
+  "judge_args": [
+   "--landed",
+   "M7.7.13"
+  ],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 0,
+   "fail": 0,
+   "pass": 2,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "far_future_header",
+   "near_future_header"
+  ]
+ },
+ {
+  "dir": "kes-after-end",
+  "step": "injector-live-kes-after-end",
+  "project": "vibe-devnet-<session>-20270101t223008-218f",
+  "battery": "infra/devnet/batteries/injector-live.toml",
+  "commit": "8e25059442b765f1b8a7794fa5cf75fb594d3138",
+  "vibe_image": "vibe-devnet-vibe-node:m7.3.9g sha256:7a61797945ea9aeee3e12d8ae080c293902d3bee49a26829207310410662ac5b (built by the battery from 8e25059442b7)",
+  "init_image": "vibe-devnet-init:m7.3.9g sha256:0bdec2cfac4a941592c45a54128f8d3596cd7437cf790274e1f6d1c0f9f51f07 (built by the battery from 8e25059442b7)",
+  "haskell_image": "vibe-node/haskell-oracle:11.2.4 sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38 (pinned)",
+  "judge_args": [
+   "--landed",
+   "M7.7.13",
+   "--after-c2"
+  ],
+  "counts": {
+   "expected-before-C2": 0,
+   "expected-pending": 0,
+   "fail": 0,
+   "pass": 1,
+   "tip-only": 0,
+   "void": 0
+  },
+  "cases": [
+   "kes_period_past_max"
+  ],
+  "chain_args": "--slots 80 --slots-per-kes-period 20 --max-kes-evolutions 4 --active-slots-coeff 0.5"
+ }
+]

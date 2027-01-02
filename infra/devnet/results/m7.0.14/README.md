@@ -328,3 +328,67 @@ each lane).
   those cuts can land.
 - **What is left.** The same run on the C2 train, after M7.7.12c, as the C2
   battery's `power-loss-control` and `power-loss-vibe` steps.
+
+## Run D (2026-12-30): the re-run on the C2 train
+
+**Verdict: vibe passes 50 of 50, and so does the Haskell control, with
+`ledger-snapshot` cuts landing as faults for the first time.** After every
+power cut vibe reopened its database, resynced, and ended on both Haskell
+nodes' tip.
+
+The runs are the C2 battery's `power-loss-control` and `power-loss-vibe`
+steps, as two batteries so that a devnet halt voids only one
+(`c2-powerloss-control.toml` and `c2-powerloss-vibe.toml` at the run's
+commit; on main the same two steps are in `batteries/c2.toml`). Both ran
+through `devnet-run` at commit `bd82b818`, the m7.int.c2 re-cut of
+2026-12-30, with seed 1414 and the killcycle defaults (vibe with
+`RESTART_TIMEOUT_S=300` and `FINAL_TIMEOUT_S=300`). Each ran on its own
+devnet, made with `init_env.py --ledgerdb-snapshots 100,0` (M7.0.6c). The
+control's lock was taken at 06:22:53Z, vibe's at 06:59:22Z.
+
+That commit has 48 of the 57 commits of M7.7.12c's PR #354, the N2N
+diffusion cutover. The nine it lacks are docs-only status updates, merges
+of main, the uplc pin restore, and `9c2d57e25`, which fixes vibe-core STM's
+commit lock when an asynchronous exception lands inside a commit. A power
+cut is a SIGKILL of the container and recovery is a fresh process, so an
+in-process lock leak cannot carry across a cut: the verdict stands, but the
+run did not exercise that fix. `run-d.meta.json` names every file and every
+image by ID:
+
+| Image | ID |
+|---|---|
+| `vibe-node/haskell-oracle:11.2.4` (pinned; the producers, and the chaos Haskell relay's base) | `sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38` |
+| `vibe-devnet-chaos-haskell:11.2.4` (built at `bd82b818`, both runs) | `sha256:171ad8a6619e4eb229014b1c7611283a7c057a42130d50ecf78e19508c353c77` |
+| `vibe-devnet-chaos-vibe:local` (built at `bd82b818`, vibe's run) | `sha256:921433d733d8c165da6431f14474fbd4ef48da3b869247d23b0fb9dcf298b7e5` |
+
+| Run | Service | Cycles run | ok | Cuts (fault / timed / timed-fallback / died) | Cuts that dropped data | Un-fsynced bytes dropped (p50, max) | Lost adopted blocks | Restart to resync (p50, max, n) | Resync timeouts | Exit at the cut |
+|---|---|---|---|---|---|---|---|---|---|---|
+| run D | `haskell-relay` (control) | 50 of 50 | **yes** | 45 / 5 / 0 / 0 | 44 | 29,399, 81,560 | 0 | 3.5 s, 3.8 s, 50 | 0 | 1 in 41, 137 in 9 |
+| run D | `vibe-relay` | 50 of 50 | **yes** | 45 / 5 / 0 / 0 | 46 | 41,698, 89,352 | 363 | 3.4 s, 6.2 s, 50 | 0 | 137 in 50 |
+
+By class, in both lanes: `immutable-chunk` 27 faults, `volatile-block` 9
+faults, `ledger-snapshot` 9 faults, `timed` 5. In all 100 cycles the census
+passed, the restart traced `LastShutdownUnclean`, the node was running at
+its cut, and the check passed (50 of 50 in each lane). The control ended on
+block 712 (slot 21500, `42dd9bed…`) and vibe on block 837 (slot 24413,
+`e00688bf…`), each equal to both Haskell producers of its own devnet.
+
+- **`ledger-snapshot` cuts now fire.** With the snapshot policy, all 9
+  `ledger-snapshot` cycles in each lane were LazyFS faults, none
+  `timed-fallback`. The cut Haskell relay's log has no
+  `ImplausibleSnapshotPolicy` warning (the producers' logs were not kept).
+- **Lost adopted blocks, both sides.** The measure M7.0.6c added counts the
+  control too: 0 for the control, 363 for vibe over the 50 cuts. The
+  invariant is reopening and re-converging without intervention, which both
+  meet; the paired comparison of what each node loses is VNODE-806's.
+- **H3 still holds in part (VNODE-711).** After LazyFS fires, the Haskell
+  relay's store I/O fails (`FsError`, `FsOther` "Connection aborted" on an
+  immutable chunk, `FsInvalidArgument` "Socket not connected" on
+  `db/clean`), `ExceptionInLinkedThread ... UnexpectedFailure
+  (FileSystemError ...)` reaches `Startup.DiffusionInit.DiffusionErrored`,
+  and the process exits 1: in 41 of 50 cycles it stopped before the
+  harness's kill. vibe was killed (137) in all 50, and the kept tail of its
+  log has no error line. The harness polls every 0.2 s for LazyFS's kill
+  line and sends SIGKILL right after (`killcycle.sh`), so 137 means vibe had
+  not stopped within that window. No verdict differs: both reconverged in
+  every cycle.
