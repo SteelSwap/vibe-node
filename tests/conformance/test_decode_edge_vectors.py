@@ -443,3 +443,126 @@ def test_transaction_failure_text_is_haskells(request_kind: str, shard: int) -> 
         f"{len(differ)} {request_kind} failure texts differ from Haskell's ({same} agree): "
         f"{differ[:5]}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Over node-to-node: TxSubmission2's GenTx decoder
+# ---------------------------------------------------------------------------
+
+#: Haskell's node-to-node answers (``--freeze-n2n``), one per (case, ``gentx``).
+N2N_ANSWERS: dict[tuple[str, str], dict] = {
+    (a["id"], a["request"]): a for a in map(json.loads, gzip.open(dev.N2N_ANSWERS, "rt"))
+}
+
+N2N_META = json.loads(dev.N2N_META.read_text())
+
+#: ``MsgReplyTxs`` = ``[3, [_ tx, ... _]]`` with one transaction: the three bytes
+#: ahead of the ``GenTx`` in the frame the node reads, and the break after it
+#: (``encodeTxSubmission2``, ouroboros-network
+#: ``Protocol/TxSubmission2/Codec.hs:352-356``; ``decodeListLenIndef`` at :433).
+REPLY_TXS = b"\x82\x03\x9f"
+BREAK = b"\xff"
+
+#: The chunks that ask a ``GenTx`` (the ``isvalid`` blocks ask none).
+N2N_CHUNKS = sorted(
+    c for c, rows in CHUNKS.items() if any(r["gentx"] or r["kind"] == "n2c-gentx" for r in rows)
+)
+
+
+def test_the_n2n_meta_names_the_answers() -> None:
+    """The N2N freeze's record: a pinned image, the file hashes, the counts, the kind.
+
+    Every N2N question is one ``n2c-gentx`` question's bytes asked as ``gentx``; the
+    frozen N2C answers are not reused for it.
+    """
+    from vibe.tools.oracle.ledger import is_pinned
+
+    assert is_pinned(N2N_META["image_id"])
+    assert (N2N_META["module"], N2N_META["op"], N2N_META["kind"], N2N_META["target"]) == (
+        "m7.0.8c",
+        "decode",
+        "gentx",
+        "cardano-node 11.2.4",
+    )
+    for name, sha in N2N_META["files"].items():
+        assert hashlib.sha256((dev.OUT_DIR / name).read_bytes()).hexdigest() == sha, name
+    assert set(N2N_META["files"]) == {"cases.jsonl.gz", "manifest.json", "n2n-answers.jsonl.gz"}
+    want = {(r["id"], n) for r in CASES for n, _ in dev.n2n_requests_of(r)}
+    assert set(N2N_ANSWERS) == want
+    assert len(want) == sum(1 for k in ANSWERS if k[1] == "n2c-gentx")
+    oks = [a["ok"] for a in N2N_ANSWERS.values()]
+    assert (N2N_META["answers"], N2N_META["accepted"], N2N_META["rejected"]) == (
+        len(oks),
+        oks.count(True),
+        oks.count(False),
+    )
+    assert N2N_META["exceptions"] == oks.count(None)
+
+
+def vibe_n2n_verdict(data: bytes) -> Verdict:
+    """The answer of vibe through the node's TxSubmission2 codec.
+
+    ``cardano_codec_tx_submission2`` (``decode_node_to_node_gentx``) over a
+    ``MsgReplyTxs`` frame that carries the bytes.
+
+    The TxId on acceptance; on failure the codec's ``DeserialiseFailure`` with its
+    offset taken back to the ``GenTx``'s first byte.
+    """
+    from vibe.cardano.network.txsubmission.cardano_codec import cardano_codec_tx_submission2
+    from vibe.cardano.network.txsubmission.codec import MsgReplyTxs, TxSubmissionStateToken
+    from vibe.core.protocols.codec import CodecError
+
+    codec = cardano_codec_tx_submission2()
+    try:
+        msg, rest = codec.decode_in(TxSubmissionStateToken.StTxs, REPLY_TXS + data + BREAK)
+        assert isinstance(msg, MsgReplyTxs) and len(msg.txs) == 1 and rest == b""
+        return Verdict("ok", bytes(msg.txs[0].tx_id).hex())
+    except CodecError as e:
+        m = _OFFSET.match(str(e))
+        assert m, f"not cborg's DeserialiseFailure: {e}"
+        return Verdict(
+            "reject",
+            text=f"DeserialiseFailure {int(m.group(1)) - len(REPLY_TXS)} " + str(e)[m.end() :],
+        )
+    except Exception as e:  # noqa: BLE001 - a crash is its own verdict
+        return Verdict("exception", text=f"{type(e).__name__}: {e}")
+
+
+@pytest.mark.parametrize("chunk", N2N_CHUNKS)
+def test_vibe_decodes_n2n_gentx_as_haskell(chunk: str) -> None:
+    """Every ``GenTx`` of the chunk through TxSubmission2's decoder, against Haskell's
+    ``decodeNodeToNode`` at ``CardanoNodeToNodeVersion2``.
+
+    The verdict both ways, the TxId on acceptance, the failure offset on every
+    refusal, and the whole text when the failure is the envelope's. A failure inside
+    tag 24 is the transaction's own, whose text is the fork's
+    (:func:`test_transaction_failure_text_is_haskells`, the same decoders).
+    """
+    laxer, stricter, other = [], [], []
+    for r in CHUNKS[chunk]:
+        for request, payload in dev.n2n_requests_of(r):
+            want = _haskell(N2N_ANSWERS[r["id"], request])
+            got = vibe_n2n_verdict(bytes.fromhex(payload["cbor"]))
+            where = (r["id"], request)
+            if want.outcome == "exception":
+                if got.outcome == "ok":
+                    laxer.append((*where, want.text))
+                continue
+            if got.outcome == "ok" and want.outcome == "reject":
+                laxer.append(where)
+            elif want.outcome == "ok" and got.outcome != "ok":
+                stricter.append((*where, got.text))
+            elif got.outcome != want.outcome or got.hash != want.hash:
+                other.append((*where, got, want))
+            elif want.outcome == "reject":
+                assert got.text is not None and want.text is not None
+                inner = _offset(want.text) == len(payload["cbor"]) // 2
+                if _offset(got.text) != _offset(want.text) or (
+                    not inner and got.text != want.text
+                ):
+                    other.append((*where, got.text, want.text))
+    assert not (laxer or stricter or other), (
+        f"vibe accepts what Haskell refuses: {laxer[:10]} ({len(laxer)}); "
+        f"vibe refuses what Haskell accepts: {stricter[:10]} ({len(stricter)}); "
+        f"other (TxId, crash, offset or envelope text): {other[:10]} ({len(other)})"
+    )
