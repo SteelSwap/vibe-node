@@ -266,10 +266,13 @@ def copy_to_immutable_db(cdb: ChainDbEnv[Any, Any]) -> PointOrOrigin | int:
             # waits for blocks to copy (Background.hs:183-188).
             cdb.cdb_tracer(TraceCopyToImmutableDBEvent(NO_BLOCKS_TO_COPY_TO_IMMUTABLE_DB))
         for pt in to_copy:
-            # Haskell reads the tip slot here only for ``assert (pointSlot pt
-            # >= slotNoAtImmutableDBTip)`` (Background.hs:189-195,
-            # ``Control.Exception.assert``), which GHC drops under ``-O``;
-            # ``appendBlock`` refuses an append not newer than the tip.
+            # ``slotNoAtImmutableDBTip <- atomically $ ImmutableDB.getTipSlot``
+            # (Background.hs:194 at 88ae3dbc) is a statement of its own: only the
+            # ``assert (pointSlot pt >= slotNoAtImmutableDBTip)`` after it
+            # (:195, ``Control.Exception.assert``) is dropped under ``-O``. The read
+            # stays, so a closed ImmutableDB fails here with ``ClosedDBError``, as
+            # in Haskell, before the VolatileDB is read (M7.6.9g).
+            get_tip_slot(cdb.cdb_immutable_db)
             blk = get_known_block_component(
                 cdb.cdb_volatile_db, BlockComponent.GET_VERIFIED_BLOCK, pt.hash
             )

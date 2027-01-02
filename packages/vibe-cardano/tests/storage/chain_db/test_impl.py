@@ -960,6 +960,42 @@ def test_a_backend_job_is_a_linked_thread_that_ends_before_the_store_closes(tmp_
     assert order == ["loop ended", ("store.close", True, False)]
 
 
+def test_a_copy_onto_a_closed_immutable_db_fails_at_the_tip_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M7.6.9g: ``copyToImmutableDB`` reads the ImmutableDB's tip slot before each block
+    (``atomically $ ImmutableDB.getTipSlot``, Background.hs:194 at 88ae3dbc; only the
+    ``assert`` after it is dropped under ``-O``), so when the other writer's cancel has
+    closed the ImmutableDB (``modifyOpenState``, ImmutableDB/Impl/State.hs:191-226) the
+    copy fails there with ``ClosedDBError``, before it reads a block from the VolatileDB.
+    """
+    fs = Fs()
+    with with_registry() as reg:
+        db, internal = open_internal(mk_args(reg, fs, []))
+        runner = run_runner(reg, internal)
+        add_all(db, chain(K + 3))
+        runner.cancel_thread()
+        env = env_of(db)
+        assert env.cdb_chain.read().ic_without_time.length() > K  # blocks to copy
+        read: list[Any] = []
+        real = bg.get_known_block_component
+
+        def spy(*a: Any, **kw: Any) -> Any:
+            read.append(a)
+            return real(*a, **kw)
+
+        monkeypatch.setattr(bg, "get_known_block_component", spy)
+        from vibe.cardano.storage.immutable_db.api import ClosedDBError as ImmutableClosed
+
+        try:
+            env.cdb_immutable_db.close_db()
+            with pytest.raises(ImmutableClosed):
+                bg.copy_to_immutable_db(env)
+        finally:
+            impl.close_db(db.handle)
+        assert read == []
+
+
 def test_launch_needs_a_registry() -> None:
     fs = Fs()
     with with_registry() as reg:
