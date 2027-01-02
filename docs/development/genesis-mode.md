@@ -473,7 +473,7 @@ card, a child of VNODE-783:
 | M7.7.17a outbound-connections-state | S7 | VNODE-798 | In Progress |
 | M7.7.17b haa-producer | S7 | VNODE-799 | Backlog |
 | M7.7.18 big-ledger-peers | S7 | VNODE-800 | Backlog |
-| M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 | In Progress |
+| M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 | Done |
 | M7.0.16b scheduled-injector (T10, §5) | S0a | VNODE-802 | Done |
 | M7.2.14 deterministic-clock | S2 | VNODE-803 | In Progress |
 
