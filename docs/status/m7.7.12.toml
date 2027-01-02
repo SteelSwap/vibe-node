@@ -28,3 +28,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/networ
 [[evidence]]
 label = "M7.7.12d: mkHeaderWithTime at the intersection's ledger against the 3.17a era-history vectors"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/consensus/test_chainsync_slot_time_vectors.py"
+
+[[evidence]]
+label = "M7.7.12g: the block-fetch logic harness counts a run as finished only once, for each peer, every block it traced as received was traced as requested of it, so a pending AddedFetchRequest (committed, then traced, BlockFetch/ClientState.hs:497, 529-533 at f4bf3dd0) is waited for in Deadline mode, where a block may be asked of both peers (CI: reqsInFlight = -1). Test only. Haskell runs with-overlap only in BulkSync and Genesis; the Deadline variant is vibe's own. Regression test: a 30 ms forced stall after the logic's wake-up"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/test_blockfetch_logic.py"
