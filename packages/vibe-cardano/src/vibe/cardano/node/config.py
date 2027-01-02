@@ -21,6 +21,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from vibe.cardano.node.configuration import ConsensusMode
+
 if TYPE_CHECKING:
     from vibe.cardano.crypto.kes import KesSecretKey
     from vibe.cardano.node.protocol.shelley import ShelleyLeaderCredentials
@@ -177,6 +179,15 @@ class NodeConfig:
             file's ``MempoolTimeoutSoft``/``Hard``/``Capacity`` (Run.hs:411-414,
             always ``Just``); ``None`` means POM's defaults (1, 1.5 and 5 s,
             ``MEMPOOL_TIMEOUT_DEFAULTS``).
+        consensus_mode: ``ncConsensusMode``, which cardano-node gives the
+            Cardano peer-selection governor (``Cardano.Diffusion.consensusMode``,
+            cardano-node Run.hs:466) and which its trusted-state rule reads
+            (M7.7.17b). The node refuses ``GenesisMode`` at start-up for now.
+        min_big_ledger_peers_for_trusted_state: ``ncMinBigLedgerPeersForTrustedState``
+            (Run.hs:477), the Genesis row's minimum of active big ledger
+            peers; POM's default is ``defaultNumberOfBigLedgerPeers`` = 5
+            (POM.hs:833; cardano-diffusion
+            Cardano/Network/Diffusion/Configuration.hs:77-78).
     """
 
     network_magic: int
@@ -204,6 +215,8 @@ class NodeConfig:
     target_number_of_known_peers: int = 150
     mempool_capacity_override: Any = None
     mempool_timeout_config: Any = None
+    consensus_mode: ConsensusMode = ConsensusMode.PRAOS_MODE
+    min_big_ledger_peers_for_trusted_state: int = 5
 
     @property
     def is_block_producer(self) -> bool:

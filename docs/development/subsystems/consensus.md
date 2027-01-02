@@ -632,7 +632,7 @@ flowchart LR
   M["gsm/CaughtUpMarker<br/>+ ledger tip age (20 min)"] --> I["init_gsm_state<br/>(initializationGsmState)"]
   I --> V["varGsmState"]
   V --> T["NodeKernel.GSM thread<br/>(realGsmEntryPoints)"]
-  O["varOutboundConnectionsState<br/>(UntrustedState until M7.7.17b)"] -->|isHaaSatisfied| T
+  O["varOutboundConnectionsState<br/>(written by the governor, M7.7.17b)"] -->|isHaaSatisfied| T
   H["chain-sync handles<br/>(csCandidate, csIdling)"] --> T
   S["ChainDB selection<br/>(headers + ledger, under cdbChain lock)"] --> T
   T -->|writeGsmState: one transaction| V
@@ -651,7 +651,7 @@ flowchart LR
 | `getCurrentSelection` (:310-313) | `chain_db_current_selection` | read under the `cdbChain` lock (below) |
 | the tracer's `Tip` (:279-282) and `LogFormatting (Tip blk)` (`Tracing/Consensus.hs:2336-2350`) | `selection_tip`, `gsm.tip_for_machine`, `gsm_tracer` | `Consensus.GSM.<event>` with the `forMachine` JSON |
 | `forkLinkedThread registry "NodeKernel.GSM"` (:331-334) | `fork_gsm`, `start_cardano_gsm` | forked after the mempool and before the block-fetch logic |
-| `varOutboundConnectionsState` (:275), `getOutboundConnectionsState` (:407) | `BlockFetchKernel.get_outbound_connections_state` | `UntrustedState`; nothing writes it before M7.7.17b |
+| `varOutboundConnectionsState` (:275), `getOutboundConnectionsState` (:407) | `BlockFetchKernel.get_outbound_connections_state` | `UntrustedState` at start; handed to peer selection (`run._kernel_peer_selection`), whose governor writes it (M7.7.17b) |
 | `readFetchMode` (:511-517), `getFetchMode` (:400), `toConsensusMode` (:534-537) | `init_block_fetch_kernel`, `BlockFetchKernel.get_fetch_mode`, `kernel_api.to_consensus_mode` | the judgement is read from `varGsmState`; `getUseBootstrapPeers` from the topology (cardano-node `Run.hs:387`) |
 | `insertHandle` (`ChainSync/Client.hs:430-433`) | `bracket_chain_sync_client(get_gsm_state=...)` | the LoP update is a no-op while the bucket is disabled (C:495) |
 
@@ -670,14 +670,14 @@ GSM's clock (`InterruptibleClock`) waits its delays (the 20 min
 `minCaughtUpDuration` hold, the age timeout) as a `registerDelay` variable in
 an STM `retry`, which the cancel wakes.
 
-**What stays open.** The trusted-state signal (`isHaaSatisfied`) comes from
-peer selection, which takes the kernel's variable only in M7.7.17b
-(`run._kernel_peer_selection` is the hand-off). Until then a node started
-without a young marker stays in `PreSyncing`: right for an Unrestricted
-topology without bootstrap peers, as Haskell's node stays there too; a gap for
-a trusted one (gap entry "The GSM cannot reach CaughtUp before the
-trusted-state signal"). With bootstrap peers listed, that keeps the fetch mode
-in bulk sync.
+**The trusted-state signal.** `isHaaSatisfied` reads the kernel's variable,
+which `run._kernel_peer_selection` hands to peer selection; M7.7.17b's governor
+writes it after every decision. An Unrestricted topology without bootstrap
+peers stays in `PreSyncing`, as Haskell's node does. What stays open is the
+connector, not the GSM: vibe's static connector dials every root, so a node
+that also dials a public root while `TooOld` stays untrusted where Haskell's
+governor would have held off (networking gap entry "the governor stand-in
+keeps the outbound-connections state from the connector's events").
 
 **Evidence.** `packages/vibe-cardano/tests/node/test_kernel_gsm.py` covers the
 initial state with no marker, a young one and a stale one (removed), the atomic
@@ -692,7 +692,8 @@ first snapshot delay is 0 before `CaughtUp` and drawn from the range after.
 state once, in the insert transaction. The GSM library's Haskell vectors
 (`tests/conformance/genesis/test_gsm_vectors.py`) still pass unchanged. The
 live check, the order of vibe's `Consensus.GSM` events next to a Haskell
-node's on the devnet, is for when M7.7.17b makes the state move.
+node's on the devnet, runs with a LocalRootsOnly topology now that M7.7.17b
+makes the state move.
 
 ## The Genesis density disconnector, pure part (M7.3.20a, VNODE-790)
 

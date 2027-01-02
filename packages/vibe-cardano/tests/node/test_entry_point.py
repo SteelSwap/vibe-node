@@ -206,8 +206,16 @@ def test_the_configured_mempool_settings_reach_the_node_mempool(
     kernel_kw: dict[str, object] = {}
 
     def fake_kernel(*_args: object, **kw: object) -> object:
+        from vibe.cardano.network.peer_selection.governor.outbound_state import (
+            OutboundConnectionsState,
+        )
+        from vibe.core.stm import TVar
+
         kernel_kw.update(kw)
-        return SimpleNamespace()
+        # Peer selection takes the kernel's outbound-connections state (M7.3.19c, M7.7.17b).
+        return SimpleNamespace(
+            get_outbound_connections_state=TVar(OutboundConnectionsState.UNTRUSTED_STATE)
+        )
 
     monkeypatch.setattr(kf, "init_cardano_block_fetch_kernel", fake_kernel)
     # The GSM's arguments read the ChainDB's current ledger (Node.hs:565-574, M7.3.19c).

@@ -31,9 +31,8 @@ What is not here: the NodeKernel's ``GsmView`` instance, its
 ``"NodeKernel.GSM"`` thread (``NodeKernel.hs:277-334``) and the initial state
 at kernel start (``NodeKernel.hs:488-496``). M7.3.19c wires those into the
 running node in :mod:`vibe.cardano.node.kernel_gsm`. The HAA signal they wait
-for is written by peer selection once M7.7.17b lands; until then a node
-without a young marker stays in ``PreSyncing`` (docs/specs/gaps/consensus.md,
-"The GSM cannot reach CaughtUp before the trusted-state signal").
+for is written by the peer-selection governor (M7.7.17b), over the kernel's
+variable (``node/run.py`` ``_kernel_peer_selection``).
 
 How the Haskell shapes map onto Python:
 

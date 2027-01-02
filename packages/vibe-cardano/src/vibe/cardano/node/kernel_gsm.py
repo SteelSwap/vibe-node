@@ -17,10 +17,11 @@ The state machine itself is the library :mod:`vibe.cardano.node.gsm`
 * ``forkLinkedThread registry "NodeKernel.GSM"`` (NK:331-334): :func:`fork_gsm`.
 
 Praos mode. The HAA signal the GSM waits for is the kernel's
-``varOutboundConnectionsState`` (NK:275, :324-330). Until M7.7.17b hands it
-to peer selection, nothing writes it: it stays ``UntrustedState``, so a node
-started without the caught-up marker stays in ``PreSyncing``, which is what
-the boot recorded before M7.3.19c. A node whose marker is young starts in
+``varOutboundConnectionsState`` (NK:275, :324-330), which the kernel hands to
+peer selection (``node/run.py`` ``_kernel_peer_selection``) and the governor
+writes after every decision (M7.7.17b). A node started without the caught-up
+marker waits in ``PreSyncing`` until that says ``TrustedStateWithExternalPeers``
+(an Unrestricted node without bootstrap peers never does, as in Haskell). A node whose marker is young starts in
 ``CaughtUp`` and leaves it to ``PreSyncing`` once its tip is 20 min old plus
 the 0-300 s bonus (GSM:317-375). Neither changes the selected chain in
 Praos mode: the GSM's state feeds the snapshot delay (``HasBeenCaughtUp``),

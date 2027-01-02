@@ -28,6 +28,7 @@ The socket-level connection is ``test_outbound_n2n_connection.py``.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import random
 import threading
 from typing import Any
@@ -61,7 +62,7 @@ from vibe.core.multiplexer import BearerClosedError, MuxClosedError
 from vibe.core.protocols.limits import ExceededTimeLimit
 from vibe.core.resource_registry import ExceptionInLinkedThread, with_registry
 
-from .static_peer_harness import ConnectorApps, LoopThread, Sleeps, wait_until
+from .static_peer_harness import ConnectorApps, LoopThread, Sleeps, serve, wait_until
 
 pytestmark = pytest.mark.unit
 
@@ -427,6 +428,95 @@ def test_the_connectors_generator_is_drawn_only_on_the_event_loop() -> None:
         lt.call(connector.stop())
         lt.close()
     assert rng.threads == {loop_thread}
+
+
+class _RecordingGovernor:
+    """The governor's event methods the connector calls; each records its call (thread-safe)."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, Any]] = []
+        self._lock = threading.Lock()
+
+    def _record(self, name: str, peer: Any) -> None:
+        with self._lock:
+            self.events.append((name, peer))
+
+    def snapshot(self) -> list[tuple[str, Any]]:
+        with self._lock:
+            return list(self.events)
+
+    def public_roots(self, _public: Any, _bootstrap: Any) -> None:
+        return None
+
+    def local_roots(self, _roots: Any, _configs: Any = None) -> None:
+        return None
+
+    def promote_cold_done(self, peer: Any, _peer_sharing: Any) -> None:
+        self._record("promote_cold_done", peer)
+
+    def promote_warm_done(self, peer: Any) -> None:
+        self._record("promote_warm_done", peer)
+
+    def demoted_to_warm(self, peer: Any) -> None:
+        self._record("demoted_to_warm", peer)
+
+    def demoted_to_cold(self, peer: Any, _delay: Any) -> None:
+        self._record("demoted_to_cold", peer)
+
+    def promote_cold_failed(self, peer: Any) -> None:
+        self._record("promote_cold_failed", peer)
+
+
+def test_a_connection_going_warm_and_hot_again_is_reported_to_the_governor() -> None:
+    """M7.7.17b: the connection's chain-sync returns, so its hot protocols end and it is
+    ``PeerWarm`` (PeerStateActions.hs:1006-1014): the governor hears the asynchronous
+    demotion to warm (``Monitor.connections``' warm branch, Monitor.hs:114-257). The runner
+    re-promotes it after the return policy's delay (here 0): the governor hears the
+    warm-to-hot completion (``jobPromoteWarmPeer``, ActivePeers.hs:560-595). The first
+    promotion is the handshake's report, once; a stop of the node is no demotion to cold.
+    """
+    from vibe.cardano.network.peersharing import PeerAddress as SockAddr
+
+    tip = Tip(point=ORIGIN, block_number=0)
+    rolled_back = RolledBackPastIntersection(ORIGIN, tip, tip)
+    cs_runs = itertools.count()
+
+    def cs(ctx: Any, channel: Any) -> Any:
+        if next(cs_runs) == 0:
+            return rolled_back
+        return serve(ctx, channel)
+
+    gov = _RecordingGovernor()
+    x = SockAddr.from_socket(ADDR.host, ADDR.port)
+    want = [
+        ("promote_cold_done", x),
+        ("promote_warm_done", x),
+        ("demoted_to_warm", x),
+        ("promote_warm_done", x),
+    ]
+    apps = ConnectorApps(cs=cs)
+    connects = _Connects([_FakeMux])
+    with with_registry() as reg:
+        lt = LoopThread(reg)
+        connector = StaticPeerConnector(
+            [StaticPeer(ADDR)],
+            network_magic=MAGIC,
+            peer_sharing=False,
+            apps=apps,
+            registry=reg,
+            rng=random.Random(SEED),
+            governor=gov,
+            # below the fuzz's (0.1, 10): the re-promotion is due at once
+            return_policy=lambda _outcomes: -20.0,
+            sleep=Sleeps(0),
+        )
+        connector._connect = connects  # type: ignore[method-assign]
+        lt.call(connector.start())
+        wait_until(lambda: len(gov.snapshot()) >= len(want), 10, "warm and hot again")
+        wait_until(lambda: apps.count("cs") >= 2, 5, "the hot protocols started again")
+        lt.call(connector.stop())
+        lt.close()
+    assert gov.snapshot() == want
 
 
 # ---------------------------------------------------------------------------

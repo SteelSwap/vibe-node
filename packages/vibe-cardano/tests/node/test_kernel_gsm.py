@@ -526,11 +526,11 @@ def test_closing_the_registry_interrupts_the_gsm_in_its_20_minute_stay(tmp_path:
 
 
 def test_without_an_haa_writer_the_gsm_stays_in_pre_syncing(tmp_path: Path) -> None:
-    """Nothing writes ``varOutboundConnectionsState`` until M7.7.17b: it stays ``UntrustedState``
-    (NK:275), ``isHaaSatisfied`` is false (NK:324-330), and ``enterPreSyncing`` waits
-    (GSM:281-288): only ``GsmEventInitializedInPreSyncing`` is traced, however long the
-    node runs. Once the variable says ``TrustedStateWithExternalPeers`` the GSM moves on to
-    ``Syncing``, which is what M7.7.17b's writer will make happen.
+    """While ``varOutboundConnectionsState`` stays ``UntrustedState`` (NK:275; an Unrestricted
+    node without bootstrap peers, for good), ``isHaaSatisfied`` is false (NK:324-330) and
+    ``enterPreSyncing`` waits (GSM:281-288): only ``GsmEventInitializedInPreSyncing`` is
+    traced, however long the node runs. Once the variable says ``TrustedStateWithExternalPeers``
+    (the governor's write, M7.7.17b) the GSM moves on to ``Syncing``.
     """
     from vibe.core.resource_registry import with_registry
 
@@ -608,7 +608,7 @@ def test_the_node_gsm_waits_on_the_kernels_outbound_connections_state(tmp_path: 
     Without a marker it starts in ``PreSyncing`` (NK:488-496, :331-334) and waits: the kernel's
     ``getOutboundConnectionsState`` is ``UntrustedState`` (NK:275). That variable is the one the
     GSM reads (``isHaaSatisfied``, NK:324-330), so once it says ``TrustedStateWithExternalPeers``
-    (what M7.7.17b's governor will write through ``updateOutboundConnectionsState``,
+    (what M7.7.17b's governor writes through ``updateOutboundConnectionsState``,
     Node.hs:621-625) the GSM writes ``Syncing`` and the judgement stays ``TooOld``.
     Closing the registry ends the thread.
     """
@@ -660,3 +660,30 @@ def test_the_node_gsm_waits_on_the_kernels_outbound_connections_state(tmp_path: 
             assert ended.wait(5)
 
     with_devnet_chain_db(tmp_path, body)
+
+
+def test_the_node_hands_the_kernels_outbound_state_to_the_governor() -> None:
+    """``_kernel_peer_selection`` hands the kernel's ``getOutboundConnectionsState`` to peer
+    selection (Node.hs:621-625 writes the kernel's variable, NK:275): the governor's
+    ``updateWithState`` (M7.7.17b) writes the very ``TVar`` the GSM reads (NK:324-330).
+    A LocalRootsOnly topology with one trustable local root is trusted at the first decision.
+    """
+    from types import SimpleNamespace
+
+    from vibe.cardano.network.peer_selection.governor.outbound_state import (
+        OutboundConnectionsState,
+    )
+
+    from .test_haa_producer import PRAOS, T1, _cfg, _group, _topology
+
+    var = stm.TVar(OutboundConnectionsState.UNTRUSTED_STATE)
+    kernel = SimpleNamespace(get_outbound_connections_state=var)
+    ps = node_run._kernel_peer_selection(
+        _cfg(_topology([_group([T1], trustable=True)]), PRAOS), kernel
+    )
+    assert ps.outbound_connections_state is var
+    ps.governor.step()
+    assert (
+        stm.atomically(lambda tx: tx.read(var))
+        is OutboundConnectionsState.TRUSTED_STATE_WITH_EXTERNAL_PEERS
+    )

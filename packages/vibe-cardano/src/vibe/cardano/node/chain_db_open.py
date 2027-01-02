@@ -218,11 +218,9 @@ def delay_snapshots_once_caught_up(
     GSM's initial state (NodeKernel.hs:488-496,
     :func:`~vibe.cardano.node.kernel_gsm.init_gsm_state`) the runner blocks
     in that ``retry`` (``closeDB`` still cancels it); the GSM thread records
-    every later state (``writeGsmState``, NodeKernel.hs:318-323). Before
-    M7.7.17b writes the trusted-state signal the GSM reaches ``CaughtUp``
-    only from a young marker, so snapshots are delayed only then (gap entry
-    "The GSM cannot reach CaughtUp before the trusted-state signal",
-    docs/specs/gaps/consensus.md).
+    every later state (``writeGsmState``, NodeKernel.hs:318-323). The GSM
+    reaches ``CaughtUp`` once peer selection's trusted-state rule holds
+    (M7.7.17b) and its peers idle, or from a young marker.
     """
     from vibe.core import stm
 

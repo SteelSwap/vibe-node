@@ -413,7 +413,7 @@ registry row: the parent's status file is written when its last part lands.
 | M7.3.19 genesis-mode (umbrella, RUN-19) | S3b | VNODE-783 | `docs/status/m7.3.19.toml` | every row below |
 | M7.3.19a genesis-config | S3b | VNODE-784 (In Progress) | parent's | none |
 | M7.3.19b gsm-library | S3b | VNODE-785 (In Progress) | parent's | M7.2.14 (tests only) |
-| M7.3.19c gsm-wiring (Praos-faithful GSM in the node) | S3b | VNODE-786 (Backlog) | parent's | C2 train, 19b, M7.7.17b |
+| M7.3.19c gsm-wiring (Praos-faithful GSM in the node) | S3b | VNODE-786 (In Progress) | parent's | C2 train, 19b, M7.7.17b |
 | M7.3.19d genesis-node-kernel | S3b | VNODE-787 (Backlog) | parent's | M7.6.10, M7.3.20b, M7.7.14b, M7.7.15b, M7.7.16b, 19c |
 | M7.3.19e genesis-mode-acceptance (LocalRootsOnly first, then full) | S3b | VNODE-788 (Backlog) | parent's | 19a-19d, M7.7.17b, M7.0.16b; M7.7.18 for the full lift |
 | M7.6.10 chainsel-loe | S6 | VNODE-789 (In Progress) | `docs/status/m7.6.10.toml` | none (Praos-neutral) |
@@ -426,7 +426,7 @@ registry row: the parent's status file is written when its last part lands.
 | M7.7.16a genesis-fetch-decision | S7 | VNODE-796 (In Progress) | `docs/status/m7.7.16.toml` | none |
 | M7.7.16b genesis-fetch-mode-wiring | S7 | VNODE-797 (Backlog) | parent's | C2 train, 19c |
 | M7.7.17a outbound-connections-state | S7 | VNODE-798 (In Progress) | `docs/status/m7.7.17.toml` | none |
-| M7.7.17b haa-producer | S7 | VNODE-799 (Backlog) | parent's | C2 train, 17a |
+| M7.7.17b haa-producer | S7 | VNODE-799 (In Progress: built on `m7.7.17b-haa-producer`; the governor keeps the kernel's `varOutboundConnectionsState` with its `updateWithState` hook after every decision, over the connector's events; big ledger peers empty until M7.7.18) | parent's (`docs/status/m7.7.17.toml`) | C2 train, 17a |
 | M7.7.18 big-ledger-peers (NET-15, the Genesis slice) | S7 | VNODE-800 (Backlog) | `docs/status/m7.7.18.toml` | C2 train, M7.7.17 |
 | M7.0.16 genesis-oracle (part a: the `genesis-traces` image) | S0a | VNODE-801 (In Progress) | `docs/status/m7.0.16.toml` | none |
 | M7.0.16b scheduled-injector (T10: fresh chains, scheduled peers, Haskell's answers frozen) | S0a | VNODE-802 (Done) | `docs/status/m7.0.16b.toml` | none |
