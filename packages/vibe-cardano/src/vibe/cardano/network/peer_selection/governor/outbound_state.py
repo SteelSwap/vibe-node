@@ -5,8 +5,11 @@ Assumption satisfied" (consensus ``NodeKernel.hs:324-330``, ``isHaaSatisfied``):
 the GSM leaves PreSyncing only while it is ``TrustedStateWithExternalPeers``.
 Haskell computes it in the Cardano peer-selection governor on every iteration
 and writes it to the node kernel's ``varOutboundConnectionsState`` when it
-changes. This module is the pure rule and the write; M7.7.17b feeds it from
-vibe's peer connector (design page ``docs/development/genesis-mode.md`` §2.2).
+changes. This module is the pure rule and the write; since M7.7.17b the
+governor stand-in runs them after every decision, in its ``updateWithState``
+hook (``vibe.cardano.node.run.mk_update_outbound_connections_state``), over the
+sets the static connector's events keep (design page
+``docs/development/genesis-mode.md`` §2.2).
 
 Haskell, ouroboros-network f4bf3dd0 and ouroboros-consensus 88ae3dbc (the
 11.2.4 pins):

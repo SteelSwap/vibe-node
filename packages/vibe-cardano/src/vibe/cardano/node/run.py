@@ -122,6 +122,12 @@ class NodePeerSelection:
     governor's public state, which every N2N connection's server answers with,
     inbound and outbound; ``inbound_peers`` is where the inbound server
     registers its duplex connections for the governor.
+    ``outbound_connections_state`` is the node kernel's
+    ``varOutboundConnectionsState`` (a :class:`vibe.core.stm.TVar` of
+    :class:`~vibe.cardano.network.peer_selection.governor.outbound_state.OutboundConnectionsState`,
+    ``UntrustedState`` at start, NodeKernel.hs:275), which the governor writes
+    after every decision (M7.7.17b, :func:`new_node_peer_selection`) and the
+    GSM reads as ``isHaaSatisfied`` (NodeKernel.hs:324-329, M7.3.19c).
 
     Haskell: cardano-node's ``handleSimpleNode`` creates the public state
     variable (``makePublicPeerSelectionStateVar``,
@@ -134,24 +140,121 @@ class NodePeerSelection:
     governor: Any
     peer_sharing_api: Any
     inbound_peers: Any
+    outbound_connections_state: Any = None
 
 
-def new_node_peer_selection(config: NodeConfig) -> NodePeerSelection:
-    """The node's :class:`NodePeerSelection`: an empty known-peer set and public state."""
+def mk_update_outbound_connections_state(
+    config: NodeConfig, var: Any
+) -> Callable[[Any, Any], None]:
+    """The governor's ``updateWithState`` as the Cardano governor defines it (M7.7.17b).
+
+    Haskell: ``cardanoPeerSelectionGovernorArgs``' ``updateWithState``
+    (ouroboros-network f4bf3dd0, cardano-diffusion
+    ``Cardano/Network/PeerSelection/Governor/Types.hs:150-159``, cited CGT):
+    ``readAssociationMode`` over the topology's ``useLedgerPeers``, the node's
+    ``PeerSharing`` and the state's ``bootstrapPeersFlag`` (CGT:179-203), then
+    ``updateOutboundConnectionsState (outboundConnectionsState associationMode
+    psv st)`` (CGT:59-118), where the node's ``updateOutboundConnectionsState``
+    writes the kernel's variable only when the state changed
+    (ouroboros-consensus 88ae3dbc, ``Ouroboros/Consensus/Node.hs:621-625``).
+    The view is ``peerSelectionStateToView`` of the same state
+    (``Governor/Types.hs:1224-1320``): established, active and bootstrap sets
+    from the governor's state. vibe has no big ledger peers yet (M7.7.18),
+    so the big-ledger set is empty and the Genesis row never holds.
+
+    The inputs that are not in the governor's state are fixed at start: the
+    node's ``PeerSharing`` (``ncPeerSharing``, cardano-node Run.hs:1022), the
+    consensus mode and ``MinBigLedgerPeersForTrustedState``
+    (``Cardano.Diffusion.consensusMode`` and ``minNumOfBigLedgerPeers``,
+    Run.hs:466, :477) and the topology's ``useLedgerPeers``. Haskell reads
+    the last from a ``TVar`` a topology reload rewrites (``useLedgerVar``,
+    Run.hs:386, :737); vibe does not reload its topology, so it reads the
+    start-up value. A ``NodeConfig`` without a topology (tests) counts as
+    ``DontUseLedgerPeers``.
+    """
+    from vibe.cardano.network.handshake.node_to_node_version import PeerSharing
+    from vibe.cardano.network.peer_selection.governor.outbound_state import (
+        outbound_connections_state,
+        outbound_state_view,
+        read_association_mode,
+        update_outbound_connections_state,
+    )
+    from vibe.cardano.node.topology import DontUseLedgerPeers
+
+    use_ledger_peers = (
+        config.topology.use_ledger_peers if config.topology is not None else DontUseLedgerPeers()
+    )
+    peer_sharing = PeerSharing.ENABLED if config.peer_sharing else PeerSharing.DISABLED
+    consensus_mode = config.consensus_mode
+    min_big_ledger_peers = config.min_big_ledger_peers_for_trusted_state
+    no_big_ledger_peers: frozenset[Any] = frozenset()  # M7.7.18
+
+    def update_with_state(tx: Any, st: Any) -> None:
+        association_mode = read_association_mode(
+            tx, lambda _tx: use_ledger_peers, peer_sharing, st.bootstrap_peers_flag
+        )
+        view = outbound_state_view(
+            st.established_peers, st.active_peers, no_big_ledger_peers, st.bootstrap_peers
+        )
+        new = outbound_connections_state(
+            association_mode,
+            view,
+            st.local_root_configs,
+            consensus_mode,
+            st.bootstrap_peers_flag,
+            min_big_ledger_peers,
+        )
+        update_outbound_connections_state(tx, var, new)
+
+    return update_with_state
+
+
+def new_node_peer_selection(
+    config: NodeConfig, *, var_outbound_connections_state: Any = None
+) -> NodePeerSelection:
+    """The node's :class:`NodePeerSelection`: an empty known-peer set and public state,
+    and the kernel's outbound-connections state, which the governor keeps (M7.7.17b).
+
+    The variable starts ``UntrustedState`` (``newTVarIO UntrustedState``,
+    ouroboros-consensus ``NodeKernel.hs:275``); the governor's
+    ``updateWithState`` (:func:`mk_update_outbound_connections_state`) writes it
+    after every decision. In PraosMode the topology's bootstrap setting is
+    the governor's first decision (``monitorBootstrapPeersFlag``, cardano-diffusion
+    ``Cardano/Network/PeerSelection/Governor/Monitor.hs:392-458``, reading
+    ``readUseBootstrapPeers``, the topology's ``extraConfig``, cardano-node
+    Run.hs:387); in GenesisMode that decision is skipped (Monitor.hs:427) and
+    the flag stays ``DontUseBootstrapPeers``.
+
+    ``var_outbound_connections_state`` is the kernel's variable when the caller
+    owns it (the node kernel, M7.3.19c); ``None`` creates it here.
+    """
     from vibe.cardano.network.inbound_governor_state import InboundDuplexPeersVar
     from vibe.cardano.network.peer_selection.governor.governor import PeerSelectionGovernor
+    from vibe.cardano.network.peer_selection.governor.outbound_state import (
+        OutboundConnectionsState,
+    )
     from vibe.cardano.network.peersharing_protocol import new_peer_sharing_api
+    from vibe.cardano.node.configuration import ConsensusMode
+    from vibe.core.stm import TVar
 
     inbound_peers = InboundDuplexPeersVar()
+    if var_outbound_connections_state is None:
+        var_outbound_connections_state = TVar(OutboundConnectionsState.UNTRUSTED_STATE)
     governor = PeerSelectionGovernor(
         peer_sharing=config.peer_sharing,
         target_number_of_known_peers=config.target_number_of_known_peers,
         inbound_peers=inbound_peers,
+        update_with_state=mk_update_outbound_connections_state(
+            config, var_outbound_connections_state
+        ),
     )
+    if config.consensus_mode is ConsensusMode.PRAOS_MODE and config.topology is not None:
+        governor.use_bootstrap_peers(config.topology.extra_config)
     return NodePeerSelection(
         governor=governor,
         peer_sharing_api=new_peer_sharing_api(governor.public_state_var),
         inbound_peers=inbound_peers,
+        outbound_connections_state=var_outbound_connections_state,
     )
 
 

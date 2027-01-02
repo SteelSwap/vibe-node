@@ -1,0 +1,25 @@
+module = "m7.7.17"
+vnode = "VNODE-798"
+state = "merged"
+closes = []
+summary = "Outbound-connections state, both parts (M7.7.17a, VNODE-798; M7.7.17b, VNODE-799). 17a: the trusted-state rule as a library, network/peer_selection/governor/outbound_state.py: OutboundConnectionsState, readAssociationMode, trustableKeysSet, the view sets of peerSelectionStateToView/mkViewExtraPeers, outboundConnectionsState case for case and the write-only-on-change updateOutboundConnectionsState (ouroboros-network f4bf3dd0 cardano-diffusion Governor/Types.hs:59-118, :179-203; ouroboros-consensus 88ae3dbc Node.hs:621-625). 17b: the governor keeps the node kernel's varOutboundConnectionsState (UntrustedState at start, NodeKernel.hs:275) as Haskell's Cardano governor does: the governor stand-in runs an updateWithState hook after every decision in one transaction with the new state (Governor.hs:618-631), and node/run.py builds it as cardanoPeerSelectionGovernorArgs' (Governor/Types.hs:150-159) and exposes the variable as NodePeerSelection.outbound_connections_state for the GSM reader (M7.3.19c). The governor gains the active set (jobPromoteWarmPeer's insert, the connections monitor's warm and cold branches), the local roots' LocalRootConfig (trustable flags, first group wins) and bootstrapPeersFlag (monitorBootstrapPeersFlag in PraosMode, skipped in GenesisMode, Monitor.hs:392-458, :427); the static connector reports a connection's hot-to-warm and warm-to-hot changes. NodeConfig carries ConsensusMode and MinBigLedgerPeersForTrustedState (default 5). Deviations in docs/specs/gaps/networking.md: every static connection is hot from its handshake, big ledger peers are empty until M7.7.18 (so the Genesis row never holds), and the topology's ledger and bootstrap settings are read at start (vibe does not reload its topology). Nothing reads the variable until M7.3.19c. Evidence: hand-traced unit tests; Haskell's outboundConnectionsState on the M7.0.16 T1(d) vectors (outbound-state, 1200 rows) agrees on every row; one test per row through the governor and the node's hook as the node wires it, with the official preview topology reaching TrustedStateWithExternalPeers once its bootstrap peer is hot. A devnet LocalRootsOnly run is still to come (docs/development/genesis-mode.md)."
+
+[[evidence]]
+label = "hand-traced unit tests of the rule (Governor/Types.hs line citations)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/peer_selection/test_outbound_state.py"
+
+[[evidence]]
+label = "replay of Haskell's outboundConnectionsState on the M7.0.16 outbound-state vectors (1200 rows)"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/tests/conformance/genesis/test_outbound_connections_state_vectors.py"
+
+[[evidence]]
+label = "the governor's active set, local-root configs, bootstrap flag and updateWithState hook"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/network/peer_selection/test_governor_active_set.py"
+
+[[evidence]]
+label = "every outboundConnectionsState row through the node's wiring; the official preview topology"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_haa_producer.py"
+
+[[evidence]]
+label = "the connector reports a connection going warm and hot again"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/node/test_resilience.py"

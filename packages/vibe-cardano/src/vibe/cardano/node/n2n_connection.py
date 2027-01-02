@@ -353,6 +353,13 @@ class InitiatorConnection:
             a warm local root of a hot target (``Governor/Monitor.hs:114-190``).
             ``None`` (the default) leaves a warm connection warm until
             :meth:`start_protocols`.
+        on_peer_status: called with ``(old, new)`` on the connection's
+            thread after each change of :attr:`peer_status`, outside the
+            transaction that wrote it (M7.7.17b: the connector reports the
+            hot-to-warm and warm-to-hot transitions to the governor, whose
+            ``connections`` monitor reads ``pchPeerStatus`` through
+            ``monitorPeerConnection``, Governor/Monitor.hs:114-190).
+            ``None`` (the default) calls nothing.
     """
 
     def __init__(
@@ -371,6 +378,7 @@ class InitiatorConnection:
         deactivate_timeout: float = DEACTIVATE_TIMEOUT,
         close_timeout: float = CLOSE_CONNECTION_TIMEOUT,
         return_policy: ReturnPolicy | None = None,
+        on_peer_status: Callable[[PeerStatus, PeerStatus], None] | None = None,
     ) -> None:
         if (channels is None) != (mux_loop is None):
             raise ValueError("give both channels and mux_loop, or neither")
@@ -408,6 +416,7 @@ class InitiatorConnection:
         self.return_policy = return_policy
         #: ``pchPeerStatus`` (PeerStateActions.hs:437).
         self._status = TVar(PeerStatus.COLD)
+        self._on_peer_status = on_peer_status
 
     # -- reading ----------------------------------------------------------------
 
@@ -416,7 +425,14 @@ class InitiatorConnection:
         return dict(self.outcomes.value)
 
     def _set_status(self, status: PeerStatus) -> None:
-        atomically(lambda tx: tx.write(self._status, status), max_retries=BLOCKING)
+        def stm(tx: Transaction) -> PeerStatus:
+            old = tx.read(self._status)
+            tx.write(self._status, status)
+            return old
+
+        old = atomically(stm, max_retries=BLOCKING)
+        if self._on_peer_status is not None and old is not status:
+            self._on_peer_status(old, status)
 
     @property
     def peer_status(self) -> PeerStatus:
