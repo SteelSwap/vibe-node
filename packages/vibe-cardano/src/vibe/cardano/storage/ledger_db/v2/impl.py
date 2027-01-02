@@ -442,6 +442,13 @@ class V2LedgerDB[L, Blk, Hdr]:
         close()
         env.resources.compact_to(env.seq.value.anchor_handle())
 
+    def backend_maintenance(self) -> Callable[[], None] | None:
+        """The backend's background job (:meth:`Resources.maintenance`), for ``launch_bg_tasks``.
+
+        vibe-only: no field of Haskell's ``LedgerDB`` record (API.hs:290-353).
+        """
+        return self._get_env().resources.maintenance()
+
     def try_take_snapshot(self) -> None:
         """Select the immutable states the policy wants snapshotted and enqueue a request.
 
