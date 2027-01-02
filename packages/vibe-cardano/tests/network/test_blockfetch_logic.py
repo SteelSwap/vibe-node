@@ -553,8 +553,18 @@ def run_example(
         # fork in that gap, and killing the logic then would lose the trace event; IOSim has
         # no such gap. So the run counts as finished once every fetched block was also
         # traced as requested: the logic's pending trace call, not a weaker check.
-        requested = {p for pts in requested_points(trace.client_events()).values() for p in pts}
-        return all(p in requested for p in iface.heap.value - initial_heap)
+        # Per peer too (M7.7.12g): in Deadline mode a block may be asked of both peers, so
+        # the union can be complete while one peer's ``AddedFetchRequest`` is still pending;
+        # killing the logic then loses it and that peer's trace reads reqsInFlight = -1.
+        # A client traces ``CompletedBlockFetch`` before it is idle, so every point a peer
+        # received must be one it was traced as asked for.
+        events = trace.client_events()
+        requested = requested_points(events)
+        union = {p for pts in requested.values() for p in pts}
+        return all(p in union for p in iface.heap.value - initial_heap) and all(
+            set(pts) <= set(requested.get(peer, ()))
+            for peer, pts in received_points(events).items()
+        )
 
     def all_idle() -> bool:
         def stm(tx: Transaction) -> bool:
@@ -813,6 +823,10 @@ def test_block_fetch_static_with_overlap(mode: FetchMode, forks: Any) -> None:
     fetched; in bulk sync no block is asked of both peers (``InFlightOtherPeer``). Genesis
     (``prop_blockFetchStaticWithOverlapGenesis``) fetches the longer fork, from one peer at a
     time, so no block is asked of both peers either.
+
+    Haskell runs this property only in BulkSync and Genesis (``tests``, T:65-87 at
+    ouroboros-network f4bf3dd0); the Deadline variant is vibe's own. There a block may be
+    asked of both peers, which the harness's per-peer trace check allows for (M7.7.12g).
     """
     _common, left, right = forks
     fork1, fork2 = frag(left), frag(right)
@@ -829,6 +843,41 @@ def test_block_fetch_static_with_overlap(mode: FetchMode, forks: Any) -> None:
     else:
         # Deadline mode may fetch a block from both peers; the union is still all of it.
         check_blocks_requested_and_received_all_peers(fork1, fork2, events)
+    check_client_state_sanity(events)
+    check_in_flight(events)
+
+
+def test_a_stalled_added_fetch_request_trace_is_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M7.7.12g: the harness waits for a peer's pending ``AddedFetchRequest`` trace.
+
+    Three equal one-block chains in Deadline mode ask both peers for the block. The logic
+    thread stalls 30 ms after each request's commit and wake-up, before its trace
+    (``addNewFetchRequest`` commits, then traces, ClientState.hs:497, 529-533 at f4bf3dd0).
+    A harness that checked only the union of requested points then killed the logic with
+    the second peer's trace lost (CI: "peer 1: reqsInFlight = -1 /= 0").
+    """
+    from vibe.cardano.network import blockfetch_client_state as bcs
+
+    notify = bcs.TFetchRequestVar.notify
+
+    def stalled(self: Any) -> None:
+        notify(self)
+        if threading.current_thread().name.startswith("block-fetch-logic"):
+            time.sleep(0.03)
+
+    monkeypatch.setattr(bcs.TFetchRequestVar, "notify", stalled)
+    b = Blk(slot=1, n=0, uid=next(_uids))
+    BLOCKS[b.uid] = b
+    fork = frag([b])
+    run = run_example(
+        PraosFetchMode.FetchModeDeadline, AnchoredFragment.empty(AnchorGenesis()), [fork, fork]
+    )
+    assert run.finished, "the blocks were not all fetched"
+    assert run.client_errors == {1: None, 2: None}
+    events = run.trace.client_events()
+    check_blocks_requested_and_received_all_peers(fork, fork, events)
     check_client_state_sanity(events)
     check_in_flight(events)
 
