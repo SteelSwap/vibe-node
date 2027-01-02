@@ -1,0 +1,108 @@
+{
+  "argv": [
+    "infra/devnet/scripts/battery_steps/tx_load.sh"
+  ],
+  "commit": "0b49299961ae261079d94377f0106f560ffb2012",
+  "ended_utc": "2026-12-30T06:52:29.628Z",
+  "env": {
+    "active_slots_coeff": 0.05,
+    "epoch_length": 500,
+    "era_fork_slots": {},
+    "era_triggers": {
+      "allegra": 0,
+      "alonzo": 0,
+      "babbage": 0,
+      "conway": 0,
+      "mary": 0,
+      "shelley": 0
+    },
+    "expected_header_protocol_version": [
+      11,
+      6
+    ],
+    "genesis_protocol_version": {
+      "major": 10,
+      "minor": 0
+    },
+    "ledger_snapshots": {
+      "Interval": 100,
+      "MaxDelay": 0,
+      "MinDelay": 0,
+      "RateLimit": 0
+    },
+    "max_kes_evolutions": 60,
+    "profile": "conway",
+    "security_param": 5,
+    "slot_length": 0.1,
+    "slots_per_kes_period": 129600,
+    "start_era": "conway",
+    "system_start": "2026-12-30T06:40:50Z",
+    "testnet_magic": 42
+  },
+  "exit": 0,
+  "group": "",
+  "images": {
+    "haskell-node-1": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38",
+    "haskell-node-2": "sha256:9ae7695cdc02f06492f741f7768451dbe5f8ea52e09b87287a12d65cac63ef38"
+  },
+  "index": 3,
+  "kind": "state-changing",
+  "marks": {},
+  "name": "tx-load",
+  "needles": {
+    "haskell-node-1": {
+      "Exception": 0
+    },
+    "haskell-node-2": {
+      "Exception": 0
+    }
+  },
+  "reason": "tx load to haskell-node-1,haskell-node-2: submitted 1200, accepted 1200, rejected 0, orphaned 0, errors 0, starved 0, confirmed 1190",
+  "started_utc": "2026-12-30T06:42:27.972Z",
+  "summary": {
+    "detail": {
+      "problems": [],
+      "runner_exit": 0,
+      "summary": {
+        "accepted": 1200,
+        "amount": 2000000,
+        "confirmed": 1190,
+        "duration_s": 600.0,
+        "elapsed_s": 599.5,
+        "errors": 0,
+        "fee": 500000,
+        "orphaned": 0,
+        "per_node": {
+          "haskell-node-1": {
+            "accepted": 600,
+            "confirmed": 595,
+            "errors": 0,
+            "orphaned": 0,
+            "rejected": 0,
+            "resyncs": 1,
+            "starved": 0,
+            "submitted": 600
+          },
+          "haskell-node-2": {
+            "accepted": 600,
+            "confirmed": 595,
+            "errors": 0,
+            "orphaned": 0,
+            "rejected": 0,
+            "resyncs": 1,
+            "starved": 0,
+            "submitted": 600
+          }
+        },
+        "rate": 2.0,
+        "rejected": 0,
+        "starved": 0,
+        "submitted": 1200
+      }
+    },
+    "reason": "tx load to haskell-node-1,haskell-node-2: submitted 1200, accepted 1200, rejected 0, orphaned 0, errors 0, starved 0, confirmed 1190",
+    "verdict": "pass"
+  },
+  "verdict": "pass",
+  "voided_by": null
+}

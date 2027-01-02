@@ -3383,6 +3383,7 @@ and the two kept-log halts of earlier runs traced exactly the predicted
 | `scripts/battery.sh`, `batteries/`, `scripts/battery_steps/` | the battery runner (`vibe.tools.devnet.battery` on the host), the battery manifests and the step drivers (see "Battery runner") |
 | `results/battery-smoke/` | the smoke battery's records (no host details) |
 | `batteries/c2.toml` | the C2 rehearsal battery (M7.0.6c) |
+| `results/m7.0.6c/` | one devnet run of the kill-cycle adapter and the tx-load step (the rehearsal's `c2-rest` battery, 2026-12-30; no host details) |
 | `scripts/tx_load.py` | the payment load `battery_steps/tx_load.sh` runs in `gov-runner` |
 | `scripts/submit_to_vibe.py`, `battery_steps/submit_to_vibe.sh`, `battery_steps/sync_measure.sh`, `batteries/m789-submit.toml` | the M7.8.9 node-to-client differential and sync measurement (see "Node-to-client differential and sync measurement") |
 | `scripts/era_trigger_smoke.sh` | the era-trigger smoke: the two Haskell nodes start in Babbage and cross a `TestConwayHardForkAtEpoch` trigger (see "Era triggers") |
