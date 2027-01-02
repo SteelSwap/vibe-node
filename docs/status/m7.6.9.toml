@@ -31,3 +31,7 @@ url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/te
 [[evidence]]
 label = "Cardano chain order and the M7.0.14 tie cases (packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py)"
 url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/chain_db/test_chain_sel_cardano.py"
+
+[[evidence]]
+label = "M7.6.9g: copy_to_immutable_db reads the ImmutableDB's tip slot before each block, as Background.hs:194 does at 88ae3dbc (only the assert at :195 is dropped under -O), so a copy onto an ImmutableDB closed by the other writer's cancel (modifyOpenState, ImmutableDB/Impl/State.hs:191-226) fails there, before reading the VolatileDB; and the process-kill test counts that writer race, which Haskell shares, as an unclean stop checked like a kill (CI: ExceptionInLinkedThread 'ChainDB.copyToImmutableDBRunner' ClosedDBError())"
+url = "https://github.com/SteelSwap/vibe-node/blob/main/packages/vibe-cardano/tests/storage/chain_db/test_impl.py"
