@@ -626,8 +626,16 @@ def _cycle_result(base: Path, events: Path, reported: list[str]) -> dict | None:
     return check_process_kill(base, events, CONFIG)
 
 
+#: The last stderr line of a child whose ImmutableDB writer found the ImmutableDB closed
+#: under it by the other writer's cancel (:func:`_closed_during_a_write`, M7.6.9g).
+IMMUTABLE_WRITER_CLOSED = tuple(
+    f"ExceptionInLinkedThread '{label}' ClosedDBError()"
+    for label in ("ChainDB.copyToImmutableDBRunner", "ChainDB.snapshotRunner")
+)
+
+
 def _closed_during_a_write(err: Path, start: int) -> bool:
-    """The child's run ended in ``ClosedDBError`` from the close, poisoned by ``AsyncCancelled``.
+    """The child's run ended in ``ClosedDBError`` because the close cancelled a thread mid-write.
 
     ChainDB's ``closeDB`` kills the background threads before it closes the
     VolatileDB (ChainDB/Impl.hs:437-457). A thread killed inside a VolatileDB
@@ -637,11 +645,57 @@ def _closed_during_a_write(err: Path, start: int) -> bool:
     ``closeDBImpl`` (VolatileDB/Impl.hs:248-257) then takes the poisoned lock and
     throws ``ClosedDBError``. The child then exits with status 1, as cardano-node
     would: an unclean stop, not a lost block.
+
+    The ImmutableDB has two writers, both linked threads that take
+    ``cdbImmutableDBLock``: ``copyToImmutableDBRunner``, and ``snapshotRunner``,
+    whose serve copies first (``void $ copyToImmutableDB cdb``, ChainDB/Impl/Background.hs:171,
+    380 at 88ae3dbc). The close cancels them one at a time. One cancelled inside
+    ``appendBlock`` closes the ImmutableDB (``modifyOpenState``'s ``putSt``,
+    ImmutableDB/Impl/State.hs:191-226, whose NOTE covers a background thread killed
+    with an async exception) and lets go of the lock; the other, not yet cancelled,
+    takes it, and its ``getTipSlot`` (Background.hs:194) throws ``ClosedDBError``,
+    which its link delivers as ``ExceptionInLinkedThread`` (M7.6.9g, first seen on
+    CI, where the copy lags). Haskell has the same race, and it too is an unclean
+    stop, not a lost block.
     """
     with err.open("rb") as fh:
         fh.seek(start)
         tail = fh.read().decode(errors="replace")
+    last = tail.rstrip().rsplit("\n", 1)[-1].strip()
+    if last in IMMUTABLE_WRITER_CLOSED:
+        return True
     return "in close_db" in tail and tail.rstrip().endswith("ClosedDBError: AsyncCancelled")
+
+
+@pytest.mark.parametrize(
+    ("tail", "closed"),
+    [
+        # CI, the copy runner after the snapshot runner's cancel closed the ImmutableDB.
+        (
+            "INFO:x:AddedToCurrentChain {}\n"
+            "ExceptionInLinkedThread 'ChainDB.copyToImmutableDBRunner' ClosedDBError()\n",
+            True,
+        ),
+        ("INFO:x\nExceptionInLinkedThread 'ChainDB.snapshotRunner' ClosedDBError()\n", True),
+        ("Traceback\n  in close_db\nClosedDBError: AsyncCancelled\n", True),
+        # Any other linked-thread failure, or a closed DB with a cause, is a real failure.
+        ("ExceptionInLinkedThread 'ChainDB.copyToImmutableDBRunner' ValueError()\n", False),
+        ("ExceptionInLinkedThread 'ChainDB.addBlockRunner' ClosedDBError()\n", False),
+        (
+            "ExceptionInLinkedThread 'ChainDB.copyToImmutableDBRunner' ClosedDBError()\nmore\n",
+            False,
+        ),
+    ],
+)
+def test_closed_during_a_write_reads_the_last_line(
+    tmp_path: Path, tail: str, closed: bool
+) -> None:
+    """The classifier of an unclean stop: the VolatileDB-poison form and, since M7.6.9g, an
+    ImmutableDB writer that found the ImmutableDB closed by the other's cancel.
+    """
+    err = tmp_path / "child.err"
+    err.write_bytes(b"an earlier child's stderr\n" + tail.encode())
+    assert _closed_during_a_write(err, len(b"an earlier child's stderr\n")) is closed
 
 
 @pytest.mark.slow
