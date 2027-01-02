@@ -2237,3 +2237,39 @@ def test_the_recorded_kes_end_run_rejudged(
         assert doc == json.loads((KES_RUN / "summary.json").read_text())
     log = (KES_RUN / "haskell-kes-after-end.log").read_text()
     assert "KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4" in log
+
+
+KES_RUN_G = ROOT / "infra/devnet/results/m7.3.9g-injector"
+
+
+def test_the_m739g_kes_end_record_rejudged(tmp_path: Path) -> None:
+    """M7.3.9g's re-run on main 8e25059442b7, with M7.7.13 (#360) landed: both
+    victims refuse the slot-80 header in their ChainSync client, before the
+    fetch, with ``KESAfterEndOCERT`` period 4, start 0, 4 evolutions, drop the
+    peer and keep the parent. Under ``--landed M7.7.13 --after-c2`` it is a
+    pass, and the current judge reproduces the run's own summary.
+    """
+    run = KES_RUN_G / "kes-after-end"
+    for p in sorted((run / "cases").glob("*/*.json")):
+        d = tmp_path / p.parent.name / "cases" / p.stem
+        d.mkdir(parents=True)
+        (d / "result.json").write_bytes(p.read_bytes())
+    got, doc = I.judge(tmp_path, ["kes_period_past_max"], ["haskell", "vibe"], False, ["M7.7.13"])
+    assert got == 0
+    row = doc["detail"]["kes_period_past_max"]
+    assert row["status"] == "pass"
+    h, v = row["haskell"], row["vibe"]
+    for side in (h, v):
+        assert side["outcome"]["disconnected"] is True
+        assert side["observed"]["invalid_block_fetched"] is False
+    assert h["outcome"]["tip"] == v["outcome"]["tip"] == row["expect"]["tip"]
+    assert (
+        "KESAfterEndOCERT(current_period=4, ocert_start_period=0, max_kes_evolutions=4)"
+        in v["outcome"]["reason"]
+    )
+    assert doc == json.loads((run / "summary.json").read_text())
+    log = (run / "haskell-kes-after-end.log").read_text()
+    assert "KESAfterEndOCERT (KESPeriod 4) (KESPeriod 0) 4" in log
+    assert "ChainSync.Client.Exception" in (run / "vibe-kes-after-end.log").read_text()
+    runs = json.loads((KES_RUN_G / "runs.json").read_text())
+    assert [r["counts"]["pass"] for r in runs] == [2, 1]
